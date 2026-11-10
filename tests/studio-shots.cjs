@@ -25,7 +25,7 @@ function scene(overrides = {}) {
 }
 
 (async () => {
-  const { beatProblem, urduShotProblem, clipProblem, MAX_BEATS } = loadTs("lib/film/shots.ts");
+  const { beatProblem, clipProblem, MAX_BEATS } = loadTs("lib/film/shots.ts");
   const { buildFilmPrompt, resolveBeats, shortDescriptor } = loadTs("lib/film/prompt.ts");
   const state = { world: "", visualStyle: "Muted neon, handheld", characters: CAST };
 
@@ -160,16 +160,6 @@ function scene(overrides = {}) {
     new RegExp(`up to ${MAX_BEATS} shots`),
   );
 
-  // --- the single-turn rule is Urdu-only ---------------------------------
-  assert.match(urduShotProblem(scene()), /one speaking turn per clip/);
-  assert.equal(urduShotProblem(scene({ dialogues: [{ id: "d1", character: "Ayesha", text: "ایک" }] })), null);
-  assert.match(
-    urduShotProblem(scene({ dialogues: [{ id: "d1", character: "Ayesha", text: "ایک" }], beats: [
-      { id: "b1", visualAction: "x", dialogueIds: ["d1"] },
-      { id: "b2", visualAction: "y", dialogueIds: [] },
-    ] })),
-    /cannot cut inside a clip/,
-  );
 
   // English is NOT subject to it: two speakers in one clip is fine.
   assert.equal(
@@ -178,10 +168,7 @@ function scene(overrides = {}) {
     "Two English speakers share one clip",
   );
   assert.equal(clipProblem({ scene: sequence, language: "en", clipSeconds: 20 }), null);
-  assert.match(
-    clipProblem({ scene: scene(), language: "ur", clipSeconds: 20 }),
-    /one speaking turn per clip/,
-  );
+  assert.equal(clipProblem({ scene: scene(), language: "ur", clipSeconds: 20 }), null, "Dubbed Urdu supports several speaking turns");
   // Over-budget names the measurement and the fix, never truncates.
   const over = clipProblem({ scene: scene(), language: "en", clipSeconds: 1.5 });
   assert.match(over, /"Doorway" has about/);
@@ -193,7 +180,7 @@ function scene(overrides = {}) {
   assert.ok(shortDescriptor("x".repeat(400)).length <= 141);
 
   console.log(
-    "PASS: prose multi-shot prompts with explicit cuts and no pipes, recurring character details, audio continuity, unconditional silence, supplied-speech preservation, shot/line assignment, and the Urdu-only single-turn rule.",
+    "PASS: multi-shot prompts, character details, native audio continuity, supplied-speech preservation, shot assignment, and multi-speaker scenes in both languages.",
   );
 })().catch((error) => {
   console.error(error);

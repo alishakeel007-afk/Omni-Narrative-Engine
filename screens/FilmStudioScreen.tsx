@@ -1,5 +1,10 @@
 "use client";
 
+import { studioFetch } from "@/lib/auth/studio-fetch";
+
+import { userFacingError } from "@/lib/user-facing-error";
+import { ErrorNotice } from "@/components/ui/error-notice";
+
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { useParams, useRouter } from "next/navigation";
 import type { Route } from "next";
@@ -13,7 +18,7 @@ import { GenerateStep } from "@/components/film/generate-step";
 import { EditStep } from "@/components/film/edit-step";
 import { ActionErrorToast } from "@/components/ui/action-error-toast";
 import type { ClipCapability } from "@/lib/film/duration";
-import type { FilmBeat, FilmStep, StudioState } from "@/types/studio";
+import type { FilmBeat, FilmStep, SceneJob, StudioState } from "@/types/studio";
 
 type SaveState = "idle" | "saving" | "saved" | "failed";
 
@@ -30,6 +35,7 @@ export default function FilmStudioScreen() {
   const id = params?.id;
 
   const [state, setState] = useState<StudioState | null>(null);
+  const [sceneJobs, setSceneJobs] = useState<SceneJob[]>([]);
   // Resolved server-side: the browser cannot read the deployment's limits, and
   // offering a length the worker refuses is worse than offering none.
   const [capability, setCapability] = useState<ClipCapability | undefined>();
@@ -52,7 +58,7 @@ export default function FilmStudioScreen() {
     setLoadFailed(false);
     (async () => {
       try {
-        const response = await fetch(`/api/studio/${id}`, { cache: "no-store" });
+        const response = await studioFetch(`/api/studio/${id}`, { cache: "no-store" });
         const body = await response.json();
         if (!active) return;
         if (!response.ok) throw new Error(body.error || "This project could not be opened.");
@@ -60,7 +66,7 @@ export default function FilmStudioScreen() {
         setCapability(body.capability);
       } catch (cause) {
         if (!active) return;
-        setError(cause instanceof Error ? cause.message : "This project could not be opened.");
+        setError(userFacingError(cause, "This project could not be opened."));
         setLoadFailed(true);
       }
     })();
@@ -87,7 +93,7 @@ export default function FilmStudioScreen() {
       if (!id) return false;
       setSaveState("saving"); setError("");
       try {
-        const response = await fetch(`/api/studio/${id}`, {
+        const response = await studioFetch(`/api/studio/${id}`, {
           method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
         });
         const result = await response.json();
@@ -101,7 +107,7 @@ export default function FilmStudioScreen() {
         savedTimer.current = setTimeout(() => setSaveState("idle"), 2000);
         return true;
       } catch (cause) {
-        if (!rethrow) setError(cause instanceof Error ? cause.message : "That change could not be saved.");
+        if (!rethrow) setError(userFacingError(cause, "That change could not be saved."));
         setSaveState("failed");
         if (rethrow) throw cause;
         return false;
@@ -126,7 +132,7 @@ export default function FilmStudioScreen() {
       setSaveState("saving");
       setError("");
       try {
-        const response = await fetch(`/api/studio/${id}/reference`, {
+        const response = await studioFetch(`/api/studio/${id}/reference`, {
           method: "POST",
           body: form,
         });
@@ -140,9 +146,7 @@ export default function FilmStudioScreen() {
         return null;
       } catch (cause) {
         setSaveState("failed");
-        return cause instanceof Error
-          ? cause.message
-          : "That photo could not be read. Nothing was saved.";
+        return userFacingError(cause, "That photo could not be read. Nothing was saved.");
       }
     },
     [id],
@@ -198,9 +202,7 @@ export default function FilmStudioScreen() {
               <h1 className="text-2xl font-semibold text-[var(--ink)]">
                 This project could not be opened
               </h1>
-              <p role="alert" className="mt-3 text-sm text-[var(--muted)]">
-                {error} Nothing was changed.
-              </p>
+              <ErrorNotice message={error} title="Please try again" />
               <div className="mt-6 flex justify-center gap-3">
                 <button
                   type="button"
@@ -236,7 +238,7 @@ export default function FilmStudioScreen() {
 
   return (
     <ProtectedRoute>
-      <StepIndicator state={state} onSelect={goToStep} />
+      <StepIndicator jobs={sceneJobs} state={state} onSelect={goToStep} />
       <main className="mx-auto max-w-4xl px-4 py-6 sm:px-6">
         <header className="flex flex-wrap items-start justify-between gap-4">
           <div>
@@ -328,12 +330,13 @@ export default function FilmStudioScreen() {
               />
             ) : current === "generate" ? (
               <GenerateStep
+                onJobs={setSceneJobs}
                 projectId={id as string}
                 state={state}
                 capability={capability}
                 onState={acceptState}
                 onAssemble={() => act({ action: "assemble" }, true)}
-                onSelect={(sceneId, takeId, skipCheck) => act({ action: "select", sceneId, takeId, ...(skipCheck ? { skipCheck: true } : {}) }, true)}
+                onSelect={(sceneId, takeId, skipCheck, acceptRevision) => act({ action: "select", sceneId, takeId, ...(skipCheck ? { skipCheck: true } : {}), ...(acceptRevision ? { acceptRevision: true } : {}) }, true)}
                 onReview={(sceneId, takeId) => act({ action: "reviewTake", sceneId, takeId }, true)}
                 onScenePatch={(sceneId, patch) => act({ action: "scenePatch", sceneId, patch }, true)}
                 onGoToStep={(step) => void goToStep(step)}
@@ -341,6 +344,7 @@ export default function FilmStudioScreen() {
               />
             ) : (
               <EditStep
+                onCompleteDecision={id => save({ completedDecisions: [`edit:${id}`] })}
                 projectId={id as string}
                 state={state}
                 onState={setState}
@@ -356,12 +360,9 @@ export default function FilmStudioScreen() {
   );
 }
 
-function StepIndicator({ state, onSelect }: { state: StudioState; onSelect: (step: FilmStep) => void }) {
-  const progress = filmProgress(state);
-  // The line has three spans (1→2, 2→3, 3→4), while completion has four
-  // phases. Convert the phase percentage so completing a phase lands the
-  // arrow underneath the next numbered circle.
-  const pathPercent = Math.min(100, Math.round(progress.percent * 4 / 3));
+function StepIndicator({ state, onSelect, jobs }: { state: StudioState; jobs: SceneJob[]; onSelect: (step: FilmStep) => void }) {
+  const progress = filmProgress(state, jobs);
+  const pathPercent = progress.percent;
   return <nav className="story-progress" aria-label="Story progress">
     <div className="story-progress-inner">
       <ol className="story-progress-stages">
@@ -370,7 +371,7 @@ function StepIndicator({ state, onSelect }: { state: StudioState; onSelect: (ste
           return <li key={step.id} className={`story-progress-stage ${step.id === progress.current ? "current" : ""} ${done ? "done" : ""}`}>
             <button type="button" disabled={!step.reachable} onClick={() => onSelect(step.id)} aria-current={step.id === progress.current ? "step" : undefined}
               aria-label={`${index + 1}. ${step.title}${done ? ", completed" : ""}`} title={step.invalidated ?? step.title}>
-              <span className="story-stage-number" style={{ "--story-circle-fill": `${Math.round(step.fraction * 100)}%` } as CSSProperties}><span>{index + 1}</span></span><span className="story-stage-name">{step.title}</span>
+              <span className="story-stage-number" style={{ "--story-circle-fill": `${Math.round(step.fillFraction * 100)}%` } as CSSProperties}><span>{index + 1}</span></span><span className="story-stage-name">{step.title}</span>
             </button>
           </li>;
         })}

@@ -31,11 +31,14 @@ export async function uploadToSupabaseStorage(params: {
       "x-upsert": params.upsert ? "true" : "false",
     },
     body: params.body,
+    redirect: "error",
+    signal: AbortSignal.timeout(120000),
   });
 
   if (!response.ok) {
-    const message = await response.text();
-    throw new Error(`Supabase Storage upload failed: ${message}`);
+    // A proxy can return a full HTML error page. Keep it out of logs/UI and
+    // let the caller retry archiving the existing artifact, not generation.
+    throw new Error(`Supabase Storage upload failed (${response.status}).`);
   }
 
   return {

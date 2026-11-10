@@ -40,29 +40,6 @@ export function beatProblem(scene: StudioScene): string | null {
   return null;
 }
 
-/**
- * The single-speaking-turn rule, which belongs to the Urdu lip-sync path only.
- *
- * Urdu generation sends one synthesised speech track to an audio-conditioned
- * pipeline, which drives one mouth for the length of that track. Two turns in
- * one clip have no way to say which face moves when, so the scene has to be
- * split into shots first.
- *
- * This is NOT a constraint on English generation, where speech is produced
- * natively from the prompt and one clip can carry several speakers across its
- * cuts.
- */
-export function urduShotProblem(scene: StudioScene): string | null {
-  const spoken = spokenDialogue(scene);
-  if (spoken.length > 1)
-    return `Urdu lip-sync carries one speaking turn per clip, and "${scene.title}" has ${spoken.length}. Split it so each clip holds a single line.`;
-  if (scene.beats && scene.beats.length > 1)
-    return `Urdu lip-sync cannot cut inside a clip, because one supplied speech track runs across the whole take. Generate "${scene.title}" as a single continuous shot.`;
-  const speakers = new Set(spoken.map((line) => line.character));
-  if (speakers.size > 1)
-    return `Urdu lip-sync carries one speaker per clip. Split "${scene.title}" by speaker.`;
-  return null;
-}
 
 /**
  * Whether this scene can be generated as one clip of `clipSeconds`.
@@ -77,14 +54,11 @@ export function clipProblem(input: {
 }): string | null {
   const { scene, language, clipSeconds } = input;
   if (!((scene.visualAction ?? scene.description) || "").trim()) return "Describe this scene's visual action before generating.";
-  if (language === "en" && scene.dialogues.some(line => /[\u0600-\u06ff]/u.test(line.text)))
-    return "This scene contains Urdu dialogue. Urdu video and lip-sync are coming soon; keep the draft, or write English dialogue before generating in English.";
+  if (scene.narration?.trim() && scene.dialogues.some(line => line.text.trim())) return "Use narration or character dialogue in this scene. Move the other speech to a separate scene so no lines are dropped.";
+  if (language === "en" && (scene.dialogues.some(line => /[\u0600-\u06ff]/u.test(line.text)) || /[\u0600-\u06ff]/u.test(scene.narration ?? "")))
+    return "This scene contains Urdu dialogue. Select Urdu in Setup or translate these spoken lines to English.";
   const beats = beatProblem(scene);
   if (beats) return beats;
-  if (language === "ur") {
-    const urdu = urduShotProblem(scene);
-    if (urdu) return urdu;
-  }
   const fit = sceneSpeechFit(scene, language, clipSeconds);
   if (fit.overBudget)
     return `"${scene.title}" has about ${fit.estimatedSeconds.toFixed(1)}s of dialogue (estimated), more than the ${speechBudgetSeconds(

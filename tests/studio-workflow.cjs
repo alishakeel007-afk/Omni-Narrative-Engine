@@ -33,7 +33,7 @@ class StudioError extends Error {
       json: (body, init) => ({ status: init?.status || 200, json: async () => body }),
     },
   };
-  const auth = { createClient: async () => ({ auth: { getUser: async () => ({ data: { user } }) } }) };
+  const auth = { createClient: async () => ({ auth: { getClaims: async () => ({ data: { claims: user ? { sub: user.id } : {} } }) } }) };
   const store = {
     StudioError,
     loadStudio: async (owner, id) => {
@@ -66,7 +66,6 @@ class StudioError extends Error {
     "@/lib/studio/store": store,
     "@/lib/prisma": prisma,
     "@/lib/studio/ai": {},
-    "@/lib/audio/music-service": {},
     "@/lib/studio/media": {},
     "@/lib/studio/continuity": {},
     // The REAL applyFilmScript runs here: it is the function that preserves
@@ -101,9 +100,10 @@ class StudioError extends Error {
   assert.equal(state.language, "ur", "An unrelated field is not reset");
   assert.equal(state.title, "Rain film");
 
-  // visualStyle feeds the stored field the generation prompt already reads.
+  // Style must not replace the independently established story world.
+  saved.world = "A modern Tokyo campus";
   state = (await (await workflow({ visualStyle: "Muted neon, handheld" })).json()).state;
-  assert.equal(state.world, "Muted neon, handheld");
+  assert.equal(state.world, "A modern Tokyo campus");
   assert.equal(state.visualStyle, "Muted neon, handheld");
 
   // --- language change invalidates authored scenes ------------------------
@@ -292,6 +292,11 @@ class StudioError extends Error {
   assert.equal(state.scenes[0].dialogues.length, 0, "An empty scene is a valid state");
 
   // --- voices are Urdu only ----------------------------------------------
+  const beforeStandaloneAudio = structuredClone(saved);
+  for (const kind of ["voice", "music"]) {
+    assert.equal((await post({ action: "generate", sceneId: "s1", kind })).status, 400, "Standalone audio-generation actions are retired");
+    assert.deepEqual(saved, beforeStandaloneAudio, "Retired audio actions cannot reserve work or save changes");
+  }
   const voice = { archetype: "hero_female", gender: "female", label: "Hero (female)" };
   const rejected = await post({ action: "voice", characterId: "c1", voice });
   assert.equal(rejected.status, 400, "English speech is not selectable");

@@ -1,7 +1,7 @@
 ﻿import { NextResponse } from "next/server";
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
+import { requireStudioUser } from "@/lib/studio/auth";
 import { loadStudio, saveStudio, StudioError } from "@/lib/studio/store";
 import { sceneSetContinuityProblem } from "@/lib/studio/identity";
 import { exportProblem, markStaleClips, renderClips } from "@/lib/film/edit";
@@ -34,10 +34,7 @@ function failure(error: unknown) {
   );
 }
 async function owned(context: Context) {
-  const {
-    data: { user },
-  } = await (await createClient()).auth.getUser();
-  if (!user) throw new StudioError("Unauthorized", 401);
+  const user = await requireStudioUser();
   return { user, loaded: await loadStudio(user.id, (await context.params).id) };
 }
 async function merge(

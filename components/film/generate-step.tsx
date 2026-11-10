@@ -1,5 +1,10 @@
 "use client";
 
+import { studioFetch } from "@/lib/auth/studio-fetch";
+
+import { userFacingError } from "@/lib/user-facing-error";
+import { ErrorNotice } from "@/components/ui/error-notice";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, ChevronDown, Loader2, Play, RefreshCw, Trash2, X } from "lucide-react";
 import { filmGeneration, MAX_FILM_CLIPS, MAX_FILM_SECONDS, type SceneGeneration } from "@/lib/film/generate";
@@ -7,7 +12,7 @@ import { clipCapability, type ClipCapability } from "@/lib/film/duration";
 import { clipProblem } from "@/lib/film/shots";
 import { SpeechGuidance } from "./speech-guidance";
 import { referenceTakeProblem, sceneReferenceProblem } from "@/lib/film/reference";
-import { continuityProblem, imageReviewOverridden, sceneHasCharacterReferences } from "@/lib/studio/identity";
+import { continuityProblem, imageReviewOverridden, sceneHasCharacterReferences, sceneRequirements, takeRevisionProblem, videoRevisionOverridden } from "@/lib/studio/identity";
 import type { SceneJob, StudioScene, StudioState, StudioTake } from "@/types/studio";
 import { DecisionFlow, type DecisionPage } from "./decision-flow";
 import { Select } from "@/components/ui/select";
@@ -18,8 +23,9 @@ type Props = {
   state: StudioState;
   capability?: ClipCapability;
   onState: (state: StudioState) => void;
+  onJobs?: (jobs: SceneJob[]) => void;
   onAssemble: () => Promise<boolean>;
-  onSelect: (sceneId: string, takeId: string, skipCheck?: boolean) => Promise<boolean>;
+  onSelect: (sceneId: string, takeId: string, skipCheck?: boolean, acceptRevision?: boolean) => Promise<boolean>;
   onReview: (sceneId: string, takeId: string) => Promise<boolean>;
   onScenePatch?: (sceneId: string, patch: Partial<StudioScene>) => Promise<boolean>;
   onGoToStep: (step: "setup" | "script") => void;
@@ -29,7 +35,7 @@ type Props = {
 const ACTIVE = ["queued", "waiting", "running"];
 const PHASE: Record<string, string> = { prepare: "Preparing", submitting: "Submitting", poll: "Generating", review: "Checking scene and characters", publish: "Saving", done: "Finished" };
 
-export function GenerateStep({ projectId, state, capability, onState, onAssemble, onSelect, onReview, onScenePatch, onGoToStep, onLockAll }: Props) {
+export function GenerateStep({ projectId, state, capability, onState, onJobs, onAssemble, onSelect, onReview, onScenePatch, onGoToStep, onLockAll }: Props) {
   const [jobs, setJobs] = useState<SceneJob[]>([]);
   const [queueError, setQueueError] = useState("");
   const [error, setError] = useState("");
@@ -47,17 +53,18 @@ export function GenerateStep({ projectId, state, capability, onState, onAssemble
     refreshing.current = true;
     const version = mutation.current;
     try {
-      const response = await fetch(`/api/studio/${projectId}/jobs`, { cache: "no-store" });
+      const response = await studioFetch(`/api/studio/${projectId}/jobs`, { cache: "no-store" });
       const body = await response.json();
       if (!alive.current || version !== mutation.current) return;
       if (!response.ok) throw new Error(body.error || "The generation queue is unavailable.");
       setJobs(body.jobs ?? []);
+      onJobs?.(body.jobs ?? []);
       if (body.state && body.state.revision > revision.current) onState(body.state);
       setQueueError("");
     } catch (cause) {
-      if (alive.current) setQueueError(cause instanceof Error ? cause.message : "The queue could not refresh.");
+      if (alive.current) setQueueError(userFacingError(cause, "The queue could not refresh."));
     } finally { refreshing.current = false; }
-  }, [projectId, onState]);
+  }, [projectId, onState, onJobs]);
 
   const film = filmGeneration(state, jobs, capability);
   useEffect(() => {
@@ -77,7 +84,7 @@ export function GenerateStep({ projectId, state, capability, onState, onAssemble
     const key = `${kind}:${item.scene.id}`;
     const requestId = fixedId ?? pendingRequests.current.get(key) ?? crypto.randomUUID();
     pendingRequests.current.set(key, requestId);
-    const response = await fetch(`/api/studio/${projectId}/jobs`, {
+    const response = await studioFetch(`/api/studio/${projectId}/jobs`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "submit", requestId, kind, sceneId: item.scene.id, plan: false,
         text: item.scene.visualAction || item.scene.description || item.scene.title, instructions, ...(direct === undefined ? {} : { direct }) }),
@@ -92,7 +99,7 @@ export function GenerateStep({ projectId, state, capability, onState, onAssemble
 
   const change = async (jobId: string, action: "retry" | "cancel") => {
     mutation.current++;
-    const response = await fetch(`/api/studio/${projectId}/jobs`, {
+    const response = await studioFetch(`/api/studio/${projectId}/jobs`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, jobId }),
     });
     const body = await response.json();
@@ -104,7 +111,7 @@ export function GenerateStep({ projectId, state, capability, onState, onAssemble
 
   const deleteTake = async (sceneId: string, takeId: string) => {
     mutation.current++;
-    const response = await fetch(`/api/studio/${projectId}`, {
+    const response = await studioFetch(`/api/studio/${projectId}`, {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "deleteTake", sceneId, takeId }),
     });
@@ -116,7 +123,7 @@ export function GenerateStep({ projectId, state, capability, onState, onAssemble
   };
   const keepTakes = async (sceneId: string, takeIds: string[]) => {
     mutation.current++;
-    const response = await fetch(`/api/studio/${projectId}`, { method: "POST", headers: { "Content-Type": "application/json" },
+    const response = await studioFetch(`/api/studio/${projectId}`, { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ action: "keepTakes", sceneId, takeIds }) });
     const body = await response.json();
     if (!response.ok) throw new Error(body.error || "The old takes could not be kept. Please try again.");
@@ -124,18 +131,18 @@ export function GenerateStep({ projectId, state, capability, onState, onAssemble
     return true;
   };
 
-  const offered = state.generateAllOffer && (state.language ?? "en") !== "ur"
+  const offered = state.generateAllOffer
     ? film.scenes.filter(item => !sceneReferenceProblem(state, item.scene) && ["pending", "stale"].includes(item.status) && state.generateAllOffer!.requestIds[item.scene.id]) : [];
   const answerOffer = async (yes: boolean) => {
     if (!state.generateAllOffer) return;
     setBusy("offer"); setError("");
     try {
       if (yes) for (const item of offered) await submit(item, "video", "", state.generateAllOffer.requestIds[item.scene.id]);
-      const response = await fetch(`/api/studio/${projectId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "answerGenerateAll", offerId: state.generateAllOffer.id }) });
+      const response = await studioFetch(`/api/studio/${projectId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "answerGenerateAll", offerId: state.generateAllOffer.id }) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "Your answer could not be saved.");
       onState(body.state);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "Your answer could not be saved."); }
+    } catch (cause) { setError(userFacingError(cause, "Your answer could not be saved.")); }
     finally { setBusy(""); }
   };
 
@@ -144,7 +151,7 @@ export function GenerateStep({ projectId, state, capability, onState, onAssemble
     id: item.scene.id, title: `Scene ${index + 1} · ${item.scene.title}`,
     description: sceneHasCharacterReferences(state, item.scene)
       ? "This scene uses a character reference. Choose a scene image, then generate the video. You can accept the image yourself if its check does not match."
-      : "Generate the video directly from your scene. A reference image is optional.",
+      : item.scene.characterIds.length ? "Create and approve a scene image with every character, then animate it." : "Generate the video directly from your scene. A reference image is optional.",
     content: <SceneRow item={item} state={state} jobs={jobs} capability={capability ?? clipCapability()}
       onSubmit={(kind, instructions, direct) => submit(item, kind, instructions, undefined, direct)} onChange={change}
       onSelect={onSelect} onReview={onReview} onScenePatch={onScenePatch} onDelete={deleteTake} onKeep={keepTakes} />,
@@ -161,14 +168,14 @@ export function GenerateStep({ projectId, state, capability, onState, onAssemble
       <div className="mt-3 flex flex-wrap gap-2">
         <button type="button" className="guest-pill" onClick={() => onGoToStep("setup")}>Edit setup</button>
         <button type="button" className="guest-pill" onClick={() => onGoToStep("script")}>Edit script &amp; characters</button>
-        {state.characters.some(character => !character.locked && character.references?.length) ? <button type="button" className="guest-pill" disabled={!!busy} onClick={async () => { setBusy("lock"); setError(""); try { if (!await onLockAll()) throw new Error("References could not be locked. Check each character's reference first."); } catch (cause) { setError(cause instanceof Error ? cause.message : "References could not be locked."); } finally { setBusy(""); } }}>{busy === "lock" ? "Locking…" : "Lock character references"}</button> : null}
+        {state.characters.some(character => !character.locked && character.references?.length) ? <button type="button" className="guest-pill" disabled={!!busy} onClick={async () => { setBusy("lock"); setError(""); try { if (!await onLockAll()) throw new Error("References could not be locked. Check each character's reference first."); } catch (cause) { setError(userFacingError(cause, "References could not be locked.")); } finally { setBusy(""); } }}>{busy === "lock" ? "Locking…" : "Lock character references"}</button> : null}
       </div>
     </details>
     {offered.length ? <section className="generate-offer" aria-label="Generate ready scenes"><p>Generate all {offered.length} ready scenes?</p><div className="mt-3 flex gap-2"><button type="button" className="decision-next" disabled={!!busy} onClick={() => void answerOffer(true)}>{busy ? "Queueing…" : `Yes, generate ${offered.length}`}</button><button type="button" className="decision-back" disabled={!!busy} onClick={() => void answerOffer(false)}>Not now</button></div></section> : null}
-    {(state.language ?? "en") === "ur" ? <p role="status" className="film-help">Urdu video is not enabled yet. Your script is saved. Native Urdu speech is not documented as validated; the supplied-audio lip-sync route still needs output validation.</p> : null}
+    {(state.language ?? "en") === "ur" ? <p role="status" className="film-help">Urdu speech is generated first and supplied to the video model for lip synchronization. Keep faces visible and review which character speaks. This path preserves the supplied speech soundtrack.</p> : <p className="film-help">LTX generates English speech, ambience and music together with the video. Review the spoken lines; English caption timing is estimated and can be adjusted in editing.</p>}
     <ActionErrorToast message={error || queueError} onDismiss={() => { setError(""); setQueueError(""); }} />
     <DecisionFlow storageKey={`story:${projectId}:generate`} pages={pages} busy={!!busy}
-      finish={async () => { setBusy("assemble"); setError(""); try { if (!await onAssemble()) throw new Error("The editor could not open. Review and choose a finished video for every scene first."); } catch (cause) { setError(cause instanceof Error ? cause.message : "The story could not be assembled."); } finally { setBusy(""); } }} finishLabel="Assemble and edit" />
+      finish={async () => { setBusy("assemble"); setError(""); try { if (!await onAssemble()) throw new Error("The editor could not open. Review and choose a finished video for every scene first."); } catch (cause) { setError(userFacingError(cause, "The story could not be assembled.")); } finally { setBusy(""); } }} finishLabel="Assemble and edit" />
   </div>;
 }
 
@@ -187,7 +194,7 @@ function SceneRow({ item, state, jobs, capability, onSubmit, onChange, onSelect,
   const [action, setAction] = useState("");
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
-  const actionError = useRef<HTMLParagraphElement>(null);
+  const actionError = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!error || !actionError.current) return;
     const bounds = actionError.current.getBoundingClientRect();
@@ -198,8 +205,8 @@ function SceneRow({ item, state, jobs, capability, onSubmit, onChange, onSelect,
   }, [error, action]);
   const [imageInstructions, setImageInstructions] = useState("");
   const [videoInstructions, setVideoInstructions] = useState("");
-  const [useOptionalImage, setUseOptionalImage] = useState(!!scene.selectedImageId);
-  useEffect(() => { setUseOptionalImage(!!scene.selectedImageId); }, [scene.selectedImageId]);
+  const [useOptionalImage, setUseOptionalImage] = useState(!!scene.selectedImageId || scene.characterIds.length > 0);
+  useEffect(() => { setUseOptionalImage(!!scene.selectedImageId || scene.characterIds.length > 0); }, [scene.selectedImageId, scene.characterIds.length]);
   const [confirmDelete, setConfirmDelete] = useState<StudioTake>();
   const [replacement, setReplacement] = useState<"image" | "video">();
   const actionLock = useRef(false);
@@ -211,24 +218,24 @@ function SceneRow({ item, state, jobs, capability, onSubmit, onChange, onSelect,
   const images = scene.takes.filter(take => take.kind === "image" && take.status === "complete" && take.url).slice().reverse();
   const videos = scene.takes.filter(take => take.kind === "video" && take.status === "complete" && take.url).slice().reverse();
   const referencesRequired = sceneHasCharacterReferences(state, scene);
-  const directVideo = !referencesRequired && (!scene.selectedImageId || !useOptionalImage);
+  const directVideo = !useOptionalImage;
   const imageProblem = directVideo ? undefined : sceneReferenceProblem(state, scene);
   const run = async (name: string, work: () => Promise<boolean>, success: string) => {
     if (actionLock.current) return;
     actionLock.current = true; setAction(name); setPending(name); setError(""); setMessage("");
     try { if (!await work()) throw new Error("The action could not be completed. Please try again."); setMessage(success); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "The action failed. Please try again."); }
+    catch (cause) { setError(userFacingError(cause, "The action failed. Please try again.")); }
     finally { actionLock.current = false; setPending(""); }
   };
   const feedback = (name: string) => action === name ? <div className="basis-full" aria-live="polite">
     {pending ? <p role="status" className="film-action-feedback"><Loader2 size={15} className="animate-spin" aria-hidden />{pending.startsWith("delete:") || pending.startsWith("cleanup:") ? "Deleting the take and clearing storage…" : pending.startsWith("select:") ? "Saving your selection…" : pending.startsWith("check:") ? "Checking the scene and character profile…" : pending === "image" ? "Queueing the reference image…" : pending === "video" ? "Queueing the video…" : "Saving…"}</p>
-      : error ? <p ref={actionError} role="alert" className="film-action-error"><AlertCircle size={16} aria-hidden />{error}</p>
+      : error ? <ErrorNotice ref={actionError} message={error} />
         : message ? <p role="status" className="film-action-feedback"><Check size={15} aria-hidden />{message}</p> : null}
   </div> : null;
-  const select = (take: StudioTake, skipCheck = false) => run(`select:${take.id}`, async () => {
+  const select = (take: StudioTake, skipCheck = false, acceptRevision = false) => run(`select:${take.id}`, async () => {
     const problem = take.kind === "image" ? referenceTakeProblem(state, scene, take) : continuityProblem(state, scene, take);
-    if (problem && !skipCheck) throw new Error(problem);
-    return onSelect(scene.id, take.id, skipCheck);
+    if (problem && !skipCheck && !acceptRevision) throw new Error(problem);
+    return onSelect(scene.id, take.id, skipCheck, acceptRevision);
   }, take.kind === "image" ? skipCheck ? "Image check skipped. Your chosen image will be used for video generation." : "Reference image selected. You can now generate the video." : "Video selected for your story.");
   const rejected = (kind: "image" | "video") => (kind === "image" ? images : videos).filter(take => take.continuity?.status === "failed" && !take.savedForLater && !imageReviewOverridden(state, scene, take));
   const generate = (kind: "image" | "video", deleteRejected?: boolean) => {
@@ -263,15 +270,27 @@ function SceneRow({ item, state, jobs, capability, onSubmit, onChange, onSelect,
   const renderJob = (job: SceneJob | undefined) => job && ACTIVE.includes(job.status)
     ? <div role="status" className="flex flex-wrap items-center gap-2 text-sm"><Loader2 size={15} className="animate-spin" aria-hidden />{PHASE[job.phase] ?? "Queued"}…<button type="button" className="film-text-button" disabled={!!pending} onClick={() => void run(`stop:${job.id}`, () => onChange(job.id, "cancel"), "Stop requested.")}><X size={14} aria-hidden /> Stop</button>{feedback(`stop:${job.id}`)}</div>
     : job && ["failed", "needs_attention", "blocked"].includes(job.status)
-      ? <div className="film-action-error"><p>{job.error || "Generation stopped."}</p>{job.retryable !== false ? <button type="button" className="guest-pill mt-2" disabled={!!pending} onClick={() => void run(`retry-job:${job.id}`, () => onChange(job.id, "retry"), "Retry queued. The original accepted render will be reused where available.")}><RefreshCw size={14} aria-hidden /> Retry interrupted generation</button> : <p>Check this submission with the provider before requesting another paid render.</p>}{feedback(`retry-job:${job.id}`)}</div> : null;
+      ? <div className="film-action-error"><p>{userFacingError(job.error, "Generation stopped. Use Retry on this scene to continue.")}</p>{job.retryable !== false ? <button type="button" className="guest-pill mt-2" disabled={!!pending} onClick={() => void run(`retry-job:${job.id}`, () => onChange(job.id, "retry"), "Retry queued. The original accepted render will be reused where available.")}><RefreshCw size={14} aria-hidden /> Retry interrupted generation</button> : <p>Check this submission with the provider before requesting another paid render.</p>}{feedback(`retry-job:${job.id}`)}</div> : null;
 
   return <article className="scene-generation-flow">
     <p className="text-xs text-[var(--muted)]">{scene.visualAction || scene.description}</p>
+    <details className="mt-3 mb-4">
+      <summary className="film-text-button cursor-pointer">Review scene plan</summary>
+      <div className="mt-3 space-y-3 text-sm">
+        <p className="whitespace-pre-wrap"><strong>Action: </strong>{scene.visualAction || scene.description}</p>
+        <p><strong>Cast: </strong>{scene.characterIds.map(id => state.characters.find(person => person.id === id)?.name).filter(Boolean).join(", ") || "No named characters"}</p>
+        {!scene.narration ? <div><strong>Spoken lines: </strong>{scene.dialogues.length ? <ol className="mt-1 space-y-1">{scene.dialogues.map((line, index) => <li key={line.id ?? index}>{line.character}: “{line.text}”</li>)}</ol> : "No dialogue"}</div> : null}
+        {scene.narration ? <p className="whitespace-pre-wrap"><strong>Narration{scene.captionNarration ? " and on-screen text" : ""}: </strong>“{scene.narration}”</p> : null}
+        <dl className="space-y-2">{Object.entries(scene.direction ?? {}).map(([key, value]) => typeof value === "string" && value.trim() ? <div key={key}><dt className="font-medium">{({ timeOfDay: "Time of day", soundEffects: "Sound effects" } as Record<string, string>)[key] ?? key[0].toUpperCase() + key.slice(1)}</dt><dd className="whitespace-pre-wrap">{value}</dd></div> : null)}</dl>
+        {(["wardrobe", "expression"] as const).map(field => Object.entries(scene.direction?.[field] ?? {}).filter(([id]) => scene.characterIds.includes(id)).map(([id, value]) => <p key={`${field}:${id}`}><strong>{state.characters.find(person => person.id === id)?.name} — {field}: </strong>{value}</p>))}
+        <p className="film-help">Use Edit script &amp; characters above to change this plan before generating.</p>
+      </div>
+    </details>
     <ActionErrorToast message={error && action.startsWith("delete:") && !scene.takes.some(take => action === `delete:${take.id}`) ? error : ""} onDismiss={() => setError("")} />
-    {state.takeDeletions?.filter(item => item.sceneId === scene.id && item.pending).map(item => <div key={item.takeId} className="film-action-error" role="status"><p>{item.error || `Storage cleanup for the deleted ${item.kind} is unfinished.`}</p><button type="button" className="guest-pill mt-2" disabled={!!pending} onClick={() => void run(`cleanup:${item.takeId}`, () => onDelete(scene.id, item.takeId), "Deletion finished and storage cleared.")}>Retry deletion</button>{feedback(`cleanup:${item.takeId}`)}</div>)}
+    {state.takeDeletions?.filter(item => item.sceneId === scene.id && item.pending).map(item => <div key={item.takeId} className="film-action-error" role="status"><p>{userFacingError(item.error, `The deleted ${item.kind} still needs to be removed from storage. Retry deletion to finish.`)}</p><button type="button" className="guest-pill mt-2" disabled={!!pending} onClick={() => void run(`cleanup:${item.takeId}`, () => onDelete(scene.id, item.takeId), "Deletion finished and storage cleared.")}>Retry deletion</button>{feedback(`cleanup:${item.takeId}`)}</div>)}
 
-    <ReferenceStage sceneId={scene.id} required={referencesRequired}>
-      <p className="film-help">{referencesRequired ? "Check the setting, action, props and character appearance. Choose a matching image, or skip the check and use your preferred image." : "An image is optional. Generate a video directly, or create an opening frame here if you prefer."}</p>
+    <ReferenceStage sceneId={scene.id} required={referencesRequired || scene.characterIds.length > 0}>
+      <p className="film-help">For consistent characters, create a scene image with every cast member visible. Check each face and outfit, then use that image for the video. Text-only generation below uses written descriptions and cannot carry uploaded photos.</p>
       {renderJob(imageJob)}
       {images.length ? <TakeGallery takes={images} selectedId={scene.selectedImageId} kind="image" render={(take, index) => {
         const problem = referenceTakeProblem(state, scene, take);
@@ -285,12 +304,12 @@ function SceneRow({ item, state, jobs, capability, onSubmit, onChange, onSelect,
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className="guest-pill" aria-pressed={selected} aria-describedby={problem ? `reference-problem-${take.id}` : undefined} disabled={!!pending} onClick={() => void select(take)}>{selected ? "Using this reference" : pending === `select:${take.id}` ? "Selecting…" : "Use this reference"}</button>
             {referencesRequired && take.continuity?.status !== "passed" && !overridden && !take.stale ? <button type="button" className="guest-pill" disabled={!!pending} onClick={() => void select(take, true)}>Skip check and use this image</button> : null}
-            {referencesRequired ? <button type="button" className="film-text-button" disabled={!!pending} onClick={() => void run(`check:${take.id}`, () => onReview(scene.id, take.id), "Check finished. Review the result below the image.")}>{pending === `check:${take.id}` ? "Checking…" : "Retry image check"}</button> : null}
+            {referencesRequired || take.continuity ? <button type="button" className="film-text-button" disabled={!!pending} onClick={() => void run(`check:${take.id}`, () => onReview(scene.id, take.id), "Check finished. Review the result below the image.")}>{pending === `check:${take.id}` ? "Checking…" : "Retry image check"}</button> : null}
             {deleteControl(take)}
             {feedback(`select:${take.id}`)}{feedback(`check:${take.id}`)}
           </div>
         </div>;
-      }} /> : !imageWorking ? <p className="film-help">{referencesRequired ? "No reference image yet. Generate the opening frame for this scene first." : "No reference image selected. You can generate the video without one."}</p> : null}
+      }} /> : !imageWorking ? <p className="film-help">{referencesRequired ? "No scene image yet. Create an opening frame here, or generate video directly from the scene below." : "No reference image selected. You can generate the video without one."}</p> : null}
       <details className="mt-3"><summary className="film-text-button cursor-pointer">Add instructions for the image</summary><label className="mt-2 block text-sm" htmlFor={`image-instructions-${scene.id}`}>Additional image instructions</label><textarea id={`image-instructions-${scene.id}`} className="decision-input mt-2" rows={3} maxLength={4000} value={imageInstructions} onChange={event => setImageInstructions(event.target.value)} placeholder="For example: keep the dark shirt, move the laptop to the left, and match the reference hairstyle." /></details>
       <button type="button" className="decision-next mt-3" disabled={!!pending || !!imageWorking} onClick={() => generate("image")}>
         {pending === "image" || imageWorking ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <RefreshCw size={15} aria-hidden />}{imageWorking ? "Generating reference image…" : images.length ? "Regenerate image" : "Generate reference image"}
@@ -300,28 +319,41 @@ function SceneRow({ item, state, jobs, capability, onSubmit, onChange, onSelect,
     </ReferenceStage>
 
     <section className="scene-media-stage" aria-labelledby={`video-stage-${scene.id}`}>
-      <h4 id={`video-stage-${scene.id}`} className="font-semibold">{referencesRequired ? "2. Video" : "Video"}</h4>
-      {!referencesRequired && scene.selectedImageId ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={useOptionalImage} disabled={!!pending || !!videoWorking} onChange={event => setUseOptionalImage(event.target.checked)} />Use the selected opening image</label> : null}
-      {!imageProblem ? !directVideo ? <p className="film-action-feedback"><Check size={15} aria-hidden />Your selected reference image will be used.</p> : <p className="film-help">No character reference uploaded for this scene. Generate the video directly from your script.</p> : null}
+      <h4 id={`video-stage-${scene.id}`} className="font-semibold">Video</h4>
+      <fieldset className="mt-3" disabled={!!pending || !!videoWorking}><legend className="text-sm font-medium">Video source</legend>
+        <label className="mt-2 flex items-center gap-2 text-sm"><input type="radio" name={`video-source-${scene.id}`} checked={!useOptionalImage} onChange={() => setUseOptionalImage(false)} />Text only (no scene image)</label>
+        <label className="mt-2 flex items-center gap-2 text-sm"><input type="radio" name={`video-source-${scene.id}`} checked={useOptionalImage} onChange={() => setUseOptionalImage(true)} disabled={!scene.selectedImageId} />Use selected scene image</label>
+      </fieldset>
+      {!imageProblem ? !directVideo ? <p className="film-action-feedback"><Check size={15} aria-hidden />Your selected scene image will be used.</p> : <p className="film-help">Generate directly from your scene and written character descriptions. Uploaded photos are not sent in text-only mode, so exact photo likeness is not preserved.</p> : null}
       {onScenePatch ? <label className="mt-3 block text-sm">Video length<Select aria-label="Video length" className="decision-input mt-1" value={scene.requestedSeconds ?? state.clipSeconds ?? 5} disabled={!!pending || !!videoWorking} onChange={event => { const seconds = Number(event.target.value); void run("length", () => onScenePatch(scene.id, { requestedSeconds: seconds }), "Video length saved."); }}>{capability.choices.map(choice => <option key={choice.seconds} value={choice.seconds} disabled={!choice.available}>{choice.seconds}s{choice.available ? "" : " — unavailable"}</option>)}</Select></label> : <p className="film-help">Requested length: {item.requestedSeconds.toFixed(1)}s</p>}
       {feedback("length")}
       {scene.beats && scene.beats.length > 1 ? <p className="film-help">{scene.beats.length} shots in one video. Fewer clear actions and cuts improve consistency.</p> : null}
       <SpeechGuidance scene={scene} language={state.language ?? "en"} seconds={item.requestedSeconds} options={capability.options} />
       {renderJob(videoJob)}
-      <TakeGallery takes={videos} selectedId={scene.selectedVideoId} kind="video" render={take => <div key={take.id} className="mt-4">
+      <TakeGallery takes={videos} selectedId={scene.selectedVideoId} kind="video" render={take => {
+        const older = takeRevisionProblem(state, scene, take);
+        const approvedTake: StudioTake = { ...take, revisionOverride: {
+          approvedAt: "preview", requirements: sceneRequirements(state, scene),
+          sourceUrl: take.url!, sourceRequirements: take.sourceRequirements,
+        } };
+        const canKeep = older && !!take.duration && !continuityProblem(state, scene, approvedTake);
+        return <div key={take.id} className="mt-4">
         <video src={take.url} controls preload="metadata" className="w-full rounded-xl" aria-label={`Video take for ${scene.title}`} />
         <p className="film-help">{take.duration ? `${take.duration.toFixed(1)}s measured` : "Finished video"}{take.nativeAudio ? " · audio included" : ""}</p>
         <TakeReview take={take} required={referencesRequired} />
+        {older ? <p className="film-help">This video predates your latest scene or story changes. Preview it, then keep this version or generate a new one.</p> : videoRevisionOverridden(state, scene, take) ? <p className="film-help">You chose to keep this video after the latest changes.</p> : null}
         <div className="mt-2 flex flex-wrap items-center gap-3">
-          <button type="button" className="guest-pill" disabled={!!pending} aria-pressed={take.id === scene.selectedVideoId} onClick={() => void select(take)}>{take.id === scene.selectedVideoId ? "Using this video" : "Use this video"}</button>
-          {referencesRequired && take.continuity && take.continuity.status !== "passed" ? <button type="button" className="film-text-button" disabled={!!pending} onClick={() => void run(`check:${take.id}`, () => onReview(scene.id, take.id), "Video check finished.")}>Retry video check</button> : null}
+          {canKeep ? <button type="button" className="guest-pill" disabled={!!pending} onClick={() => void select(take, false, true)}>Use this version anyway</button>
+            : <button type="button" className="guest-pill" disabled={!!pending || older} aria-pressed={take.id === scene.selectedVideoId} onClick={() => void select(take)}>{take.id === scene.selectedVideoId && !older ? "Using this video" : "Use this video"}</button>}
+          {take.continuity && take.continuity.status !== "passed" ? <button type="button" className="film-text-button" disabled={!!pending} onClick={() => void run(`check:${take.id}`, () => onReview(scene.id, take.id), "Video check finished.")}>Retry video check</button> : null}
           {deleteControl(take)}
           {feedback(`select:${take.id}`)}{feedback(`check:${take.id}`)}
         </div>
-      </div>} />
+      </div>;
+      }} />
       <details className="mt-3"><summary className="film-text-button cursor-pointer">Add instructions for the video</summary><label className="mt-2 block text-sm" htmlFor={`video-instructions-${scene.id}`}>Additional video instructions</label><textarea id={`video-instructions-${scene.id}`} className="decision-input mt-2" rows={3} maxLength={4000} value={videoInstructions} onChange={event => setVideoInstructions(event.target.value)} placeholder="Describe a clear action, camera movement or sound while preserving the approved image." /></details>
       {imageProblem ? <p id={`video-reference-problem-${scene.id}`} className="film-reference-notice"><AlertCircle size={16} aria-hidden />{imageProblem}</p> : null}
-      <button type="button" className="decision-next mt-3" aria-describedby={imageProblem ? `video-reference-problem-${scene.id}` : undefined} disabled={!!pending || !!videoWorking || (state.language ?? "en") === "ur"} onClick={() => generate("video")}>
+      <button type="button" className="decision-next mt-3" aria-describedby={imageProblem ? `video-reference-problem-${scene.id}` : undefined} disabled={!!pending || !!videoWorking || !!imageProblem} onClick={() => generate("video")}>
         {pending === "video" || videoWorking ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <Play size={15} aria-hidden />}{videoWorking ? "Generating video…" : videos.length ? "Generate another video" : "Generate video"}
       </button>
       {feedback("video")}
@@ -333,7 +365,7 @@ function SceneRow({ item, state, jobs, capability, onSubmit, onChange, onSelect,
 
 function ReferenceStage({ sceneId, required, children }: { sceneId: string; required: boolean; children: React.ReactNode }) {
   const content = <section className="scene-media-stage" aria-labelledby={`image-stage-${sceneId}`}>
-    <h4 id={`image-stage-${sceneId}`} className="font-semibold">{required ? "1. Reference image" : "Reference image (optional)"}</h4>{children}
+    <h4 id={`image-stage-${sceneId}`} className="font-semibold">Scene image{required ? "" : " (optional)"}</h4>{children}
   </section>;
   return required ? content : <details className="mt-3"><summary className="film-text-button cursor-pointer">Add a reference image (optional)</summary>{content}</details>;
 }
@@ -353,15 +385,15 @@ function TakeGallery({ takes, selectedId, kind, render }: { takes: StudioTake[];
 
 function TakeReview({ take, required, overridden = false }: { take: StudioTake; required: boolean; overridden?: boolean }) {
   if (overridden) return <p className="film-action-feedback"><Check size={14} aria-hidden />Image check skipped. You chose to use this image.</p>;
-  if (!required) return <p className="film-help">Review this {take.kind} yourself. No character reference check is required.</p>;
+  if (!required && !take.continuity) return <p className="film-help">Review this {take.kind} yourself. No character reference check is required.</p>;
   const review = take.continuity;
   if (!review) return <p className="film-help">Scene and character checks have not run. Review this {take.kind} before selecting it.</p>;
-  if (review.status === "passed") return <p className="film-action-feedback"><Check size={14} aria-hidden />{review.sceneCheck ? "Scene and character checks passed." : "Character appearance check passed."}</p>;
+  if (review.status === "passed") return <p className="film-action-feedback"><Check size={14} aria-hidden />{take.conditioningMode === "text" ? "Scene and written cast checks passed. Photo likeness was not requested." : review.sceneCheck ? "Scene and character checks passed." : "Character appearance check passed."}</p>;
   return <div className={`take-review-result ${review.status === "failed" ? "mismatch" : ""}`} role={review.status === "failed" || review.status === "error" ? "alert" : "status"}>
     <p className="font-semibold">{review.status === "failed" ? `This ${take.kind} does not match the scene and/or character profile.` : review.status === "pending" ? "Checking scene and character appearance…" : review.status === "error" ? "The check could not finish." : "The scene or character match is uncertain."}</p>
     {review.sceneCheck && review.sceneCheck.verdict !== "match" ? <p>Scene: {review.sceneCheck.notes}</p> : null}
     {review.checks?.filter(check => check.verdict !== "match").map(check => <p key={check.characterId}>{take.identity?.find(identity => identity.characterId === check.characterId)?.name ?? "Character"}: {check.notes}</p>)}
-    {review.error ? <p>{review.error}</p> : null}
+    {review.error ? <p>{userFacingError(review.error, "We couldn't check this take. Try checking it again before using it.")}</p> : null}
     {take.kind === "image" ? <p>Retry the check, regenerate with additional instructions, or choose Skip check and use this image.</p> : null}
   </div>;
 }

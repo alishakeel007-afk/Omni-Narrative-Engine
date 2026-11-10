@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
+import { requireStudioUser } from "@/lib/studio/auth";
 import { loadStudio, StudioError } from "@/lib/studio/store";
 import {
   changeSceneJob,
@@ -31,10 +31,10 @@ function failure(error: unknown) {
     {
       error:
         error instanceof z.ZodError
-          ? error.issues[0]?.message
+          ? "We couldn't start this generation. Refresh the page and try again."
           : error instanceof StudioError
             ? error.message
-            : "Scene jobs couldn't be updated. Check the worker and database connection.",
+            : "Generation progress could not be updated. Please try again in a moment.",
     },
     {
       status:
@@ -51,10 +51,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const {
-      data: { user },
-    } = await (await createClient()).auth.getUser();
-    if (!user) throw new StudioError("Unauthorized", 401);
+    const user = await requireStudioUser();
     const id = (await context.params).id;
     const loaded = await loadStudio(user.id, id);
     const queue = await listSceneJobs(user.id, id, { loaded, includeThreads: false });
@@ -71,10 +68,7 @@ export async function POST(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const {
-      data: { user },
-    } = await (await createClient()).auth.getUser();
-    if (!user) throw new StudioError("Unauthorized", 401);
+    const user = await requireStudioUser();
     const id = (await context.params).id;
     const input = schema.parse(await request.json());
     if (input.action === "submit") {

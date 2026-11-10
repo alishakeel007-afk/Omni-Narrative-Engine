@@ -65,8 +65,8 @@ const { loadTs } = require("../scripts/test-studio.cjs");
     "@supabase/ssr": {
       createServerClient: () => ({
         auth: {
-          getUser: async () => ({
-            data: { user: signedIn ? { id: "qa" } : null },
+          getClaims: async () => ({
+            data: { claims: signedIn ? { sub: "qa" } : {} },
           }),
           exchangeCodeForSession: async () => ({
             error: badCode ? new Error("Expired") : null,

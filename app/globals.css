@@ -14,7 +14,7 @@
 .film-action-feedback, .film-reference-notice { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; font-size: 13px; line-height: 1.6; }
 .film-action-feedback svg, .film-reference-notice svg, .film-action-error > svg { flex-shrink: 0; margin-top: 3px; }
 .film-action-error, .take-review-result { padding: 12px; margin-top: 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; line-height: 1.65; }
-.film-action-error, .take-review-result.mismatch { border-color: #be7d37; background: #fff8ef; }
+.film-action-error, .take-review-result.mismatch { border-inline-start: 3px solid var(--ink); background: var(--bg); color: var(--ink); overflow-wrap: anywhere; }
 .take-review-result p + p { margin-top: 6px; }
 
 :root {

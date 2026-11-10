@@ -26,7 +26,7 @@ const questions = [
   ],
   [
     "Is Urdu available?",
-    "Not yet. You can write and save an Urdu script now; Urdu video and lip-sync are coming soon.",
+    "Yes. Select Urdu in Setup. Urdu-script speech is generated first and supplied to the video model for lip synchronization. Review pronunciation, speaker assignment and mouth movement before using a take.",
   ],
 ];
 

@@ -95,7 +95,7 @@ class StudioError extends Error {
   script = await ai.generateFilmScript({ state: project, idea: "a caretaker" });
   // English may carry several speakers in one clip; the single-turn rule is not
   // imposed on it.
-  assert.match(asked[0], /CAN carry several speakers across its internal cuts/);
+  assert.match(asked[0], /LTX generates English dialogue, music, ambience and effects together/);
   assert.doesNotMatch(asked[0], /One clip contains at most ONE speaking turn/);
   // Multi-shot is offered as an option, not required.
   assert.match(asked[0], /Optionally give a scene "shots"/);
@@ -205,12 +205,11 @@ class StudioError extends Error {
   replies = [urduScene];
   script = await ai.generateFilmScript({ state: urduProject, idea: "x" });
   assert.equal(script.title, "ٹیپ", "Urdu script passes the guard");
-  // Urdu is told the single-turn rule, and told to omit shots entirely.
-  assert.match(asked[0], /AT MOST ONE dialogue line/);
-  assert.match(asked[0], /Omit "shots" entirely/);
-  assert.match(asked[0], /drives ONE mouth/);
+  assert.match(asked[0], /synthesized separately/);
+  assert.match(asked[0], /Multiple named speakers can take turns/);
+  assert.doesNotMatch(asked[0], /AT MOST ONE dialogue line|drives ONE mouth/);
 
-  // Two Urdu turns in a clip has no answer for which face moves when.
+  // Dubbed Urdu preserves multiple speaking turns in one clip.
   replies = [
     {
       ...urduScene,
@@ -225,10 +224,8 @@ class StudioError extends Error {
       ],
     },
   ];
-  await assert.rejects(
-    () => ai.generateFilmScript({ state: urduProject, idea: "x" }),
-    (error) => /one speaking turn per clip/.test(error.message) && error.status === 422,
-  );
+  const urduExchange = await ai.generateFilmScript({ state: urduProject, idea: "x" });
+  assert.equal(urduExchange.scenes[0].dialogues.length, 2, "Urdu keeps both authored turns");
 
   // --- assistance modes ---------------------------------------------------
   asked = [];
@@ -364,7 +361,7 @@ class StudioError extends Error {
   replies = [{ scenes: [
     { id: "a", location: "Omni: a generic gate", lighting: "Warm sodium streetlight", delivery: "N/A", wardrobe: [{ character: "Rohan", outfit: "Omni: jeans" }] },
     { id: "b", location: "Same hostel, corridor", camera: "x".repeat(1500), music: "", background: "Three boys playing carrom", expression: [{ character: "Samir", look: "Sly half-smile" }, { character: "Rohan", look: "None" }, { character: "Vikram", look: "Not cast" }], wardrobe: [{ character: "samir", outfit: "Cricket jersey, sleeves rolled" }, { character: "Vikram", outfit: "Not in this scene" }, { character: "Rohan", outfit: "Grey kurta" }] },
-    { id: "ghost", location: "A scene that no longer exists" },
+    { id: "c" },
   ] }];
   const reply = await ai.directScenes(directed);
   assert.match(asked[0], /"originalIdea":"A student enters a hostel"/, "The rough idea anchors the direction");

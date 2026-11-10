@@ -46,7 +46,7 @@ function apiFixture(initial = fresh()) {
   const forbidden = async () => { throw new Error("Unexpected external service call in isolated test"); };
   const route = loadTs("app/api/studio/[id]/route.ts", {
     "next/server": { NextResponse: { json: (value, init) => Response.json(value, init) } },
-    "@/lib/supabase/server": { createClient: async () => ({ auth: { getUser: async () => ({ data: { user } }) } }) },
+    "@/lib/supabase/server": { createClient: async () => ({ auth: { getClaims: async () => ({ data: { claims: user ? { sub: user.id } : {} } }) } }) },
     "@/lib/prisma": {},
     "@/lib/studio/store": { StudioError,
       loadStudio: async (owner, id) => {

@@ -5,14 +5,15 @@
 // generation and never resubmits: polling only reads job status, so a failure
 // is reported, not retried.
 //
-//   node scripts/spike-a2vid.cjs --audio <file> --image <file> [--minutes 30]
+//   node scripts/spike-a2vid.cjs --audio <file> --image <file> [--minutes 30] [--local-only]
+// --local-only checks inference and saves a review file without storage archiving.
 const fs = require("node:fs");
 const path = require("node:path");
 const { randomUUID } = require("node:crypto");
 const { loadTs } = require("./test-studio.cjs");
 
 const root = path.resolve(__dirname, "..");
-require("dotenv").config({ path: path.join(root, ".env.local") });
+require("dotenv").config({ path: path.join(root, ".env.local"), quiet: true });
 
 function arg(name, fallback) {
   const index = process.argv.indexOf(`--${name}`);
@@ -23,16 +24,12 @@ const audioFile = arg("audio");
 const imageFile = arg("image");
 const budgetMinutes = Number(arg("minutes", "30"));
 const outputDir = arg("out", path.join(root, ".run-screenshots", "a2vid-spike"));
-
-// The spike enables the gated pipeline for this process only; .env.local is
-// left alone so nothing is turned on for the app without an explicit change.
-process.env.STUDIO_LTX_AUDIO_PIPELINE = "a2vid";
+const localOnly = process.argv.includes("--local-only");
 
 const PROMPT = [
-  "A woman in a dark navy suit jacket and pale pink shirt sits upright on a blue sofa against a plain green background, facing the camera and speaking directly to it.",
-  "Medium close-up, eye level, static camera, even studio lighting. Her long dark hair falls over her left shoulder.",
-  "She is the only person in frame and the only voice.",
-  "Speak the supplied audio exactly as provided. Do not add any other speech, narration, voiceover or subtitles.",
+  "The person in the approved reference sits still and speaks the supplied Urdu audio. Preserve the face, hair, outfit and room in the reference.",
+  "One continuous medium close-up, eye level, static camera and steady lighting. Keep the mouth visible; natural restrained speaking motion, no cuts or extra people.",
+  "This person is the only speaker. Match lip movement to the supplied audio exactly; the mouth rests during silent intervals. No added words or subtitles.",
 ].join("\n");
 
 function elapsed(since) {
@@ -47,23 +44,16 @@ function elapsed(since) {
 
   const storage = loadTs("lib/supabase-storage.ts");
   const ltx = loadTs("lib/studio/ltx.ts");
-  if (!ltx.audioVideoEnabled()) throw new Error("Audio pipeline is not enabled.");
+  if (!ltx.nativeVideoEnabled()) throw new Error("Modal video backend is not enabled.");
 
   const started = Date.now();
   const deadline = started + budgetMinutes * 60_000;
 
-  // 1. Publish the conditioning speech where the worker is allowed to read it.
+  // 1. Use the same checkpointed speech payload as production Urdu scenes.
   const audioBytes = fs.readFileSync(audioFile);
-  const uploaded = await storage.uploadToSupabaseStorage({
-    bucket: process.env.SUPABASE_AUDIO_BUCKET || "generated-audio",
-    path: `spike/a2vid-${randomUUID()}.mp3`,
-    body: audioBytes,
-    contentType: "audio/mpeg",
-    upsert: true,
-  });
-  console.log(`[${elapsed(started)}s] uploaded conditioning audio (${audioBytes.length} bytes)`);
+  console.log(`[${elapsed(started)}s] loaded conditioning audio (${audioBytes.length} bytes)`);
 
-  // 2. Publish the reference portrait: startLtxAudioVideo reads it as an image
+  // 2. Publish the reference portrait: startLtxVideo reads it as an image
   //    payload through the same host allowlist.
   const imageBytes = fs.readFileSync(imageFile);
   const portrait = await storage.uploadToSupabaseStorage({
@@ -78,27 +68,40 @@ function elapsed(since) {
   // 3. Exactly one billable submission.
   const requestId = randomUUID();
   const submitted = Date.now();
-  const take = await ltx.startLtxAudioVideo({
+  const take = await ltx.startLtxVideo({
     prompt: PROMPT,
-    audioUrl: uploaded.publicUrl,
+    speechMode: "condition",
+    speech: [{ key: requestId, audio_base64: audioBytes.toString("base64"), group: 0, text: "Urdu lip-sync validation", speakerId: "speaker", speakerName: "Reference person", language: "ur" }],
     imageUrl: portrait.publicUrl,
     identity: [],
     continuityKey: `spike-${requestId}`,
     requestId,
-    // Validation size: enough to judge mouth movement at lower GPU cost.
-    width: 768,
-    height: 512,
-  });
+    seconds: 5,
+  }, async input => { fs.writeFileSync(path.join(outputDir, `request-${requestId}.json`), JSON.stringify(input, null, 2)); });
   console.log(`[${elapsed(started)}s] submitted job ${take.providerId} (request ${requestId})`);
+  fs.writeFileSync(path.join(outputDir, "submission.json"), JSON.stringify({ requestId, take }, null, 2));
 
   // 4. Read-only polling. pollLtxVideo archives the MP4 to Supabase on success.
   let lastStatus = "";
   while (Date.now() < deadline) {
     await new Promise((resolve) => setTimeout(resolve, 15_000));
     try {
-      await ltx.pollLtxVideo("spike", "shot-1", take);
+      if (localOnly) {
+        const detail = await (await ltx.ltxRequest(`/jobs/${encodeURIComponent(take.providerId)}`)).json();
+        take.status = detail.status;
+        take.error = detail.error;
+        if (detail.status === "complete") {
+          fs.writeFileSync(path.join(outputDir, "render-result.json"), JSON.stringify(detail, null, 2));
+          const response = await ltx.ltxRequest(`/jobs/${encodeURIComponent(take.providerId)}/file`);
+          fs.writeFileSync(path.join(outputDir, "review.mp4"), Buffer.from(await response.arrayBuffer()));
+          console.log(`[${elapsed(started)}s] saved local review.mp4; storage archiving was not tested`);
+          return;
+        }
+      } else {
+        await ltx.pollLtxVideo("spike", "shot-1", take);
+      }
     } catch (error) {
-      console.log(`[${elapsed(started)}s] poll error: ${error.message}`);
+      console.log(`[${elapsed(started)}s] poll error: ${error.message.slice(0, 240)}`);
       if (Date.now() >= deadline) break;
       continue;
     }

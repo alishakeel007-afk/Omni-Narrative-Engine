@@ -23,7 +23,7 @@ export const studioEditSchema = z
     videoVolume: z.number().min(0).max(1),
     fadeIn: z.number().min(0).max(5).optional(),
     fadeOut: z.number().min(0).max(5).optional(),
-    texts: z.array(textOverlaySchema).max(8).optional(),
+    texts: z.array(textOverlaySchema).max(24).optional(),
   })
   .refine(
     (value) => !value.end || value.end > value.start,
@@ -47,7 +47,7 @@ export const timelineClipSchema = z
     musicVolume: z.number().min(0).max(1).optional(),
     fadeIn: z.number().min(0).max(5).optional(),
     fadeOut: z.number().min(0).max(5).optional(),
-    texts: z.array(textOverlaySchema).max(8).optional(),
+    texts: z.array(textOverlaySchema).max(24).optional(),
     stale: z.boolean().optional(),
   })
   .refine((value) => value.sourceOut > value.sourceIn, "A clip must end after it starts.")

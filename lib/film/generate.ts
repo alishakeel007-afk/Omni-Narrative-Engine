@@ -5,7 +5,7 @@ import type {
   StudioTake,
   TimelineClip,
 } from "@/types/studio";
-import { characterReferences, continuityProblem } from "@/lib/studio/identity";
+import { continuityProblem, videoRevisionOverridden } from "@/lib/studio/identity";
 import {
   clipSeconds as resolveClipSeconds,
   clipCapability,
@@ -23,8 +23,7 @@ import { clipProblem } from "./shots";
  * derivation of scenes into separate shot records, because that would turn one
  * source file into several and break exactly the thing the beats are for.
  *
- * On the Urdu lip-sync path a clip carries one speaking turn, so a scene with
- * more than one line is refused at authoring time rather than silently split.
+ * English keeps native model audio; Urdu uses measured speech conditioning.
  */
 
 export const MAX_FILM_CLIPS = 24;
@@ -70,13 +69,8 @@ function castProblem(state: StudioState, scene: StudioScene) {
   );
   if (cast.length !== scene.characterIds.length)
     return "A character in this scene no longer exists. Fix the cast in Script & Characters.";
-  const unready = cast.filter(
-    (character) => character.locked && !characterReferences(character).length,
-  );
-  if (unready.length)
-    return `${unready
-      .map((character) => character.name)
-      .join(", ")} ${unready.length > 1 ? "need" : "needs"} an approved reference before this scene can be generated.`;
+  // Photo readiness is checked when choosing image conditioning. Text-only
+  // video remains available for the same cast using their written profiles.
   return null;
 }
 
@@ -110,7 +104,8 @@ export function sceneGeneration(
 
   // A stopped job is reported before anything else: the user has to decide
   // whether to retry it, and a stale notice would hide that.
-  if (job && !["complete", "cancelled"].includes(job.status))
+  if (job && !["complete", "cancelled"].includes(job.status) &&
+    !(selected && videoRevisionOverridden(state, scene, selected) && !continuityProblem(state, scene, selected)))
     return {
       ...base,
       status: "failed",
@@ -132,7 +127,7 @@ export function sceneGeneration(
     problem: "Review the finished take and choose Use take. Generating again creates a new paid take." } : { ...base, status: "pending" };
   // `stale` is set when the take's recorded requirements stopped matching the
   // scene, so an edit elsewhere never silently invalidates this one.
-  if (selected.stale || scene.outdated || continuityProblem(state, scene, selected))
+  if (continuityProblem(state, scene, selected))
     return {
       ...base,
       status: "stale",
@@ -226,6 +221,8 @@ export function assembleClips(state: StudioState): TimelineClip[] {
         sourceOut: take.duration,
         // The clip's own baked soundtrack. Not a dialogue-only control.
         clipVolume: take.nativeAudio ? 1 : 0,
+        ...(take.captionNarration && take.narration ? { texts: [{ text: take.narration.replace(/(.{1,42})(?:\s+|$)/g, "$1\n").trim(), x: 0.5, y: 0.82, size: 40, color: "#ffffff", start: 0, end: 0 }] } : {}),
+        ...(take.speechCaptions?.length ? { texts: take.speechCaptions.map(text => ({ ...text, text: text.text.replace(/(.{1,42})(?:\s+|$)/g, "$1\n").trim() })) } : {}),
       },
     ];
   });

@@ -1,5 +1,9 @@
 "use client";
 
+import { ErrorNotice } from "@/components/ui/error-notice";
+
+import { userFacingError } from "@/lib/user-facing-error";
+
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
@@ -184,7 +188,7 @@ export function GuestWorkflow({ embedded = false, capability: serverCapability }
       setPreviewDraft(JSON.stringify(draft));
       request.current = null;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "That draft could not be built.");
+      setError(userFacingError(cause, "That draft could not be built."));
     } finally {
       setBusy(false);
     }
@@ -205,7 +209,7 @@ export function GuestWorkflow({ embedded = false, capability: serverCapability }
       });
       router.push(`/${target}?next=${encodeURIComponent(studioEntryPath(id))}` as Route);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Your idea could not be saved.");
+      setError(userFacingError(cause, "Your idea could not be saved."));
     }
   }
 
@@ -260,7 +264,7 @@ export function GuestWorkflow({ embedded = false, capability: serverCapability }
             </> },
             { id: "review", title: "See your idea become scenes", description: "Try a script preview, or carry your saved idea straight into your account.", ready, content: <>
               <p className="whitespace-pre-wrap text-sm leading-7">{draft.idea}</p>{draft.visualStyle ? <p className="film-help">Visual style: {draft.visualStyle}</p> : null}
-              {error ? <p className="guest-error" role="alert">{error}</p> : null}
+              {error ? <ErrorNotice message={error} /> : null}
               <button type="button" className="guest-back mt-5" disabled={!ready || busy} onClick={() => continueToAccount("signup")}>Continue without a preview</button>
               <p className="guest-note mt-3">Omni help and previews share three free guest turns.</p>
             </> },

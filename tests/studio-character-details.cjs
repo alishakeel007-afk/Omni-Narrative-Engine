@@ -18,7 +18,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   let submittedImage;
   const route = loadTs("app/api/studio/[id]/route.ts", {
     "next/server": { NextResponse: { json: (value, init) => Response.json(value, init) } },
-    "@/lib/supabase/server": { createClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: "owner" } } }) } }) },
+    "@/lib/supabase/server": { createClient: async () => ({ auth: { getClaims: async () => ({ data: { claims: { sub: "owner" } } }) } }) },
     "@/lib/prisma": {},
     "@/lib/studio/store": { StudioError, loadStudio: async () => ({ project: { id: "workspace", userId: "owner" }, state: structuredClone(state) }),
       saveStudio: async (_loaded, next) => (state = { ...structuredClone(next), revision: state.revision + 1 }) },
@@ -64,7 +64,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   let prompts = [], replies = [];
   const ai = loadTs("lib/film/ai.ts", { "@/lib/studio/ai": { askModel: async prompt => { prompts.push(prompt); return replies.shift(); } }, "@/lib/studio/store": { StudioError } });
   state = structuredClone(base); state.characters[0].details = details;
-  replies = [{ scenes: [] }, { characters: [{ id: "a", appearance: "Young woman with dark braided hair, a blue cotton kurta and practical shoes; uncovered hair." }], scenes: [] }];
+  replies = [{ scenes: [] }, { characters: [{ id: "a", appearance: "Young woman with dark braided hair, a blue cotton kurta and practical shoes; uncovered hair." }], scenes: state.scenes.map(scene => ({ id: scene.id })) }];
   const reply = await ai.directScenes(state);
   assert.equal(prompts.length, 2, "Missing reusable profiles are retried rather than inventing new appearances independently per scene");
   assert.match(prompts[0], /"nationality":"Pakistani"/); assert.match(prompts[0], /Names alone never establish nationality, religion/);

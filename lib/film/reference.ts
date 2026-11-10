@@ -19,7 +19,7 @@ export function sceneReferenceProblem(state: StudioState, scene: StudioScene) {
   const image = scene.takes.find(take => take.id === scene.selectedImageId && take.kind === "image");
   return image
     ? referenceTakeProblem(state, scene, image)
-    : sceneHasCharacterReferences(state, scene)
-      ? "This scene uses an uploaded character reference. Generate a scene image first, then choose Use this reference after its checks pass, or skip the check and use the image."
+    : scene.characterIds.length > 0
+      ? "Generate a scene image first showing every selected character, check their faces and clothing, then choose Use this reference. The video will animate that approved composition."
       : undefined;
 }

@@ -1,5 +1,10 @@
 "use client";
 
+import { studioFetch } from "@/lib/auth/studio-fetch";
+
+import { userFacingError } from "@/lib/user-facing-error";
+import { ErrorNotice } from "@/components/ui/error-notice";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { Route } from "next";
@@ -41,7 +46,7 @@ export default function DashboardScreen() {
         if (!entry) throw new Error("This saved idea is no longer available in this browser. Return to the landing page to start again.");
         // A guest trial is claimed first, so the conversation it already holds
         // is not abandoned in favour of an empty project.
-        const trial = entry.guestProjectId ? await fetch("/api/studio/guest/claim", {
+        const trial = entry.guestProjectId ? await studioFetch("/api/studio/guest/claim", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(entry?.guestProjectId ? { id: entry.guestProjectId } : {}),
@@ -50,7 +55,7 @@ export default function DashboardScreen() {
           .catch(() => null) : null;
         let id: string | undefined = entry?.projectId ?? trial?.id ?? undefined;
         if (!id) {
-          const created = await fetch("/api/studio", { method: "POST" });
+          const created = await studioFetch("/api/studio", { method: "POST" });
           const body = await created.json();
           if (!created.ok) throw new Error(body.error || "Your story could not be created.");
           id = body.id as string;
@@ -66,7 +71,7 @@ export default function DashboardScreen() {
         if (entry?.setup?.clipSeconds) patch.clipSeconds = entry.setup.clipSeconds;
         if (entry?.setup?.sourceScript) patch.sourceScript = entry.setup.sourceScript;
         if (Object.keys(patch).length > 1) {
-          const saved = await fetch(`/api/studio/${id}`, {
+          const saved = await studioFetch(`/api/studio/${id}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action: "workflow", patch }),
@@ -78,7 +83,7 @@ export default function DashboardScreen() {
       } catch (cause) {
         // Fall back to the list rather than stranding them on a spinner.
         setHandoff(false);
-        setError(cause instanceof Error ? cause.message : "Your story could not be opened. Your idea is still saved in this browser.");
+        setError(userFacingError(cause, "Your story could not be opened. Your idea is still saved in this browser."));
         router.replace("/dashboard" as Route);
       }
     })();
@@ -89,14 +94,14 @@ export default function DashboardScreen() {
     setLoadFailed(false);
     (async () => {
       try {
-        const response = await fetch("/api/studio", { cache: "no-store" });
+        const response = await studioFetch("/api/studio", { cache: "no-store" });
         const body = await response.json();
         if (!active) return;
         if (!response.ok) throw new Error(body.error || "Your projects could not be loaded.");
         setProjects(body.projects);
       } catch (cause) {
         if (!active) return;
-        setError(cause instanceof Error ? cause.message : "Your projects could not be loaded.");
+        setError(userFacingError(cause, "Your projects could not be loaded."));
         setLoadFailed(true);
         setProjects([]);
       }
@@ -110,12 +115,12 @@ export default function DashboardScreen() {
     setCreating(true);
     setError("");
     try {
-      const response = await fetch("/api/studio", { method: "POST" });
+      const response = await studioFetch("/api/studio", { method: "POST" });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "The project could not be created.");
       router.push(`/story/${body.id}` as Route);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The project could not be created.");
+      setError(userFacingError(cause, "The project could not be created."));
       setCreating(false);
     }
   }, [router]);
@@ -132,7 +137,7 @@ export default function DashboardScreen() {
     setDeleting(project.id);
     setError("");
     try {
-      const response = await fetch(`/api/studio/${project.id}`, { method: "DELETE" });
+      const response = await studioFetch(`/api/studio/${project.id}`, { method: "DELETE" });
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
         throw new Error(body.error || "The project could not be deleted.");
@@ -141,7 +146,7 @@ export default function DashboardScreen() {
       setProjects((current) => (current || []).filter((item) => item.id !== project.id));
       setConfirmingDelete(null);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The project could not be deleted.");
+      setError(userFacingError(cause, "The project could not be deleted."));
     } finally {
       setDeleting(null);
     }
@@ -187,19 +192,10 @@ export default function DashboardScreen() {
         </header>
 
         {error ? (
-          <p
-            role="alert"
-            className="mt-6 rounded-xl border border-[var(--line)] px-4 py-3 text-sm font-medium text-[var(--ink)]"
-          >
-            {error}{" "}
-            <button
-              type="button"
-              onClick={() => setAttempt((value) => value + 1)}
-              className="underline underline-offset-2"
-            >
-              Try again
-            </button>
-          </p>
+          <ErrorNotice message={error} className="mt-6">
+            {loadFailed ? <button type="button" className="guest-pill" onClick={() => { setError(""); setAttempt(value => value + 1); }}>Reload stories</button> : null}
+            <button type="button" className="guest-pill" onClick={() => setError("")}>Dismiss</button>
+          </ErrorNotice>
         ) : null}
 
         {projects === null ? (

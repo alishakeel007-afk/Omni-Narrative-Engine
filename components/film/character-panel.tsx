@@ -1,5 +1,9 @@
 "use client";
 
+import { ErrorNotice } from "@/components/ui/error-notice";
+
+import { userFacingError } from "@/lib/user-facing-error";
+
 import { Select } from "@/components/ui/select";
 import { CharacterDetailsEditor } from "./character-details-editor";
 import { characterAppearanceText } from "@/lib/film/character-details";
@@ -62,8 +66,8 @@ export function CharacterPanel({
         <h3 className="text-sm font-semibold text-[var(--ink)]">Characters</h3>
         <p className="text-xs leading-5 text-[var(--muted)]">
           {urdu
-            ? "Urdu video and lip-sync are coming soon. You can save character drafts now."
-            : "English speech is generated with each clip. Voice is not selectable in this version, and a character's voice may differ between clips."}
+            ? "Urdu voices read the saved Urdu-script lines. Review each character's voice below."
+            : "LTX generates English voices with the video. Describe each character's delivery in the scene; no separate voice generation runs."}
         </p>
       </div>
 
@@ -155,7 +159,7 @@ function CharacterCard({
   const changeReference = async (referenceId: string, operation: "primary" | "remove") => {
     setBusy(`reference:${referenceId}`); setError("");
     try { if (!await onReference(character.id, referenceId, operation)) throw new Error("The reference change was not saved. Please try again."); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "The reference could not be changed."); }
+    catch (cause) { setError(userFacingError(cause, "The reference could not be changed.")); }
     finally { setBusy(""); }
   };
 
@@ -261,7 +265,7 @@ function CharacterCard({
       </div>
       <p className="film-help">Portrait generation uses provider credits. Save the appearance first, then approve a result as a reference and lock the reviewed identity.</p>
       {state.messages.filter(message => message.portraitCharacterId === character.id).map(message => <div key={message.id} className="mt-3">
-        {message.imageError || message.image?.error ? <p role="alert" className="film-help">{message.imageError || message.image?.error}</p> : null}
+        {message.imageError || message.image?.error ? <ErrorNotice message={message.imageError || message.image?.error || ""} title="The portrait needs attention" /> : null}
         {message.image?.status === "complete" && message.image.url ? <>
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={message.image.url} alt={`Concept portrait of ${character.name}`} className="h-40 w-40 rounded-lg object-cover" />
@@ -279,7 +283,7 @@ function CharacterCard({
               form.set("skipAnalysis", "true");
               const problem = await onUpload(form);
               if (problem) throw new Error(problem);
-            } catch (cause) { setError(cause instanceof Error ? cause.message : "The portrait could not be approved."); }
+            } catch (cause) { setError(userFacingError(cause, "The portrait could not be approved.")); }
             setBusy("");
           }}>Approve and use as reference</button>
         </> : message.image && ["queued", "rendering"].includes(message.image.status) ?
@@ -305,6 +309,7 @@ function CharacterCard({
         <span className="text-xs font-medium text-[var(--ink)]">
           Reference views ({views.length}/{MAX_VIEWS})
         </span>
+        <p className="mt-1.5 text-xs leading-5 text-[var(--muted)]">Use a photo of one person. We'll crop around them when reading their appearance and keep your original photo.</p>
         {views.length === 0 ? (
           <p className="mt-1.5 text-xs leading-5 text-[var(--muted)]">
             No reference views. Generation needs at least one, and the
@@ -393,8 +398,8 @@ function CharacterCard({
         <label className="mt-4 block">
           <span className="text-xs font-medium text-[var(--ink)]">Voice</span>
           <Select aria-label="Voice"
-            disabled
-            title="Urdu video generation and lip-sync are coming soon. Existing voice settings are preserved."
+            disabled={!!busy}
+            title="Choose a configured Urdu voice for this character."
             value={character.voice?.archetype ?? ""}
             onChange={(event) => {
               const option = URDU_VOICE_ARCHETYPES.find(
@@ -414,11 +419,9 @@ function CharacterCard({
         </label>
       ) : null}
 
-      {assist.error ? <p role="alert" className="mt-3 text-sm">{assist.error}</p> : null}
+      {assist.error ? <ErrorNotice message={assist.error} /> : null}
       {error ? (
-        <p role="alert" className="mt-3 text-xs font-medium text-[var(--ink)]">
-          {error}
-        </p>
+        <ErrorNotice message={error} />
       ) : null}
 
       <div className="mt-4 flex flex-wrap gap-2">
@@ -532,9 +535,7 @@ function AddCharacter({
         }}
       />
       {error ? (
-        <p role="alert" className="mt-2 text-xs font-medium text-[var(--ink)]">
-          {error}
-        </p>
+        <ErrorNotice message={error} />
       ) : null}
       <div className="mt-3 flex gap-2">
         <button

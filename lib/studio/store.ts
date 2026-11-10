@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { EMPTY_STUDIO, normalizeStudioState, type StudioState } from "@/types/studio";
 import { sceneImageRequirements, sceneRequirements } from "./identity";
 import { markStaleClips } from "@/lib/film/edit";
+import type { CharacterReferenceImage } from "./character-crop";
 
 function refreshFreshness(state: StudioState) {
   for (const scene of state.scenes) {
@@ -68,10 +69,11 @@ export async function createStudio(userId: string) {
   });
   return { id: project.id, state: structuredClone(EMPTY_STUDIO) };
 }
-export async function referenceData(workspaceId: string, id: string) {
+export async function referenceData(workspaceId: string, id: string, includeAnalysisCrop = false): Promise<CharacterReferenceImage> {
   const memory = await prisma.filmReference.findFirst({
     where: { workspaceId, id },
   });
   if (!memory) throw new StudioError("Character reference not found.", 404);
-  return JSON.parse(memory.content) as { data: string; mimeType: string };
+  const image = JSON.parse(memory.content) as CharacterReferenceImage;
+  return includeAnalysisCrop ? image : { data: image.data, mimeType: image.mimeType };
 }

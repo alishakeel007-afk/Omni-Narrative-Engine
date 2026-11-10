@@ -254,7 +254,7 @@ export function markStaleClips(state: StudioState, clips: TimelineClip[]): Timel
       scene.selectedVideoId === clip.sourceTakeId &&
       !!source &&
       source.status === "complete" &&
-      !scene.outdated && !continuityProblem(state, scene, source);
+      !continuityProblem(state, scene, source);
     if (current) {
       if (!clip.stale) return clip;
       const { stale, ...rest } = clip;

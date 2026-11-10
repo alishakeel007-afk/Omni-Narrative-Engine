@@ -1,5 +1,7 @@
 "use client";
 
+import { ErrorNotice } from "@/components/ui/error-notice";
+
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { Loader2, X } from "lucide-react";
 import type { StudioState } from "@/types/studio";
@@ -16,7 +18,7 @@ export function FieldAssist({ projectId, state, field, label, value = "", sceneI
   const [result, setResult] = useState<AssistResult>();
   const [accepting, setAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState("");
-  const context = { title: state.title, premise: state.premise, sourceScript: state.sourceScript, visualStyle: state.visualStyle, creativeBrief: state.creativeBrief };
+  const context = { title: state.title, premise: state.premise, sourceScript: state.sourceScript, world: state.world, visualStyle: state.visualStyle, creativeBrief: state.creativeBrief, setting: state.setting };
   // Blur-saving this same answer can update scene metadata while help is in
   // flight. Cancel only when the actual decision or story context changes.
   const scene = state.scenes.find(item => item.id === sceneId);
@@ -46,7 +48,8 @@ export function FieldAssist({ projectId, state, field, label, value = "", sceneI
         <input id={`ask-${field}-${sceneId ?? characterId ?? "story"}-${dialogueId ?? ""}`} value={message} maxLength={2000} onChange={event => setMessage(event.target.value)} placeholder="For example: keep the mood hopeful" className="min-w-0 flex-1 rounded-lg border border-[var(--line)] px-3 py-2 text-sm" />
         <button type="submit" className="guest-pill" disabled={Boolean(assist.pendingKey)}>Ask</button>
       </form>
-      {assist.error || acceptError ? <p role="alert" className="mt-3 text-sm">{assist.error || acceptError} <button type="button" className="underline" onClick={() => void ask()}>Try again</button></p> : null}
+      {assist.error ? <ErrorNotice message={assist.error}><button type="button" className="guest-pill" disabled={Boolean(assist.pendingKey)} onClick={() => void ask()}>Try again</button></ErrorNotice> : null}
+      {acceptError ? <ErrorNotice message={acceptError} /> : null}
       <fieldset disabled={accepting}><AssistPanel result={result} pending={Boolean(assist.pendingKey)} guided={state.assist !== "custom"}
         onChoose={choice => void accept(choice.message)} onAccept={answer => void accept(answer)} onMore={() => void ask()} /></fieldset>
     </div> : null}
@@ -88,7 +91,7 @@ export function AssistedInput({ value = "", onSave, inputLabel, rows = 3, onDraf
     <textarea aria-label={inputLabel} aria-describedby={describedBy} aria-invalid={invalid || undefined} className="decision-input mt-2" rows={rows} value={draft} onChange={event => { setDraft(event.target.value); onDraftChange?.(event.target.value); }}
       onBlur={() => void persist(draft)} /></label>
     <p role="status" aria-live="polite" className="mt-1 min-h-4 text-xs text-[var(--muted)]">{saving ? "Saving…" : ""}</p>
-    {saveError ? <p className="mt-1 text-xs" role="alert">{saveError}</p> : null}
+    {saveError ? <ErrorNotice message={saveError}><button type="button" className="guest-pill" disabled={saving} onClick={() => void persist(draft)}>Retry saving</button></ErrorNotice> : null}
     <FieldAssist {...props} value={draft} onAccept={answer => { setDraft(answer); onDraftChange?.(answer); return persist(answer); }} />
   </div>;
 }

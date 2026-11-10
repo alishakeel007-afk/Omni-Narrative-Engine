@@ -495,7 +495,7 @@ function clip(overrides = {}) {
     },
   };
   const auth = {
-    createClient: async () => ({ auth: { getUser: async () => ({ data: { user } }) } }),
+    createClient: async () => ({ auth: { getClaims: async () => ({ data: { claims: user ? { sub: user.id } : {} } }) } }),
   };
   const route = loadTs("app/api/studio/[id]/route.ts", {
     "next/server": next,
@@ -503,7 +503,6 @@ function clip(overrides = {}) {
     "@/lib/studio/store": store,
     "@/lib/prisma": {},
     "@/lib/studio/ai": {},
-    "@/lib/audio/music-service": {},
     "@/lib/studio/media": {},
     "@/lib/studio/continuity": {},
     "@/lib/film/ai": {},
@@ -602,7 +601,7 @@ function clip(overrides = {}) {
     "An end before its start is refused",
   );
   assert.equal(
-    (await op({ kind: "patch", clipId: "c-s1", patch: { texts: Array.from({ length: 9 }, () => overlay) } })).status,
+    (await op({ kind: "patch", clipId: "c-s1", patch: { texts: Array.from({ length: 25 }, () => overlay) } })).status,
     400,
     "More overlays than the exporter accepts is refused",
   );

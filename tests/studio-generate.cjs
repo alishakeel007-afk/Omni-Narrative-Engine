@@ -350,7 +350,7 @@ function scene(overrides = {}) {
   const route = loadTs("app/api/studio/[id]/route.ts", {
     "next/server": next,
     "@/lib/supabase/server": {
-      createClient: async () => ({ auth: { getUser: async () => ({ data: { user } }) } }),
+      createClient: async () => ({ auth: { getClaims: async () => ({ data: { claims: user ? { sub: user.id } : {} } }) } }),
     },
     "@/lib/studio/store": {
       StudioError,
@@ -365,7 +365,6 @@ function scene(overrides = {}) {
     // shows. An empty queue means nothing is in flight.
     "@/lib/studio/scene-jobs": { listSceneJobs: async () => ({ jobs: [], threads: [] }) },
     "@/lib/studio/ai": {},
-    "@/lib/audio/music-service": {},
     "@/lib/studio/media": {},
     "@/lib/studio/continuity": {},
     "@/lib/film/ai": {},
@@ -411,12 +410,12 @@ function scene(overrides = {}) {
   assert.equal(response.status, 400);
   assert.match((await response.json()).error, new RegExp(`over the ${MAX_FILM_SECONDS}s`));
 
-  // --- Urdu generation is refused rather than mis-generated ---------------
+  // --- Both languages use separately authored speech ---------------------
   let startedNative = 0;
   const media = loadTs("lib/studio/media.ts", {
+    "@/lib/studio/scripted-speech": { prepareScriptedSpeech: async (state, scene) => scene.dialogues.map((line, group) => ({ key: String(group), audio_base64: "fake-audio", group, text: line.text, speakerId: "speaker", language: state.language ?? "en" })) },
     "./ltx": {
       nativeVideoEnabled: () => true,
-      audioVideoEnabled: () => false,
       startLtxVideo: async (input) => {
         startedNative += 1;
         return input;
@@ -437,22 +436,24 @@ function scene(overrides = {}) {
     characters: [],
     scenes: [scene({ characterIds: [], dialogues: [{ id: "d1", character: "Ayesha", text: "میں واپس آئی ہوں۔" }] })],
   });
-  await assert.rejects(
-    () => media.startMedia(urduProject, "project", "s1", "video", true, {}),
-    (error) => /Urdu video generation is not available yet/.test(error.message) && error.status === 503,
-  );
-  assert.equal(startedNative, 0, "Urdu text never reaches the native-audio pipeline");
+  const urduStarted = await media.startMedia(urduProject, "project", "s1", "video", true, {});
+  assert.equal(startedNative, 1);
+  assert.equal(urduStarted.speech[0].language, "ur");
+  assert.equal(urduStarted.speech[0].text, urduProject.scenes[0].dialogues[0].text);
+  assert.equal(urduStarted.speechMode, "condition");
+  assert.match(urduStarted.prompt, /speech track is supplied/);
 
   // English still generates, and asks for the configured length.
   const english = project({ characters: [], scenes: [scene({ characterIds: [] })] });
   const started = await media.startMedia(english, "project", "s1", "video", true, {});
-  assert.equal(startedNative, 1);
+  assert.equal(startedNative, 2);
   assert.equal(started.seconds, 5, "The request preserves the chosen duration; startLtxVideo derives its frame count separately");
   assert.match(started.prompt, /ONE continuous 5\.0-second take/);
+  assert.equal(started.speech, undefined, "English bypasses separate speech synthesis");
   assert.match(started.prompt, /I came back\./);
 
   console.log(
-    "PASS: assemble gates on finished scenes, appearance checks and the export length; Urdu is refused on the native path instead of generating the wrong speech.",
+    "PASS: assembly/review/export gates, native English audio without TTS, and Urdu speech conditioning before video generation.",
   );
 })().catch((error) => {
   console.error(error);

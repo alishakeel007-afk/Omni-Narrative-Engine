@@ -28,7 +28,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   assert.equal(submissions.at(-1).imageUrl, undefined, "Written character profiles can use direct video");
   assert.deepEqual(submissions.at(-1).identity, []);
   state.characters.push({ id: "other", name: "Other scene's character", appearance: "Red coat", locked: true, referenceId: "unused-photo" });
-  assert.equal(sceneReferenceProblem(state, state.scenes[0]), undefined, "A reference outside this scene's cast does not impose approval");
+  assert.match(sceneReferenceProblem(state, state.scenes[0]), /scene image first/, "Written cast defaults to a composite first frame; unrelated photos do not require locking");
   const queue = loadTs("lib/studio/scene-jobs.ts", { "./store": store,
     "@/lib/prisma": { prisma: { filmSceneJob: { findUnique: async () => null, count: async () => 0 }, $transaction: async () => { throw new Error("queue transaction reached"); } } },
   });
@@ -38,7 +38,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   await assert.rejects(() => enqueue(false), /Review and lock/);
   await assert.rejects(() => media.startMedia(state, "workspace", "scene", "image", false), /Review and lock/, "An unlocked photo is not silently discarded during a paid image generation");
   writer.locked = true;
-  await assert.rejects(() => enqueue(true), /character reference/);
+  await assert.rejects(() => enqueue(true), /queue transaction reached/, "Explicit text-only generation bypasses scene image approval");
   await assert.rejects(() => enqueue(false), /scene image first/);
   await assert.rejects(() => media.startMedia(state, "workspace", "scene", "video", false), /scene image first/);
   assert.equal(submissions.length, 2, "Blocked requests never reach video submission");
@@ -50,7 +50,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   scene.takes = [image];
   const route = loadTs("app/api/studio/[id]/route.ts", { "@/lib/studio/store": store, "@/lib/prisma": {},
     "next/server": { NextResponse: { json: (value, init) => Response.json(value, init) } },
-    "@/lib/supabase/server": { createClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: "owner" } } }) } }) },
+    "@/lib/supabase/server": { createClient: async () => ({ auth: { getClaims: async () => ({ data: { claims: { sub: "owner" } } }) } }) },
   });
   const select = (takeId = "image", skipCheck = false) => route.POST(new Request("https://app.test/api/studio/workspace", {
     method: "POST", body: JSON.stringify({ action: "select", sceneId: "scene", takeId, skipCheck }),
@@ -100,6 +100,6 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   await worker.runSceneJob({ slotId: 1, token: "lease", job });
   assert.equal(job.status, "complete"); assert.equal(publications, 1);
   assert.equal(reviews, 0, "Optional images do not spend usage on automatic approval checks");
-  assert.equal(referenceTakeProblem(state, state.scenes[0], { ...image, identity: [], sourceImageRequirements: undefined, sourceRequirements: undefined }), undefined);
+  assert.match(referenceTakeProblem(state, state.scenes[0], { ...image, identity: [], sourceImageRequirements: undefined, sourceRequirements: undefined }), /does not match the scene/, "A known scenario mismatch is never silently accepted, even without photo references");
   console.log("PASS: direct generation without cast photos, per-scene reference scope, explicit persisted image approval, unchanged failed results, actual image conditioning, approval invalidation, late-update preservation and no automatic checks for optional images. No provider calls.");
 })().catch(error => { console.error(error); process.exitCode = 1; });

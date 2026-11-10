@@ -1,6 +1,5 @@
-import type { MovieCharacterVoice } from "@/types/audio";
+import type { FilmVoiceProfile } from "@/types/studio";
 import { getEnvValue } from "@/lib/env";
-import { formatElevenLabsEmotionInformedText, type DialogueEmotion } from "@/lib/audio/emotion-informed-delivery";
 
 const ELEVENLABS_TTS_ENDPOINT = "https://api.elevenlabs.io/v1/text-to-speech";
 const ELEVENLABS_URDU_MODEL = "eleven_v3";
@@ -78,7 +77,7 @@ export type GeneratedUrduSpeech = {
  * cross-archetype fallback: unavailable is safer than the wrong identity.
  */
 export function resolveUrduElevenLabsVoice(
-  voiceProfile: Pick<MovieCharacterVoice, "archetype" | "gender">
+  voiceProfile: Pick<FilmVoiceProfile, "archetype" | "gender">
 ): UrduElevenLabsVoice {
   const archetype = voiceProfile.archetype.trim().toLowerCase();
   const environmentName = getUrduVoiceEnvironmentName(archetype);
@@ -125,14 +124,11 @@ export function isPlausibleMp3Audio(audio: ArrayBuffer): boolean {
 }
 
 /**
- * Generates Urdu speech with ElevenLabs Eleven v3. This is intentionally
- * provider-only: Phase 3B will select it from the authenticated TTS route and
- * pass the returned bytes to uploadTtsAudioToStorage().
+ * Generates Urdu speech for the audio-conditioned video pipeline.
  */
 export async function generateUrduElevenLabsSpeech(params: {
   text: string;
-  voiceProfile: Pick<MovieCharacterVoice, "archetype" | "gender">;
-  emotion?: DialogueEmotion;
+  voiceProfile: Pick<FilmVoiceProfile, "archetype" | "gender">;
 }): Promise<GeneratedUrduSpeech> {
   const text = params.text.trim();
   if (!text) {
@@ -150,14 +146,16 @@ export async function generateUrduElevenLabsSpeech(params: {
 
   const response = await fetch(url.toString(), {
     method: "POST",
+    signal: AbortSignal.timeout(45000),
+    redirect: "error",
     headers: {
       "Content-Type": "application/json",
       Accept: "audio/mpeg",
       "xi-api-key": apiKey,
     },
     body: JSON.stringify({
-      // The tag is kept out of persistence and is only an Eleven v3 synthesis instruction.
-      text: formatElevenLabsEmotionInformedText(text, params.emotion ?? "neutral"),
+      // Do not interpret authored brackets as provider-specific audio tags.
+      text: text.replace(/\[([^\]\r\n]{1,80})\]/g, "($1)"),
       model_id: ELEVENLABS_URDU_MODEL,
       language_code: ELEVENLABS_URDU_LANGUAGE_CODE,
     }),

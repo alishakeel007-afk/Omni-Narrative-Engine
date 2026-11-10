@@ -1,5 +1,9 @@
 "use client";
 
+import { ErrorNotice } from "@/components/ui/error-notice";
+
+import { userFacingError } from "@/lib/user-facing-error";
+
 import { useEffect, useRef, useState } from "react";
 import { CHARACTER_DETAIL_FIELDS, normalizedCharacterDetails } from "@/lib/film/character-details";
 import type { CharacterDetails, StudioCharacter } from "@/types/studio";
@@ -37,10 +41,10 @@ export function CharacterDetailsEditor({ character, onSave }: { character: Studi
       const submitted = normalizedCharacterDetails(draft);
       setPending(true); setError(""); setMessage("");
       try { if (!await onSave(submitted)) throw new Error("These character details could not be saved. Please retry."); setMessage(JSON.stringify(normalizedCharacterDetails(latest.current)) === JSON.stringify(submitted) ? "Character details saved. Images and videos will follow these choices." : "Earlier details saved. Save again to apply your latest changes."); }
-      catch (cause) { setError(cause instanceof Error ? cause.message : "These character details could not be saved."); }
+      catch (cause) { setError(userFacingError(cause, "These character details could not be saved.")); }
       finally { setPending(false); }
     }}>{pending ? "Saving details…" : "Save character details"}</button>}
-    {error ? <p role="alert" className="film-action-error">{error}</p> : message ? <p role="status" className="film-action-feedback">{message}</p> : null}
+    {error ? <ErrorNotice message={error} /> : message ? <p role="status" className="film-action-feedback">{message}</p> : null}
   </details>;
 }
 

@@ -1,5 +1,8 @@
 "use client";
 
+import { authErrorMessage } from "@/lib/user-facing-error";
+
+import { ErrorNotice } from "@/components/ui/error-notice";
 import Link from "next/link";
 import { Eye, EyeOff } from "lucide-react";
 import { useMemo, useState, useEffect } from "react";
@@ -42,12 +45,12 @@ export default function ResetPasswordScreen() {
     const allRulesPassed = Object.values(passwordRules).every(Boolean);
 
     if (!allRulesPassed) {
-      setError("Password does not meet the required strength rules.");
+      setError("Use at least 8 characters with uppercase and lowercase letters, a number, and a symbol.");
       return;
     }
 
     if (password !== confirmPassword) {
-      setError("Password and confirm password must match.");
+      setError("Your passwords don't match. Enter the same password in both fields.");
       return;
     }
 
@@ -59,7 +62,7 @@ export default function ResetPasswordScreen() {
         router.push("/auth");
       }, 3000);
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Unable to reset password.");
+      setError(authErrorMessage(submitError, "We couldn't update your password. Please try again in a moment."));
     } finally {
       setIsSubmitting(false);
     }
@@ -87,7 +90,7 @@ export default function ResetPasswordScreen() {
               <p>You can now log in with your new password. Redirecting to login...</p>
             </div>
           ) : (
-            <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+            <form aria-describedby={error ? "auth-error" : undefined} onSubmit={handleSubmit} className="mt-8 space-y-5">
               <Field label="New Password">
                 <PasswordInput
                   value={password}
@@ -124,9 +127,7 @@ export default function ResetPasswordScreen() {
               </div>
 
               {error ? (
-                <div className="rounded-[1.2rem] border border-[var(--line)] bg-transparent px-4 py-3 text-sm font-medium text-[var(--ink)]">
-                  {error}
-                </div>
+                <ErrorNotice id="auth-error" message={error} title="Check your details" />
               ) : null}
 
               <button

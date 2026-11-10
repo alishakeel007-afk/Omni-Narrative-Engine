@@ -8,24 +8,42 @@ const {buildFilmPrompt} = loadTs('lib/film/prompt.ts');
 const {scenePrompt} = loadTs('lib/studio/logic.ts');
 const {sceneGeneration} = loadTs('lib/film/generate.ts');
 
+function checkOrderedFill(state) {
+  const progress = filmProgress(state);
+  const weights = [0.15, 0.3, 0.35, 0.2];
+  progress.steps.forEach((step, index) => {
+    assert.ok(step.fillFraction >= 0 && step.fillFraction <= 1);
+    if (step.fillFraction > 1e-9)
+      for (const earlier of progress.steps.slice(0, index))
+        assert.ok(earlier.fillFraction >= 1 - 1e-9, 'A later number only fills after every earlier number is full');
+  });
+  const filled = progress.steps.reduce((sum, step, index) => sum + step.fillFraction * weights[index], 0) * 100;
+  assert.ok(Math.abs(filled - progress.percent) < 0.051, 'The numbered fill agrees with overall progress');
+}
+
 let state = normalizeStudioState({});
 assert.equal(filmProgress(state).percent,0);
+checkOrderedFill(state);
 for(const step of ['setup','script','generate','edit']) assert.equal(filmProgress({...state,step}).percent,0,'Opening a tab is not work');
 state.premise = 'A caretaker returns a lost tape to its musician.';
 const scene = {id:'s1',title:'The rehearsal',description:'A caretaker enters a rehearsal room.',visualAction:'A caretaker enters a rehearsal room.',characterIds:[],dialogues:[],takes:[]};
 state.scenes=[scene];
+checkOrderedFill(state);
 const take={id:'t1',providerId:'p1',kind:'video',status:'complete',url:'https://example.test/clip.mp4',prompt:'x',createdAt:new Date().toISOString(),duration:5.04,sourceRequirements:sceneRequirements(state,scene)};
 scene.takes=[take];
 assert.equal(sceneGeneration(state,scene,0,[]).status,'review','The first completed take is selectable without paying for a second');
 scene.selectedVideoId='t1';
+checkOrderedFill(state);
 state.clips=[{id:'clip',sceneId:'s1',sourceTakeId:'t1',sourceIn:0,sourceOut:5.04,clipVolume:1,musicVolume:0,fadeIn:0,fadeOut:0,texts:[]}];
 state.exports=[{id:'export',name:'film.mp4',url:'x',createdAt:new Date().toISOString(),sourceSignature:exportSignature(state)}];
 assert.equal(filmProgress(state).percent,100);
+checkOrderedFill(state);
 state.clips[0].sourceOut=3;
 assert.ok(filmProgress(state).percent<100,'An earlier export cannot complete a changed edit');
 state.scenes[0].direction={wardrobe:{c1:'yellow raincoat'},location:'The same rehearsal room'};
 assert.ok(filmProgress(state).steps.find(step=>step.id==='generate').invalidated,'Saved direction invalidates the generated take');
 assert.ok(filmProgress(state).steps.find(step=>step.id==='edit').invalidated,'Timeline sources are checked against live scene requirements');
+checkOrderedFill(state);
 
 state.characters=[{id:'c1',name:'Mira',appearance:'Adult, short dark curls, small eyebrow scar.',locked:true,referenceId:'r1'}];
 scene.characterIds=['c1'];

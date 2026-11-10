@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr'
 import { NextResponse, type NextRequest } from 'next/server'
 import { getSafeRedirectPath } from '@/lib/auth-redirect'
+import { authFailureKind } from '@/lib/auth/session-errors'
 
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({
@@ -28,13 +29,17 @@ export async function updateSession(request: NextRequest) {
     }
   )
 
-  // IMPORTANT: Avoid writing any logic between createServerClient and
-  // supabase.auth.getUser(). A simple mistake could make it very hard to debug
-  // issues with users being randomly logged out.
-  
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+  // Validate the signature/expiry and refresh cookies when needed without
+  // requiring a remote user lookup on every navigation.
+  let userId: string | undefined;
+  let authError: unknown;
+  try {
+    const result = await supabase.auth.getClaims();
+    userId = !result.error ? result.data?.claims.sub : undefined;
+    authError = result.error;
+  } catch (error) {
+    authError = error;
+  }
 
   // The only authenticated surfaces: the project list and the four-step film
   // workflow. The story-engine routes that used to be here are gone.
@@ -43,7 +48,7 @@ export async function updateSession(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
   const isProtectedRoute = protectedRoutes.some(route => pathname === route || pathname.startsWith(`${route}/`));
 
-  // getUser() above may have refreshed the session onto supabaseResponse. A
+  // getClaims() above may have refreshed the session onto supabaseResponse. A
   // redirect that does not carry those cookies forward throws the refreshed
   // tokens away, which is what logs users out at random.
   const redirectKeepingSession = (url: URL) => {
@@ -54,7 +59,7 @@ export async function updateSession(request: NextRequest) {
     return response
   }
 
-  if (isProtectedRoute && !user) {
+  if (isProtectedRoute && !userId && authFailureKind(authError) === 'expired') {
     // Keep the query string: it carries things like the pending studio entry
     // id, which the visitor would otherwise lose by signing in.
     const target = `${pathname}${request.nextUrl.search}`
@@ -67,7 +72,7 @@ export async function updateSession(request: NextRequest) {
 
   const isAuthRoute = pathname === '/auth' || pathname === '/signup' || pathname === '/forgot-password';
 
-  if (isAuthRoute && user) {
+  if (isAuthRoute && userId) {
     // Honour where the visitor was heading before being asked to sign in.
     // getSafeRedirectPath rejects off-site and auth-looping targets.
     const target = getSafeRedirectPath(request.nextUrl.searchParams.get('next'))

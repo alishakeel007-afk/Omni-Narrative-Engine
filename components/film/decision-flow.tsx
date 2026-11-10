@@ -1,5 +1,7 @@
 "use client";
 
+import { ErrorNotice } from "@/components/ui/error-notice";
+
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Loader2 } from "lucide-react";
 
@@ -7,7 +9,7 @@ export type DecisionPage = { id: string; title: string; description?: string; co
 
 /** Small, resumable decisions inside a stage. Navigation never counts as completed work. */
 export function DecisionFlow({ storageKey, pages, onBeforeNext, finish, finishLabel = "Continue", busy = false, children, onPageChange }: {
-  storageKey: string; pages: DecisionPage[]; onBeforeNext?: (id: string) => Promise<boolean>;
+  storageKey: string; pages: DecisionPage[]; onBeforeNext?: (id: string, action?: "continue" | "back" | "jump" | "skip") => Promise<boolean>;
   finish?: () => void | Promise<void>; finishLabel?: string; busy?: boolean;
   children?: ReactNode; onPageChange?: (id: string) => void;
 }) {
@@ -41,7 +43,7 @@ export function DecisionFlow({ storageKey, pages, onBeforeNext, finish, finishLa
   const next = async () => {
     setMoving(true); setError("");
     try {
-      if (onBeforeNext && !await onBeforeNext(page.id)) { setError("Please save this answer before continuing."); return; }
+      if (onBeforeNext && !await onBeforeNext(page.id, "continue")) { setError("Please save this answer before continuing."); return; }
       if (index < pages.length - 1) navigate(index + 1);
       else await finish?.();
     } catch { setError("This step could not be saved. Your answer is still here; try again."); }
@@ -62,7 +64,7 @@ export function DecisionFlow({ storageKey, pages, onBeforeNext, finish, finishLa
         {jumpOpen ? <div className="decision-jump-menu" role="listbox" aria-label="Jump to a small step">
           {pages.map((item, at) => <button key={item.id} type="button" role="option" aria-selected={item.id === page.id} disabled={moving || busy} onClick={() => {
             setMoving(true); setJumpOpen(false);
-            void (async () => { if (!onBeforeNext || await onBeforeNext(page.id)) navigate(at); else setError("Your answer could not be saved."); })().finally(() => setMoving(false));
+            void (async () => { if (!onBeforeNext || await onBeforeNext(page.id, "jump")) navigate(at); else setError("Your answer could not be saved. Try saving it again before continuing."); })().catch(() => setError("Your answer could not be saved. Try saving it again before continuing.")).finally(() => setMoving(false));
           }}>{at + 1}. {item.title}</button>)}
         </div> : null}
       </div>
@@ -73,13 +75,13 @@ export function DecisionFlow({ storageKey, pages, onBeforeNext, finish, finishLa
       <div className="decision-answer">{page.content}</div>
     </div>
     {children}
-    {error ? <p role="alert" className="film-help">{error}</p> : null}
+    {error ? <ErrorNotice message={error} /> : null}
     <div className="decision-actions">
       <button type="button" disabled={index === 0 || moving || busy} className="decision-back" onClick={async () => {
-        setMoving(true); try { if (!onBeforeNext || await onBeforeNext(page.id)) navigate(index - 1); else setError("Your answer could not be saved."); } finally { setMoving(false); }
+        setMoving(true); try { if (!onBeforeNext || await onBeforeNext(page.id, "back")) navigate(index - 1); else setError("Your answer could not be saved. Try saving it again before continuing."); } catch { setError("Your answer could not be saved. Try saving it again before continuing."); } finally { setMoving(false); }
       }}><ArrowLeft size={16} aria-hidden /> Back</button>
       {page.skipTo ? <button type="button" className="film-text-button" disabled={moving || busy} onClick={async () => {
-        setMoving(true); try { if (!onBeforeNext || await onBeforeNext(page.id)) navigate(pages.findIndex(item => item.id === page.skipTo)); else setError("Your answer could not be saved."); } finally { setMoving(false); }
+        setMoving(true); try { if (!onBeforeNext || await onBeforeNext(page.id, "skip")) navigate(pages.findIndex(item => item.id === page.skipTo)); else setError("Your answer could not be saved. Try saving it again before continuing."); } catch { setError("Your answer could not be saved. Try saving it again before continuing."); } finally { setMoving(false); }
       }}>{page.skipLabel ?? "Skip these details"}</button> : null}
       {index < pages.length - 1 || finish ? <button type="button" className="decision-next" disabled={page.ready === false || moving || busy} onClick={() => void next()}>
         {moving || busy ? <Loader2 size={16} className="animate-spin" aria-hidden /> : null}

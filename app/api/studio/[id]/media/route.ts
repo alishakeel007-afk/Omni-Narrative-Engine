@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { requireStudioUser } from "@/lib/studio/auth";
 import { loadStudio, StudioError } from "@/lib/studio/store";
 import { prisma } from "@/lib/prisma";
 import type { StudioTake } from "@/types/studio";
@@ -10,10 +10,7 @@ export async function GET(
   context: { params: Promise<{ id: string }> },
 ) {
   try {
-    const {
-      data: { user },
-    } = await (await createClient()).auth.getUser();
-    if (!user) throw new StudioError("Unauthorized", 401);
+    const user = await requireStudioUser();
     const loaded = await loadStudio(user.id, (await context.params).id);
     const params = new URL(req.url).searchParams;
     const scene = loaded.state.scenes.find(

@@ -1,20 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { createClient } from "@/lib/supabase/server";
+import { requireStudioUser } from "@/lib/studio/auth";
 import { claimGuest, GUEST_COOKIE } from "@/lib/studio/guest";
 import { StudioError } from "@/lib/studio/store";
 
 export const runtime = "nodejs";
 export async function POST(request: NextRequest) {
   try {
-    const {
-      data: { user },
-    } = await (await createClient()).auth.getUser();
-    if (!user)
-      return NextResponse.json(
-        { error: "Sign in to continue." },
-        { status: 401 },
-      );
+    const user = await requireStudioUser();
     const { id } = z
       .object({ id: z.string().uuid().optional() })
       .parse(await request.json());

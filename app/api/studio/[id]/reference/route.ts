@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
-import { createClient } from "@/lib/supabase/server";
+import { requireStudioUser } from "@/lib/studio/auth";
 import { prisma } from "@/lib/prisma";
 import {
   loadStudio,
@@ -12,15 +12,12 @@ import { analyseCharacter } from "@/lib/studio/ai";
 import { characterReferences } from "@/lib/studio/identity";
 import { generationLockMs } from "@/lib/film/duration";
 export const runtime = "nodejs";
-export const maxDuration = 120;
+export const maxDuration = 240;
 type Context = { params: Promise<{ id: string }> };
 export async function POST(req: Request, context: Context) {
   let createdId: string | undefined;
   try {
-    const {
-      data: { user },
-    } = await (await createClient()).auth.getUser();
-    if (!user) throw new StudioError("Unauthorized", 401);
+    const user = await requireStudioUser();
     const loaded = await loadStudio(user.id, (await context.params).id);
     if (
       loaded.state.operation &&
@@ -97,18 +94,19 @@ export async function POST(req: Request, context: Context) {
       throw new StudioError("The uploaded file does not match its image type.");
     const image = { mimeType: file.type, data: bytes.toString("base64") };
     const previousImages = await Promise.all(
-      refs.map((ref) => referenceData(loaded.project.id, ref.id)),
+      refs.map((ref) => referenceData(loaded.project.id, ref.id, true)),
     );
     // Approving a portrait created from this character's saved description is
     // a reference-only action. Re-analysing it sends an unnecessary vision
     // request and used to surface a provider rate-limit error here.
     if (skipAnalysis && !matching)
       throw new StudioError("Only an existing character's generated portrait can skip photo analysis.");
-    const analysis = skipAnalysis && matching
+    const analysis: Awaited<ReturnType<typeof analyseCharacter>> = skipAnalysis && matching
       ? { appearance: matching.appearance }
       : await analyseCharacter([...previousImages, image], name);
     const reference = await prisma.filmReference.create({
-      data: { workspaceId: loaded.project.id, content: JSON.stringify(image) },
+      // Retain original bytes for previews/generation and cache only crop bounds.
+      data: { workspaceId: loaded.project.id, content: JSON.stringify(analysis.referenceImages?.at(-1) ?? image) },
     });
     createdId = reference.id;
     const state = structuredClone(loaded.state);
@@ -169,10 +167,7 @@ export async function POST(req: Request, context: Context) {
 }
 export async function GET(req: Request, context: Context) {
   try {
-    const {
-      data: { user },
-    } = await (await createClient()).auth.getUser();
-    if (!user) throw new StudioError("Unauthorized", 401);
+    const user = await requireStudioUser();
     const loaded = await loadStudio(user.id, (await context.params).id);
     const referenceId = new URL(req.url).searchParams.get("referenceId") || "";
     if (
@@ -191,7 +186,7 @@ export async function GET(req: Request, context: Context) {
     });
   } catch (error) {
     return NextResponse.json(
-      { error: "Reference unavailable." },
+      { error: error instanceof StudioError ? error.message : "Reference unavailable." },
       { status: error instanceof StudioError ? error.status : 500 },
     );
   }

@@ -8,7 +8,7 @@ import { clipSeconds as resolveClipSeconds } from "./duration";
 import { MAX_BEATS } from "./shots";
 import type { FilmAssist, FilmLanguage, StudioState } from "@/types/studio";
 import { spokenDialogue } from "@/types/studio";
-import { CREATIVE_INPUT_GUARD, CREATIVE_FIDELITY_GUIDANCE, PAKISTAN_DIRECTION_GUIDANCE } from "./creative-direction";
+import { CREATIVE_INPUT_GUARD, CREATIVE_FIDELITY_GUIDANCE, LOCATION_DIRECTION_GUIDANCE, projectCreativeContext } from "./creative-direction";
 
 const URDU_SCRIPT = /[\u0600-\u06FF]/;
 const LATIN_LETTER = /[A-Za-z]/;
@@ -36,6 +36,7 @@ export function urduScriptProblem(parts: string[]): string | null {
 const NARRATOR = /^(narrator|voice ?over|voice|narration|announcer)$/i;
 
 const dialogueSchema = z.object({
+  speakers: z.array(z.string().trim().min(1).max(100)).min(1).max(12).optional(),
   character: z.string().trim().min(1).max(100),
   text: z.string().trim().min(1).max(1500),
 });
@@ -59,6 +60,8 @@ const sceneSchema = z
     visualAction: z.string().trim().min(1).max(6000),
     characters: z.array(z.string().trim().max(100)).max(12).default([]),
     dialogues: z.array(dialogueSchema).max(12).default([]),
+    narration: z.string().trim().max(500).optional(),
+    captionNarration: z.boolean().optional(),
     /** Absent or empty means one continuous shot. */
     shots: z.array(shotSchema).max(MAX_BEATS).nullable().optional(),
   })
@@ -127,8 +130,8 @@ function capabilities(language: FilmLanguage, seconds: number) {
   return [
     "Each clip has ONE mixed soundtrack. Separate dialogue, music and effects tracks do not exist.",
     language === "ur"
-      ? "Urdu speech is synthesised from a fixed set of archetype voices and sent to a lip-sync pipeline, which drives ONE mouth for the length of that speech. An Urdu clip therefore carries exactly one speaking turn by one character, and cannot cut inside itself."
-      : "English speech is generated natively inside the clip. The user cannot choose a voice and it is not guaranteed identical between clips. One English clip CAN carry several speakers across its internal cuts.",
+      ? "Urdu speech is synthesized from saved Urdu-script lines and supplied to the audio-conditioned video model for lip synchronization. Multiple characters can take turns or speak a shared line; speaker-to-mouth assignment is prompted, not guaranteed. This path preserves the supplied soundtrack; do not promise generated background music or effects."
+      : "LTX generates English dialogue, music, ambience and effects together with the video. There are no separate speech/music generation calls or cloned voices. Preserve exact quoted lines and speaker assignments in the prompt; final spoken wording and voice consistency need review.",
     "Voice cloning does not exist. Reference portraits inform likeness but never guarantee it.",
     `A clip runs about ${seconds.toFixed(1)} seconds, and a scene becomes one clip. Write dialogue that fits inside that.`,
     "You cannot save, approve, generate media, or export. Describe proposals; the app performs actions.",
@@ -149,7 +152,7 @@ function scriptRules(language: FilmLanguage, seconds: number) {
       seconds,
     )} words per scene, leaving room for action and pauses. This budget is shared, not per line. Split a long exchange across scenes rather than writing one long speech.`,
     language === "ur"
-      ? `Urdu clips are lip-synced from one supplied speech track, so give each scene AT MOST ONE dialogue line, spoken by one character. Put a reply in the next scene. Omit "shots" entirely.`
+      ? `Urdu speech is synthesized separately and supplied as audio conditioning before video generation. Multiple named speakers can take turns within the selected scene duration. Keep every spoken line in Urdu script and preserve its assigned speaker. Prefer clearly visible faces and restrained head motion for lip synchronization.`
       : `Optionally give a scene "shots": 2-${Math.min(MAX_BEATS, 4)} cuts inside that one clip, each with its own "visualAction" and the 1-based positions of the scene's dialogue lines it contains. Every line must be assigned to exactly one shot. Use shots when a scene genuinely benefits from a change of angle or a reply in a new framing; omit "shots" for a single continuous take.`,
     language === "ur"
       ? "Write every audience-facing value - title, premise, scene titles, visual action and dialogue - in Urdu script. Do not use Roman Urdu."
@@ -159,6 +162,7 @@ function scriptRules(language: FilmLanguage, seconds: number) {
 
 function projectContext(state: StudioState) {
   return JSON.stringify({
+    creativeDirection: projectCreativeContext(state),
     title: state.title,
     premise: state.premise,
     world: state.world,
@@ -166,15 +170,19 @@ function projectContext(state: StudioState) {
     sourceScript: state.sourceScript,
     visualStyle: state.visualStyle,
     creativeBrief: state.creativeBrief,
+    setting: state.setting,
     language: state.language ?? "en",
     characters: state.characters.map(({ id, name, appearance, details, locked, motivation, relationships }) => ({ id, name, appearance, details, locked, motivation, relationships })),
     scenes: state.scenes.map((scene) => ({
       id: scene.id,
       title: scene.title,
       visualAction: scene.visualAction ?? scene.description,
+      beats: scene.beats,
+      requestedSeconds: scene.requestedSeconds ?? state.clipSeconds ?? 5,
       direction: scene.direction,
       characters: scene.characterIds,
-      dialogues: scene.dialogues.map(({ character, text }) => ({ character, text })),
+      dialogues: scene.dialogues.map(({ character, speakerIds, text }) => ({ character, speakerIds, text })),
+      narration: scene.narration,
     })),
   });
 }
@@ -232,6 +240,49 @@ export async function generateFilmScript(input: {
   sourceScript?: string;
   sceneCount?: number;
 }): Promise<FilmScript> {
+  const source = (input.sourceScript ?? "").trim();
+  const shortSpokenScript = !input.state.scriptPresentation && !!source && input.state.characters.length > 0 && wordCount(source) <= 120 &&
+    !/(?:^|\n)\s*(?:INT\.|EXT\.|SCENE\b|[^\n:]{1,60}:)/im.test(source);
+  if (input.state.scriptPresentation === "narrated-captions" || input.state.scriptPresentation === "cast-script" || shortSpokenScript) {
+    let lines = source.split(/\r?\n|(?<=[.!?۔؟])\s+/u).map(line => line.trim()).filter(Boolean);
+    if (!lines.length || lines.length > 12) throw new StudioError("Enter up to 12 spoken lines. Your selected scene count controls how they are grouped.");
+    const language = input.state.language ?? "en";
+    if (language === "ur" && lines.some(line => !containsUrduScript(line)) || language === "en" && lines.some(containsUrduScript)) {
+      const translated = await askTyped(z.object({ lines: z.array(z.string().trim().min(1).max(500)).length(lines.length) }).refine(reply => reply.lines.every(line => language === "ur" ? containsUrduScript(line) : !containsUrduScript(line)), "Translate every line into the selected language."),
+        `Translate these spoken lines into ${language === "ur" ? "Urdu in Urdu script, not Roman Urdu" : "English"}. Return JSON {"lines":["..."]}. Preserve meaning and order exactly, one output per input; add no dialogue, story, explanations or extra lines. ${INJECTION_GUARD}\n${JSON.stringify(lines)}`);
+      lines = translated.lines;
+    }
+    const count = input.sceneCount ?? input.state.storyPlan?.sceneCount ?? Math.min(12, lines.length);
+    if (!Number.isInteger(count) || count < 1 || count > 12) throw new StudioError("Choose between 1 and 12 scenes.");
+    const groups = Array.from({ length: count }, () => [] as { text: string; index: number }[]);
+    lines.forEach((text, index) => groups[Math.floor(index * count / lines.length)].push({ text, index }));
+    const seconds = resolveClipSeconds(input.state.clipSeconds);
+    const scriptedCast = input.state.characters.map(({ name, appearance }) => ({ name, appearance }));
+    const missingCast = input.state.scriptPresentation === "narrated-captions" ? 0 : Math.max(0, (input.state.storyPlan?.characterCount ?? scriptedCast.length) - scriptedCast.length);
+    if (missingCast) {
+      const names = new Set(scriptedCast.map(character => character.name.toLowerCase()));
+      const created = await askTyped(scriptCastSchema.refine(reply => reply.characters.length === missingCast &&
+        new Set(reply.characters.map(character => character.name.toLowerCase())).size === missingCast &&
+        reply.characters.every(character => !names.has(character.name.toLowerCase()) && !NARRATOR.test(character.name)), `Create exactly ${missingCast} distinct additional characters, without renaming the saved cast.`),
+        `Create ${missingCast} additional characters for a short script read by the cast. Return JSON {"characters":[{"name":"...","appearance":"specific visible hair, face, clothing and distinctive features"}]}. Preserve saved characters; return ONLY the additional cast. No narrator. ${CREATIVE_FIDELITY_GUIDANCE} ${INJECTION_GUARD}\nProject: ${projectContext(input.state)}\nSpoken script: ${JSON.stringify(lines)}`);
+      scriptedCast.push(...created.characters);
+    }
+    const introCast = scriptedCast.map(character => character.name);
+    if (groups.some(group => group.some(line => line.text.length > 500) || wordCount(group.map(line => line.text).join(" ")) > wordBudget(language, seconds)))
+      throw new StudioError(`The script is too long for the selected ${count} scene(s) of ${seconds.toFixed(1)}s. Increase scene length/count or shorten the spoken lines. Your wording is preserved.`);
+    const narrated = input.state.scriptPresentation === "narrated-captions" || !introCast.length;
+    const visuals = await askTyped(z.object({ scenes: z.array(z.object({ title: z.string().trim().min(1).max(160), visualAction: z.string().trim().min(1).max(4000) })).length(count) }),
+      `Plan simple illustrative visuals for a short narrated intro or character-read script. Return JSON {"scenes":[{"title":"...","visualAction":"..."}]} with exactly ${count} scenes in the supplied order. Each scene lasts ${seconds.toFixed(1)}s. You supply ONLY visuals; the app preserves and synthesizes exact spoken lines separately. ${introCast.length ? `The writer supplied this cast: ${JSON.stringify(introCast)}. Show EVERY one of these distinct characters in each scene, using their exact names and saved appearances. Frame them together with all faces visible; do not replace them with strangers, abstract visuals, solo shots or a merged person. ${narrated ? "Visible characters remain silent while narration plays." : "The characters take turns reading their assigned lines; describe restrained natural gestures without adding words."}` : "No named characters were supplied; use illustrative visuals without inventing a speaking cast."} Do not invent dialogue, plot, scenes, captions, letters or logos. Prefer one focused action and a static continuous shot. Follow the saved visual style, setting and explicit details. ${CREATIVE_FIDELITY_GUIDANCE} ${INJECTION_GUARD}\nProject: ${projectContext(input.state)}\nExact spoken lines grouped by scene: ${JSON.stringify(groups.map(group => group.map(line => line.text)))}`);
+    return {
+      title: input.state.title.trim() && input.state.title !== "Untitled story" ? input.state.title : "Story intro",
+      premise: input.state.premise, world: input.state.world,
+      characters: scriptedCast,
+      scenes: visuals.scenes.map((scene, index) => ({ ...scene, characters: [...introCast],
+        dialogues: narrated ? [] : groups[index].map(line => ({ character: introCast[line.index % introCast.length], text: line.text,
+          ...(input.state.scriptDelivery === "together" ? { speakers: [...introCast] } : {}) })),
+        ...(narrated && groups[index].length ? { narration: groups[index].map(line => line.text).join(" ") } : {}), captionNarration: true })),
+    };
+  }
   const language = input.state.language ?? "en";
   // The real requested length, not a guess: it sets the dialogue budget the
   // model writes against.
@@ -255,18 +306,20 @@ export async function generateFilmScript(input: {
   // A wrong count is sent back through the self-correcting retry like any
   // other contract breach, rather than quietly accepted.
   const schema = filmScriptSchema
+    .refine(script => !script.scenes.some(scene => scene.narration || scene.captionNarration), "Narration is only used when the writer chooses a narrated intro.")
     .refine((script) => !sceneCount || script.scenes.length === sceneCount, `Produce exactly ${sceneCount} scenes.`)
     .refine((script) => [...names].every((name) => script.characters.some((item) => item.name.trim().toLowerCase() === name)),
       "Include every character the writer created, with the same name.")
     .refine((script) => characterCount === undefined || script.characters.length === Math.max(characterCount, cast.length),
       `List exactly ${characterCount} characters.`);
-  const prompt = `You are a story director building a short story with a writer. Respond in JSON ONLY matching: {"title":"...","premise":"...","world":"visual style and setting","characters":[{"name":"...","appearance":"visible visual details"}],"scenes":[{"title":"...","visualAction":"...","characters":["names"],"dialogues":[{"character":"name","text":"line"}],"shots":[{"visualAction":"...","lines":[1]}]}]}.
+  const prompt = `For a line spoken together by multiple characters, add speakers:["exact cast name", "exact cast name"] to that dialogue object and keep character as the first speaker name. These speakers say the same line simultaneously, once. Never create group speakers unless the supplied script or writer asks for it.
+You are a story director building a short story with a writer. Respond in JSON ONLY matching: {"title":"...","premise":"...","world":"visual style and setting","characters":[{"name":"...","appearance":"visible visual details"}],"scenes":[{"title":"...","visualAction":"...","characters":["names"],"dialogues":[{"character":"name","text":"line"}],"shots":[{"visualAction":"...","lines":[1]}]}]}.
 
 ${scriptRules(language, seconds)}
 ${CREATIVE_FIDELITY_GUIDANCE}
-${PAKISTAN_DIRECTION_GUIDANCE}
+${LOCATION_DIRECTION_GUIDANCE}
 
-Produce ${sceneCount ? `exactly ${sceneCount} scene${sceneCount === 1 ? "" : "s"}` : "between 3 and 6 scenes"}. Give every character a concrete appearance: hair, build, clothing and one distinctive detail, so the same person can be drawn repeatedly.
+Produce ${sceneCount ? `exactly ${sceneCount} scene${sceneCount === 1 ? "" : "s"}` : input.sourceScript ? "only as many scenes as the supplied script needs; do not invent events to fill an arbitrary scene count" : "between 3 and 6 scenes"}. Give every character a concrete appearance: hair, build, clothing and one distinctive detail, so the same person can be drawn repeatedly.
 ${castRules}
 
 ${capabilities(language, seconds)}
@@ -287,15 +340,6 @@ ${input.sourceScript ? `The writer supplied this existing script. Preserve its c
       ]),
     ]);
     if (problem) throw new StudioError(problem, 422);
-    // Lip-sync drives one mouth from one supplied track, so an Urdu scene with
-    // two turns has no answer for which face moves when. Reject rather than
-    // guess a split on the user's behalf.
-    const crowded = script.scenes.find((scene) => scene.dialogues.length > 1);
-    if (crowded)
-      throw new StudioError(
-        `Urdu lip-sync carries one speaking turn per clip, and "${crowded.title}" came back with ${crowded.dialogues.length}. Generate again, or split the scene yourself.`,
-        422,
-      );
   }
   return script;
 }
@@ -356,7 +400,7 @@ ${input.message ? `The writer says: ${JSON.stringify(input.message)}` : "Suggest
 
 Anchor EVERY suggestion in the writer's original rough idea and existing script. Keep their named people, setting, conflict, culture and intent. Never substitute an unrelated story unless explicitly asked. For the idea field, refine the supplied rough idea; only invent new pitches when no story has been supplied. For other fields, propose ONLY that field's value, not a new premise. In guided mode, choices should be different directions within THIS story. Existing locked identities must be preserved. For wardrobe, change only clothing for this scene. For editAdvice, return concise actionable editing advice, never claim edits were executed. For overlayText, propose short editorial text, not an automatic transcript of speech.
 ${CREATIVE_FIDELITY_GUIDANCE}
-${PAKISTAN_DIRECTION_GUIDANCE}
+${LOCATION_DIRECTION_GUIDANCE}
 Keep each proposed value within the field limit: title/sceneTitle 160 characters, characterName 100, audience/purpose/tone/genre 500, timeOfDay 200, ending/motivation/relationships 1500, scene direction/wardrobe/background/expression 1000, visualStyle 4000. Choices.message is ONLY the field value, never instructions such as 'Use this title'.
 
 ${input.field === "dialogue" ? `Keep each proposed line to at most ${remainingWords} words so it fits a ${seconds.toFixed(1)}-second clip. Other lines already use ${otherWords} words of the scene's shared ${wordBudget(language, seconds)}-word speech budget. Never repeat a whole scene exchange in this one line. Dialogue is spoken by a named character; never write narration.` : ""}
@@ -420,7 +464,11 @@ const PLACEHOLDER = /^(n\/?a|none|not applicable|-+)\.?$/i;
 export async function directScenes(state: StudioState): Promise<DirectionReply> {
   const missingProfiles = state.characters.filter(character => !character.appearance.trim() && !character.locked && !characterReferences(character).length);
   const schema = directionReplySchema.refine(reply => missingProfiles.every(character => reply.characters?.some(item => item.id === character.id)),
-    "Supply one reusable appearance for every existing character whose appearance is empty and has no references.");
+    "Supply one reusable appearance for every existing character whose appearance is empty and has no references.")
+    .refine(reply => reply.scenes.length === state.scenes.length &&
+      new Set(reply.scenes.map(scene => scene.id)).size === state.scenes.length &&
+      state.scenes.every(scene => reply.scenes.some(item => item.id === scene.id)),
+    "Return every existing scene exactly once, with its existing ID; do not omit scenes or invent IDs.");
   const scenes = state.scenes.map((scene) => ({
     id: scene.id,
     cast: state.characters.filter((character) => scene.characterIds.includes(character.id)).map((character) => character.name),
@@ -429,15 +477,16 @@ export async function directScenes(state: StudioState): Promise<DirectionReply> 
   return askTyped(schema, `You are the director of this short story. For EVERY scene, decide the details the camera and sound team need. Respond in JSON ONLY matching: {"scenes":[{"id":"scene id","location":"...","timeOfDay":"...","lighting":"...","props":"...","camera":"...","delivery":"how the dialogue is spoken","music":"... or No music","ambience":"...","soundEffects":"...","background":"who else is in frame","wardrobe":[{"character":"name","outfit":"..."}],"expression":[{"character":"name","look":"face and body language"}]}]}.
 Also return "characters":[{"id":"EXISTING character id","appearance":"one concrete, reusable fictional visual profile"}] for EVERY character whose appearance is empty and who has no uploaded references: ${JSON.stringify(missingProfiles.map(character => character.id))}. Include hair, build, practical clothing colours/materials and a distinguishing detail consistent with the writer's explicit facts and structured character details. Save one look for reuse, not a different invented face in every scene. Never change a nonempty appearance, invent a new character, or infer religion/nationality from a name or uploaded face.
 ${CREATIVE_FIDELITY_GUIDANCE}
-${PAKISTAN_DIRECTION_GUIDANCE}
+${LOCATION_DIRECTION_GUIDANCE}
 Rules:
 - Stay true to the writer's original idea, setting, culture and people. Do not change the story.
 - Keep continuity: a place, prop or outfit established in one scene stays the same in later scenes unless the story changes it.
-- Follow LTX 2.5 image-to-video guidance: keep the approved first-frame composition and identities; describe motion and sound rather than inventing a new visual scene. Prefer one camera move and a few plausible actions. For intentional multi-shot scenes prefer two to four shots, explicit prose cuts, recurring subject descriptors and continuous audio. State the actual requested music, ambience and quoted dialogue; never invent speech.
+- For image-to-video, keep the approved first-frame composition and identities; describe motion and sound rather than inventing a new visual scene. Without an approved image, use the written scene and profiles. Prefer one camera move and a few plausible actions. For intentional multi-shot scenes prefer two to four shots, explicit prose cuts, recurring subject descriptors and continuous audio. State the actual requested music, ambience, quoted dialogue and narration; never invent speech.
 - Fields under "given" were set by the writer. Keep them and build around them; you may omit them from your answer.
+- Preserve the scene action, exact dialogue, exclusions and every authored shot. Treat camera cuts as framing of that action, never as a replacement for it. Keep detail short enough for the requested scene length. Return every existing scene exactly once using its exact ID, even if all its fields are already given.
 - Wardrobe and expression are only for that scene's cast, by name, and never change a character's face, age, hair or build.
 - "background" is the extras or crowd in frame, or "Nobody else". Background people never speak.
-- Omit a field that does not apply, such as "delivery" in a scene with no dialogue. Never write "N/A".
+- Omit a field that does not apply, such as "delivery" in a scene with neither dialogue nor narration. Never write "N/A".
 - Be concrete and brief: one or two sentences per field. Write in English; this guides the picture and sound and is never spoken.
 ${INJECTION_GUARD}
 
@@ -506,7 +555,7 @@ export function applyFilmScript(state: StudioState, script: FilmScript): string[
     state.archivedScenes = [...archived.values()];
     notices.push("The previous script and its takes are preserved. Undo rebuild restores it; timeline edits remain saved.");
   }
-state.title = script.title;
+state.title = state.completedDecisions?.includes("setup:title") && state.title.trim() && state.title !== "Untitled story" ? state.title : script.title;
       state.premise = script.premise;
       if (script.world) state.world = script.world;
 
@@ -581,12 +630,15 @@ state.title = script.title;
       }
       const unresolved = new Set<string>();
       state.scenes = script.scenes.map((scene, index) => {
-        const dialogues = scene.dialogues.map((line, lineIndex) => ({
-          id: `scene-${index + 1}-line-${lineIndex + 1}`,
-          character: line.character,
-          text: line.text,
-        }));
-        const characterIds = scene.characters
+        const dialogues = scene.dialogues.map((line, lineIndex) => {
+          const names = line.speakers?.length ? line.speakers : [line.character];
+          const ids = names.map(name => !rebuiltDuplicates.has(key(name)) ? rebuiltByName.get(key(name)) : undefined);
+          if (line.speakers?.length && (ids.some(id => !id) || new Set(ids).size !== ids.length))
+            throw new StudioError("The group dialogue includes an unknown or repeated speaker. Generate the script again.", 422);
+          return { id: `scene-${index + 1}-line-${lineIndex + 1}`, character: names.join(" & "), text: line.text,
+            ...(ids.every((id): id is string => !!id) ? { speakerIds: ids } : {}) };
+        });
+        const characterIds = [...new Set([...scene.characters, ...scene.dialogues.flatMap(line => line.speakers?.length ? line.speakers : [line.character])])]
           .map((name) => {
             if (rebuiltDuplicates.has(key(name))) {
               unresolved.add(name.trim());
@@ -604,6 +656,8 @@ state.title = script.title;
           visualAction: scene.visualAction,
           characterIds,
           dialogues,
+          ...(scene.narration ? { narration: scene.narration } : {}),
+          ...(scene.captionNarration !== undefined ? { captionNarration: scene.captionNarration } : {}),
           // The model assigns lines by position because it has no ids yet; the
           // stored beats address them by the stable id instead.
           ...(scene.shots?.length

@@ -3,8 +3,8 @@ import type { CharacterDetails, StudioCharacter } from "@/types/studio";
 export const CHARACTER_DETAIL_FIELDS = [
   { key: "gender", label: "Gender", choices: ["Female", "Male", "Nonbinary"] },
   { key: "ageRange", label: "Age", choices: ["Child (0–12)", "Teenager (13–17)", "Young adult (18–25)", "Adult (26–39)", "Middle-aged adult (40–59)", "Older adult (60+)"] },
-  { key: "nationality", label: "Nationality", choices: ["Pakistani", "British", "American", "Canadian", "Afghan", "Indian", "Bangladeshi", "Saudi", "Emirati"] },
-  { key: "ethnicity", label: "Ethnicity / community", choices: ["Punjabi", "Sindhi", "Pashtun", "Baloch", "Saraiki", "Muhajir", "Kashmiri", "Balti", "Burusho", "Wakhi", "Hazara"] },
+  { key: "nationality", label: "Nationality", choices: ["Afghan", "American", "Australian", "Bangladeshi", "Brazilian", "British", "Canadian", "Chinese", "Emirati", "French", "German", "Indian", "Indonesian", "Japanese", "Kenyan", "Mexican", "Nigerian", "Pakistani", "Saudi", "South African", "Turkish"] },
+  { key: "ethnicity", label: "Ethnicity / community", choices: ["Arab", "Baloch", "Balti", "Bengali", "Burusho", "Han Chinese", "Hazara", "Hispanic / Latino", "Igbo", "Irish", "Japanese", "Kashmiri", "Korean", "Maori", "Muhajir", "Pashtun", "Punjabi", "Saraiki", "Sindhi", "Tamil", "Wakhi", "Yoruba"] },
   { key: "religion", label: "Religion", choices: ["Muslim", "Christian", "Hindu", "Sikh", "Buddhist", "No religion"] },
 ] as const;
 

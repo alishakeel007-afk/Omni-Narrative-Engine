@@ -11,6 +11,7 @@ import subprocess
 import threading
 import time
 from uuid import UUID, uuid4
+from typing import Literal
 
 from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -24,24 +25,19 @@ MODEL_FILES = [
     "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
 ]
 
-# Audio-conditioned generation needs the base (dev) transformer plus the
-# distilled LoRA that A2VidPipelineTwoStage applies to its second stage. These
-# are downloaded only when the audio pipeline is enabled, because the dev
-# transformer is a separate multi-tens-of-gigabytes checkpoint.
-AUDIO_MODEL_FILES = [
-    "diffusion_models/ltx-2.5-22b-dev-transformer-bf16.safetensors",
-    "loras/ltx-2.5-22b-distilled-lora-450-bf16.safetensors",
-]
+# Both native and audio-conditioned paths use the same distilled 2.5 weights.
+# The opt-in audio-ready marker is retained for deployment capability checks.
+AUDIO_MODEL_FILES = []
 
 MEDIA_HOST_SUFFIXES = (".supabase.co", ".supabase.in", ".magichour.ai")
 MAX_AUDIO_BYTES = 16 * 1024 * 1024
 MIN_AUDIO_SECONDS = 0.3
 # A2Vid derives frame count from the supplied speech, so the audio length sets
 # the clip length and therefore the GPU cost. Keep it explicitly bounded.
-MAX_AUDIO_SECONDS = float(os.getenv("LTX_MAX_AUDIO_SECONDS", "10"))
+MAX_AUDIO_SECONDS = float(os.getenv("LTX_MAX_AUDIO_SECONDS", "20"))
 FRAME_RATE = 24.0
 FRAME_STEP = 8
-MAX_AUDIO_FRAMES = 241
+MAX_AUDIO_FRAMES = 481
 # The longest clip the request shape can express, used only as the field bound.
 # The effective cap is MAX_VIDEO_FRAMES / MAX_AUDIO_FRAMES below.
 FRAME_CEILING = 481
@@ -84,6 +80,13 @@ def snap_frames(seconds: float, max_frames: int = MAX_AUDIO_FRAMES) -> int:
     return min(max_frames, max(33, snapped))
 
 
+class SpeechInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    audio_base64: str = Field(min_length=12, max_length=2_800_000)
+    group: int = Field(ge=0, le=23)
+    speaker: str | None = Field(default=None, max_length=100)
+
+
 class VideoRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     request_id: UUID
@@ -92,6 +95,8 @@ class VideoRequest(BaseModel):
     # Conditioning speech for lip-synced generation, as a storage URL. A URL
     # rather than an inline payload keeps requests under the body size limit.
     audio_url: str | None = Field(default=None, max_length=8192)
+    speech: list[SpeechInput] = Field(default_factory=list, max_length=24)
+    speech_mode: Literal["replace", "condition"] = "replace"
     seed: int = Field(default=42, ge=0, le=2**32 - 1)
     width: int = 1024
     height: int = 576
@@ -100,9 +105,13 @@ class VideoRequest(BaseModel):
 
     @model_validator(mode="after")
     def bounds(self):
+        if self.audio_url and self.speech:
+            raise ValueError("Choose supplied lip-sync audio or scripted speech, not both.")
+        if self.speech_mode == "condition" and not self.speech:
+            raise ValueError("Audio-conditioned speech requires speech clips.")
         if self.num_frames is None and not self.audio_url:
             self.num_frames = min(97, MAX_VIDEO_FRAMES)
-        allowed = AUDIO_SIZES if self.audio_url else SIZES
+        allowed = AUDIO_SIZES if self.audio_url or self.speech_mode == "condition" else SIZES
         if (self.width, self.height) not in allowed:
             raise ValueError("Use a supported resolution.")
         if (self.width % 64) or (self.height % 64):
@@ -110,7 +119,7 @@ class VideoRequest(BaseModel):
         if self.num_frames is not None:
             if (self.num_frames - 1) % FRAME_STEP:
                 raise ValueError(f"Use {FRAME_STEP}k+1 frames.")
-            limit = MAX_AUDIO_FRAMES if self.audio_url else MAX_VIDEO_FRAMES
+            limit = MAX_AUDIO_FRAMES if self.audio_url or self.speech_mode == "condition" else MAX_VIDEO_FRAMES
             if self.num_frames > limit:
                 raise ValueError(
                     f"This deployment generates at most {limit} frames "
@@ -230,6 +239,92 @@ def probe(path: str, require_audio: bool = False) -> dict:
     return {"duration": float(result["format"]["duration"]), "has_audio": bool(audio), "width": video["width"], "height": video["height"], "bytes": Path(path).stat().st_size}
 
 
+def prepare_scripted_speech(items: list[dict], request_id: str, seconds: float, artifacts=None):
+    """Measure every authored voice on CPU and reject overruns before GPU work."""
+    import tempfile
+    prepared = Path(ARTIFACTS_DIR) / "speech"
+    prepared.mkdir(parents=True, exist_ok=True)
+    assets = []
+    for item in items:
+        try:
+            data = base64.b64decode(item["audio_base64"], validate=True)
+        except Exception:
+            raise ValueError("A scripted speech clip is not valid audio data.") from None
+        if len(data) < 10 or len(data) > 2 * 1024 * 1024:
+            raise ValueError("A scripted speech clip has an unsupported size.")
+        digest = hashlib.sha256(data).hexdigest()
+        target = prepared / f"{request_id}-{digest}.wav"
+        if not target.exists():
+            with tempfile.TemporaryDirectory(prefix="scripted-speech-") as directory:
+                source = Path(directory) / "speech.audio"
+                source.write_bytes(data)
+                normalize_conditioning_audio(str(source), str(target))
+        channels, duration = audio_shape(str(target))
+        if channels != AUDIO_CHANNELS or duration < MIN_AUDIO_SECONDS or duration > 60:
+            raise ValueError("A scripted speech clip could not be decoded at a usable length.")
+        assets.append({"path": str(target), "seconds": duration, "group": item["group"]})
+    cursor = 0.15
+    timings = []
+    for group in sorted({item["group"] for item in assets}):
+        together = [item for item in assets if item["group"] == group]
+        end = cursor + max(item["seconds"] for item in together)
+        timings.append({"group": group, "start": round(cursor, 3), "end": round(end, 3)})
+        for item in together:
+            item["start"] = cursor
+            item["volume"] = 1 / len(together) ** 0.5
+        cursor = end + 0.15
+    if assets and cursor > seconds:
+        raise ValueError(f"The spoken script needs {cursor:.1f}s but this scene is {seconds:.1f}s. Increase its length or shorten/split the spoken lines; no video was generated.")
+    if artifacts is not None:
+        artifacts.commit()
+    return assets, timings
+
+
+def mux_scripted_speech(video_path: str, assets: list[dict]):
+    """Replace hallucinated model audio with the measured, authored voice tracks."""
+    if not assets:
+        return
+    duration = probe(video_path)["duration"]
+    if any(item["start"] + item["seconds"] > duration + 0.01 for item in assets):
+        raise ValueError("The generated video is shorter than its spoken script. Its speech was not cut off; generate a longer scene.")
+    arguments = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", video_path]
+    filters, labels = [], []
+    for index, item in enumerate(assets):
+        arguments.extend(["-i", item["path"]])
+        label = f"speech{index}"
+        filters.append(f"[{index+1}:a]aresample=48000,volume={item['volume']},adelay={round(item['start']*1000)}:all=1[{label}]")
+        labels.append(f"[{label}]")
+    filters.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0,apad,atrim=duration={duration},alimiter=limit=0.98:level=0[speech]")
+    target = str(Path(video_path).with_suffix(".speech.mp4"))
+    subprocess.run([*arguments, "-filter_complex", ";".join(filters), "-map", "0:v:0", "-map", "[speech]", "-c:v", "copy", "-c:a", "aac", "-ar", "48000", "-ac", "2", "-t", str(duration), "-movflags", "+faststart", target], check=True, capture_output=True, timeout=120)
+    os.replace(target, video_path)
+
+
+def mix_conditioning_speech(assets: list[dict], request_id: str, seconds: float, artifacts=None):
+    """Build the exact full-length soundtrack the A2Vid model will see, on CPU."""
+    digest = hashlib.sha256(json.dumps({"assets": assets, "seconds": seconds}, sort_keys=True).encode()).hexdigest()
+    target = Path(ARTIFACTS_DIR) / "speech" / f"{request_id}-condition-{digest}.wav"
+    if not target.exists():
+        arguments = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y"]
+        filters, labels = [], []
+        for index, item in enumerate(assets):
+            arguments.extend(["-i", item["path"]])
+            label = f"s{index}"
+            # Average simultaneous speakers to prevent clipping without a
+            # look-ahead limiter, which would shift the lip-sync reference.
+            gain = 1 / sum(other["group"] == item["group"] for other in assets)
+            filters.append(f"[{index}:a]aresample=48000,volume={gain},adelay={round(item['start']*1000)}:all=1[{label}]")
+            labels.append(f"[{label}]")
+        filters.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0,apad,atrim=duration={seconds}[audio]")
+        subprocess.run([*arguments, "-filter_complex", ";".join(filters), "-map", "[audio]", "-t", str(seconds), "-c:a", "pcm_s16le", "-ac", "2", "-ar", "48000", str(target)], check=True, capture_output=True, timeout=120)
+    channels, duration = audio_shape(str(target))
+    if channels != AUDIO_CHANNELS or abs(duration - seconds) > .02:
+        raise ValueError("The lip-sync soundtrack could not be prepared without changing its timing.")
+    if artifacts is not None:
+        artifacts.commit()
+    return str(target)
+
+
 def safe_failure(error: Exception) -> str:
     # Provider logs contain diagnostics; API responses never include secrets/URLs.
     import logging
@@ -316,6 +411,9 @@ def create_api(jobs, artifacts, models, worker, exporter):
             "audio_models_cached": audio_ready,
             "modes": modes,
             "native_audio": True,
+            "scripted_speech": True,
+            "audio_conditioned_speech": True,
+            "speech_languages": ["en", "ur"],
             "artifact_deletion": True,
             "max_audio_seconds": MAX_AUDIO_SECONDS,
             # Published so the app can read the real caps rather than keep its
@@ -333,6 +431,30 @@ def create_api(jobs, artifacts, models, worker, exporter):
         if not Path("/models/ltx25/ready").exists():
             raise HTTPException(503, "Model cache is not prepared yet.")
         request = payload.model_dump(mode="json")
+        if payload.speech_mode == "replace":
+            request.pop("speech_mode", None)  # Preserve accepted legacy request fingerprints.
+        for item in request["speech"]:
+            if item.get("speaker") is None:
+                item.pop("speaker", None)
+        speech_timings = []
+        if payload.speech:
+            if payload.speech_mode == "condition" and not Path("/models/ltx25/audio-ready").exists():
+                raise HTTPException(503, "Urdu lip-sync model weights are not prepared yet.")
+            try:
+                assets, speech_timings = prepare_scripted_speech(request["speech"], str(payload.request_id), payload.num_frames / FRAME_RATE, artifacts)
+                if payload.speech_mode == "condition":
+                    request["audio_path"] = mix_conditioning_speech(assets, str(payload.request_id), payload.num_frames / FRAME_RATE, artifacts)
+                    request["audio_seconds"] = payload.num_frames / FRAME_RATE
+                    cues = [{**timing, "speakers": [item["speaker"] for item in request["speech"] if item["group"] == timing["group"] and item.get("speaker")]} for timing in speech_timings]
+                    request["prompt"] += " Supplied audio timing in seconds: " + json.dumps(cues, ensure_ascii=False) + ". Only the listed speakers move their lips in each interval; everyone else listens with their mouth closed. Off-screen narration never moves an on-screen mouth. Preserve the supplied audio exactly."
+                else:
+                    request["speech_paths"] = assets  # Recovery of pre-update dubbing jobs only.
+            except ValueError as error:
+                raise HTTPException(422, str(error)[:300]) from None
+            except Exception:
+                raise HTTPException(502, "The scripted speech could not be prepared.") from None
+        else:
+            request.pop("speech", None)  # Keep legacy request fingerprints stable.
         if payload.audio_url:
             if not Path("/models/ltx25/audio-ready").exists():
                 raise HTTPException(503, "The audio-conditioned model cache is not prepared yet.")
@@ -349,7 +471,10 @@ def create_api(jobs, artifacts, models, worker, exporter):
             request["audio_seconds"] = round(seconds, 3)
             request["audio_path"] = prepared
             request["num_frames"] = payload.num_frames or snap_frames(seconds, MAX_AUDIO_FRAMES)
-        return submit("video", request)
+        result = submit("video", request)
+        if speech_timings:
+            result["speech_timings"] = speech_timings
+        return result
 
     @web.post("/exports", status_code=202)
     def export(payload: dict):

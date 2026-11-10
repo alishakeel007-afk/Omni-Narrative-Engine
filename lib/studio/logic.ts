@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { precedingSceneContext, sceneDirectionText } from "@/lib/film/prompt";
-import { pakistanSceneNotes, storyIntentContext } from "@/lib/film/creative-direction";
+import { buildSceneImagePrompt, sceneDirectionText } from "@/lib/film/prompt";
+import { projectCreativeContext } from "@/lib/film/creative-direction";
 import { characterAppearanceText } from "@/lib/film/character-details";
 import { imageBackend } from "./image-backend";
 import type {
@@ -13,6 +13,7 @@ import {
   characterReferences,
   identityProfile,
   conditioningReferences,
+  sceneImageRequirements,
 } from "./identity";
 
 export function isImageRequest(text: string) {
@@ -131,7 +132,7 @@ export function chatImageRequest(
   return {
     request: {
       variation: state.messages.filter((message) => message.image).length,
-      prompt: `${proposal?.prompt || text}\n${selected && /\bscene\b/i.test(text) ? `Scene context: ${selected.description}\n` : ""}World and visual style: ${state.world || draft?.world || "Follow the requested style."}\n${storyIntentContext(state)}\n${pakistanSceneNotes(state, selected)}\nCharacter continuity: ${cast.map((character) => `${character.name}: ${characterAppearanceText(character)}`).join("\n")}\nPreserve the identity, facial structure, hair and distinctive details of any supplied reference. No text overlays.\nCurrent explicit image requirements (take priority over a proposed prompt or defaults): ${text}`,
+      prompt: `${proposal?.prompt || text}\n${selected && /\bscene\b/i.test(text) ? `Scene context: ${selected.description}\n` : ""}World and visual style: ${state.world || draft?.world || "Follow the requested style."}\n${projectCreativeContext(state, selected)}\n${selected && /\bscene\b/i.test(text) ? sceneDirectionText(state, selected) : ""}\nCharacter continuity: ${cast.map((character) => `${character.name}: ${characterAppearanceText(character)}`).join("\n")}\nPreserve the identity, facial structure, hair and distinctive details of any supplied reference. No text overlays.\nCurrent explicit image requirements (take priority over a proposed prompt or defaults): ${text}`,
       referenceIds: conditioningReferences(
         cast
           .filter((character) => character.locked && character.id)
@@ -221,28 +222,13 @@ export function approvePlan(state: StudioState, plan: StudioPlan): StudioState {
   };
 }
 export function scenePrompt(state: StudioState, sceneId: string) {
-  const scene = state.scenes.find((scene) => scene.id === sceneId);
+  const scene = state.scenes.find(scene => scene.id === sceneId);
   if (!scene) throw new Error("Scene not found.");
-  const cast = state.characters.filter((character) =>
-    scene.characterIds.includes(character.id),
-  );
+  const cast = state.characters.filter(character => scene.characterIds.includes(character.id));
   return {
     scene,
     cast,
-    continuityKey: createHash("sha256")
-      .update(
-        JSON.stringify({
-          description: scene.description,
-          direction: scene.direction,
-          continuityContext: precedingSceneContext(state, scene),
-          world: state.world,
-          cast: cast.map((character) => ({
-            ...identityProfile(character),
-            locked: character.locked,
-          })),
-        }),
-      )
-      .digest("hex"),
-    prompt: `${scene.description}\n${storyIntentContext(state)}\n${pakistanSceneNotes(state, scene)}\n${precedingSceneContext(state, scene)}\n${sceneDirectionText(state, scene)}\nWorld and visual style: ${state.world}\nCharacter descriptions: ${cast.map((character) => `${character.name}: ${characterAppearanceText(character)}`).join("\n")}\nUse image references only for characters whose appearance is locked. Preserve their facial proportions, hairline, hair texture, visible markings, silhouette and approved outfit across views unless this scene explicitly specifies a wardrobe change. For characters without a reference image, fill only missing visual details around their written description and keep one coherent look. Do not blend characters. Keep movement natural and restrained; no face morphing, age changes, hairstyle changes or unrequested outfit substitutions. Compose the requested scene with appropriate framing and setting. No text overlays or subtitles.`,
+    continuityKey: createHash("sha256").update(sceneImageRequirements(state, scene)).digest("hex"),
+    prompt: buildSceneImagePrompt(state, scene),
   };
 }

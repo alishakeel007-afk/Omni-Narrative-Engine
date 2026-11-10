@@ -4,8 +4,8 @@ import type { FilmVoiceProfile } from "@/types/studio";
  * Selectable Urdu voices.
  *
  * These mirror the archetypes `lib/audio/elevenlabs-urdu-tts.ts` can resolve.
- * There is deliberately no narrator entry: narration is not spoken content in
- * this product. A voice can still be unavailable at generation time if its id
+ * Narration uses the separately configured narrator mapping. A character voice
+ * can still be unavailable at generation time if its id
  * is not configured, which that module reports per line rather than silently
  * substituting a different identity.
  */

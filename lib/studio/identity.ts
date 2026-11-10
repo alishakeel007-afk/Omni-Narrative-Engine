@@ -61,7 +61,10 @@ export function boundImagePrompt(request: {
   identity?: StudioIdentity[];
 }) {
   if (!request.identity?.length) return request.prompt;
-  return `${request.prompt}\nReference input mapping (do not blend characters): ${request.referenceIds.map((id, index) => `image ${index + 1} = ${request.identity!.find((item) => item.referenceIds.includes(id))?.name || "scene reference"}`).join("; ")}. Multiple images with the same name show the same character from different views.`;
+  return `Create a NEW composition from the authored scene below. The character images are identity references, NOT a background or composition to preserve. Replace their scenery, lighting, camera framing and pose with the requested scene. Preserve only each assigned person's identity and their own clothing unless the scene specifies a change.\n${request.prompt}\nReference input mapping (one-based image numbers, do not blend characters): ${request.referenceIds.map((id, index) => `image ${index + 1} = ${request.identity!.find((item) => item.referenceIds.includes(id))?.name || "scene reference (composition only, not an additional person)"}`).join("; ")}. ${request.identity.map(person => {
+    const numbers = request.referenceIds.flatMap((id, index) => person.referenceIds.includes(id) ? [index + 1] : []);
+    return `${person.name} is the distinct person from image ${numbers.join(" and image ")}. Use only those images for ${person.name}'s face, hair and identity. ${person.sceneWardrobe ? `${person.name} wears ${person.sceneWardrobe} in this scene; replace only this person's reference clothing.` : `Preserve ${person.name}'s own reference outfit, never the outfit of another reference person.`}`;
+  }).join(" ")} Multiple images with the same name show ONE person from different views, not extra cast members. Compose all requested people together in the authored scene. Keep every person's face and outfit assigned to that person.`;
 }
 export function sceneIdentity(state: StudioState, scene: StudioScene) {
   return state.characters
@@ -84,18 +87,39 @@ export function imageReviewOverridden(state: StudioState, scene: StudioScene, ta
     take.reviewOverride.sourceUrl === take.url &&
     take.reviewOverride.requirements === sceneImageRequirements(state, scene);
 }
+export function videoRevisionOverridden(state: StudioState, scene: StudioScene, take: StudioTake) {
+  const approval = take.revisionOverride;
+  return take.kind === "video" && take.status === "complete" && !!take.url && !!approval &&
+    approval.sourceUrl === take.url && approval.sourceRequirements === take.sourceRequirements &&
+    approval.requirements === sceneRequirements(state, scene);
+}
+
+/** Revision approval keeps the original generation record and review results. */
+export function takeRevisionProblem(state: StudioState, scene: StudioScene, take: StudioTake) {
+  if (videoRevisionOverridden(state, scene, take)) return false;
+  return !!(take.stale || (scene.outdated && !take.sourceRequirements && !take.sourceImageRequirements) ||
+    (take.kind === "image" && take.sourceImageRequirements
+      ? take.sourceImageRequirements !== sceneImageRequirements(state, scene)
+      : take.sourceRequirements && take.sourceRequirements !== sceneRequirements(state, scene)));
+}
+
 export function continuityProblem(
   state: StudioState,
   scene: StudioScene,
   take: StudioTake,
 ): string | undefined {
-  if (
-    take.stale || (scene.outdated && !take.sourceRequirements && !take.sourceImageRequirements) ||
-    (take.kind === "image" && take.sourceImageRequirements
-      ? take.sourceImageRequirements !== sceneImageRequirements(state, scene)
-      : take.sourceRequirements && take.sourceRequirements !== sceneRequirements(state, scene))
-  )
-    return "This take uses an older scene or story revision. Create a new take from the current requirements.";
+  if (takeRevisionProblem(state, scene, take))
+    return take.kind === "video"
+      ? "This video was generated before the latest scene or story changes. Choose Use this version anyway to keep it, or generate a new video."
+      : "This take uses an older scene or story revision. Create a new take from the current requirements.";
+  if (imageReviewOverridden(state, scene, take)) return;
+  if (take.continuity?.sceneCheck?.verdict === "mismatch")
+    return `This ${take.kind} does not match the scene: ${take.continuity.sceneCheck.notes} Revise the instructions and generate another take, or choose another generation mode.`;
+  if (take.sceneCast?.length && take.continuity?.status !== "passed")
+    return "Check this take against the scene's cast, clothing and action before using it.";
+  // Text-only video deliberately receives no character photos. It must not
+  // claim reference conditioning or require photo-likeness approval.
+  if (take.conditioningMode === "text") return;
   const identities = sceneIdentity(state, scene);
   if (!identities.length) return;
   if (
@@ -104,9 +128,6 @@ export function continuityProblem(
       JSON.stringify(identities.map((item) => item.key))
   )
     return "Character references changed or this take predates consistency checks. Generate a new take.";
-  if (imageReviewOverridden(state, scene, take)) return;
-  if (take.continuity?.sceneCheck?.verdict === "mismatch")
-    return `This ${take.kind} does not match the scene: ${take.continuity.sceneCheck.notes} ${take.kind === "image" ? "Regenerate it or choose Skip check and use this image." : "Generate a revised video from an approved reference image."}`;
   if (take.continuity?.sceneCheck?.verdict === "uncertain")
     return "The scene match could not be confirmed. Retry the check or choose another take.";
   if (take.continuity?.status !== "passed")
@@ -126,11 +147,14 @@ export function sceneRequirements(state: StudioState, scene: StudioScene) {
   const details = state.characters.filter(character => scene.characterIds.includes(character.id) && Object.keys(normalizedCharacterDetails(character.details)).length)
     .map(character => ({ id: character.id, details: normalizedCharacterDetails(character.details) }));
   return JSON.stringify({
+    renderContractVersion: 2,
     title: state.title,
     premise: state.premise,
     world: state.world,
     visualStyle: state.visualStyle,
     creativeBrief: state.creativeBrief,
+    setting: state.setting,
+    roughIdea: state.roughIdea,
     continuityContext: precedingSceneContext(state, scene),
     // Spoken language routes to a different pipeline entirely.
     language: state.language ?? "en",
@@ -138,12 +162,15 @@ export function sceneRequirements(state: StudioState, scene: StudioScene) {
       id: scene.id,
       title: scene.title,
       description: scene.description,
+      visualAction: scene.visualAction,
       direction: scene.direction,
       characterIds: scene.characterIds,
-      dialogues: scene.dialogues.map(({ character, text }) => ({
+      dialogues: scene.dialogues.map(({ character, speakerIds, text }) => ({
         character,
+        ...(speakerIds?.length ? { speakerIds } : {}),
         text,
       })),
+      ...(scene.narration ? { narration: scene.narration } : {}),
       // The requested length, resolved the same way generation resolves it.
       seconds: clipSeconds(scene.requestedSeconds ?? state.clipSeconds),
       requestedSeconds: scene.requestedSeconds ?? state.clipSeconds ?? 5,
@@ -154,6 +181,7 @@ export function sceneRequirements(state: StudioState, scene: StudioScene) {
       })),
     },
     cast: sceneIdentity(state, scene),
+    writtenCast: state.characters.filter(character => scene.characterIds.includes(character.id)).map(character => ({ id: character.id, appearance: characterAppearanceText(character) })),
     ...(details.length ? { characterDetails: details } : {}),
   });
 }
@@ -164,6 +192,7 @@ export function sceneImageRequirements(state: StudioState, scene: StudioScene) {
   delete requirements.scene.seconds;
   delete requirements.scene.requestedSeconds;
   delete requirements.scene.dialogues;
+  delete requirements.scene.narration;
   requirements.scene.openingAction = scene.beats?.[0]?.visualAction ?? scene.visualAction ?? scene.description;
   delete requirements.scene.beats;
   return JSON.stringify(requirements);

@@ -16,7 +16,7 @@ class StudioError extends Error { constructor(message,status=400){super(message)
       assert.ok(init.body instanceof FormData);assert.equal(init.body.get('width'),'1024');assert.equal(init.body.get('height'),'576');
       const reference=init.body.get('input_image_0');assert.ok(reference instanceof Blob);
       const metadata=await sharp(Buffer.from(await reference.arrayBuffer())).metadata();assert.ok(metadata.width<=512&&metadata.height<=512,'Real references are resized to the documented input bounds');
-      assert.match(init.body.get('prompt'),/image 0 = Hina/);
+      assert.match(init.body.get('prompt'),/image 1 = Hina/);
       return new Response(JSON.stringify({success:status===200,result:{image:invalid?'not an image':image.toString('base64')}}),{status,headers:{'content-type':'application/json'}});
     },
   });

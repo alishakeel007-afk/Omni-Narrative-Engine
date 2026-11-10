@@ -3,6 +3,7 @@ import { PrismaPg } from "@prisma/adapter-pg";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Pool } from "pg";
+import { databaseFailure } from "./studio/database-recovery";
 
 const globalForPrisma = global as unknown as { prisma: PrismaClient };
 
@@ -24,6 +25,10 @@ function createPrismaClient() {
     connectionTimeoutMillis: 10000,
     query_timeout: 30000,
     max: 5,
+    // Detect dead sockets after transient network/pooler interruptions instead
+    // of handing a silently dropped connection to the next Studio action.
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 10000,
     ssl: {
       ...(certificateAuthority ? { ca: certificateAuthority } : {}),
       rejectUnauthorized: true,
@@ -31,8 +36,14 @@ function createPrismaClient() {
     },
   });
   // Idle connection errors otherwise surface as unhandled process errors.
-  pool.on("error", (error: NodeJS.ErrnoException) => {
-    console.error("Database idle connection error:", error.code || "unknown");
+  let lastIdleFailure = "", lastIdleLog = -Infinity;
+  pool.on("error", (error: unknown) => {
+    const failure = databaseFailure(error);
+    const signature = `${failure.kind}:${failure.code}`;
+    if (signature !== lastIdleFailure || Date.now() - lastIdleLog >= 60_000) {
+      console.error(`Database idle connection lost (${failure.code}): ${failure.detail}`);
+      lastIdleFailure = signature; lastIdleLog = Date.now();
+    }
   });
 
   return new PrismaClient({ adapter: new PrismaPg(pool) });

@@ -1,5 +1,8 @@
 "use client";
 
+import { authErrorMessage } from "@/lib/user-facing-error";
+
+import { ErrorNotice } from "@/components/ui/error-notice";
 import Link from "next/link";
 import type { Route } from "next";
 import { Eye, EyeOff } from "lucide-react";
@@ -67,12 +70,12 @@ export default function SignupScreen() {
     const allRulesPassed = Object.values(passwordRules).every(Boolean);
 
     if (!allRulesPassed) {
-      setError("Password does not meet the required strength rules.");
+      setError("Use at least 8 characters with uppercase and lowercase letters, a number, and a symbol.");
       return;
     }
 
     if (password !== confirmPassword) {
-      setError("Password and confirm password must match.");
+      setError("Your passwords don't match. Enter the same password in both fields.");
       return;
     }
 
@@ -81,7 +84,7 @@ export default function SignupScreen() {
       const result = await signup(fullName.trim(), email.trim(), password);
       router.push((result.needsVerification ? `/verify-email?next=${encodeURIComponent(nextPath)}` : nextPath) as Route);
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Unable to create account.");
+      setError(authErrorMessage(submitError, "We couldn't create your account. Please try again in a moment."));
     } finally {
       setIsSubmitting(false);
     }
@@ -104,7 +107,7 @@ export default function SignupScreen() {
           </p>
 
           <StudioEntryNotice nextPath={nextPath} />
-          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          <form aria-describedby={error ? "auth-error" : undefined} onSubmit={handleSubmit} className="mt-6 space-y-4">
             <Field label="Full Name">
               <input
                 value={fullName}
@@ -160,9 +163,7 @@ export default function SignupScreen() {
             </div>
 
             {error ? (
-              <div className="rounded-[1.2rem] border border-[var(--line)] bg-transparent px-4 py-3 text-sm font-medium text-[var(--ink)]">
-                {error}
-              </div>
+              <ErrorNotice id="auth-error" message={error} title="Check your details" />
             ) : null}
 
             <button

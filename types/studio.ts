@@ -24,6 +24,8 @@ export type StudioDialogue = {
   /** Stable identity. Never infer a line from its array position. */
   id?: string;
   character: string;
+  /** Stable speaker identities. More than one means this line is spoken together. */
+  speakerIds?: string[];
   text: string;
   audioUrl?: string;
   /** Set only on the Urdu path, where speech is synthesised before generation. */
@@ -34,8 +36,19 @@ export type StudioDialogue = {
   audioError?: string;
 };
 export type StudioTake = {
+  speechCaptions?: StudioTextOverlay[];
+  /** Speech is synthesized from the saved script, then baked into this video. */
+  speechLanguage?: FilmLanguage;
+  /** Spoken intro text recorded with this exact generated video. */
+  narration?: string;
+  captionNarration?: boolean;
+  conditioningMode?: "text" | "scene-image";
+  /** Full named cast, including characters with written profiles only. */
+  sceneCast?: { characterId: string; name: string; appearance: string; wardrobe?: string }[];
   /** Explicit image approval; does not rewrite the automated review result. */
   reviewOverride?: { approvedAt: string; requirements: string; sourceUrl: string };
+  /** Explicitly keep this finished video despite changed generation requirements. */
+  revisionOverride?: { approvedAt: string; requirements: string; sourceUrl: string; sourceRequirements?: string };
   /** Explicitly kept after a mismatch; shown inside Saved takes. */
   savedForLater?: boolean;
   generationInstructions?: string;
@@ -99,7 +112,7 @@ export type StudioIdentity = {
   sceneWardrobe?: string;
 };
 export type StudioContinuity = {
-  sceneCheck?: { verdict: "match" | "mismatch" | "uncertain"; notes: string };
+  sceneCheck?: { verdict: "match" | "mismatch" | "uncertain"; notes: string; visibleCastIds?: string[]; visibleCastCount?: number };
   status: "pending" | "passed" | "failed" | "review" | "error";
   checkedAt?: string;
   sampleFps?: number;
@@ -113,6 +126,10 @@ export type StudioContinuity = {
   error?: string;
 };
 export type StudioScene = {
+  /** Authored off-screen speech, separate from character dialogue. */
+  narration?: string;
+  /** Add the authored narration as editable text when assembling the film. */
+  captionNarration?: boolean;
   id: string;
   title: string;
   /**
@@ -318,20 +335,34 @@ export type EditSnapshot = { clips: TimelineClip[] };
 export const MAX_EDIT_HISTORY = 30;
 export const MIN_CLIP_SECONDS = 0.5;
 
+/** Explicit story setting, independent of the writer's nationality or language. */
+export type StorySetting = {
+  mode: "open" | "specific";
+  country?: string;
+  place?: string;
+  surroundings?: string;
+  culture?: string;
+};
+
 export type StudioState = {
   /** 1 is the conversational studio's shape; 2 adds the four-step workflow. */
   version: 1 | 2;
   revision: number;
   /** Four-step workflow state. */
   step?: FilmStep;
+  /** Saved decisions completed or explicitly left open by the writer. */
+  completedDecisions?: string[];
   language?: FilmLanguage;
   assist?: FilmAssist;
   format?: FilmFormat;
   visualStyle?: string;
   sourceScript?: string;
+  scriptPresentation?: "story" | "narrated-captions" | "cast-script";
+  scriptDelivery?: "alternating" | "together";
   /** Writer's rough starting idea, kept when a generated script refines the premise. */
   roughIdea?: string;
   creativeBrief?: CreativeBrief;
+  setting?: StorySetting;
   /**
    * Story size chosen in Setup. Unset means Omni decides. Characters the user
    * names in Setup live in `characters`; this count includes them.
@@ -462,6 +493,17 @@ export function isNarratorDialogue(line: Pick<StudioDialogue, "id" | "character"
 /** Spoken lines only: narrator leftovers and blank lines never generate audio. */
 export function spokenDialogue(scene: Pick<StudioScene, "dialogues">) {
   return scene.dialogues.filter((line) => line.text.trim() && !isNarratorDialogue(line));
+}
+
+export function dialogueSpeakerIds(line: Pick<StudioDialogue, "character" | "speakerIds">, characters: StudioCharacter[]) {
+  if (line.speakerIds?.length) return [...new Set(line.speakerIds)];
+  const matches = characters.filter(character => character.name === line.character);
+  return matches.length === 1 ? [matches[0].id] : [];
+}
+
+export function dialogueSpeakerLabel(line: Pick<StudioDialogue, "character" | "speakerIds">, characters: StudioCharacter[]) {
+  const ids = dialogueSpeakerIds(line, characters);
+  return ids.length ? ids.map(id => characters.find(character => character.id === id)?.name ?? "Missing character").join(" & ") : line.character;
 }
 
 function clipFromLegacyScene(state: StudioState, sceneId: string): TimelineClip | null {

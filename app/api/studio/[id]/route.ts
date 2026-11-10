@@ -1,25 +1,25 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
-import { createClient } from "@/lib/supabase/server";
+import { requireStudioUser } from "@/lib/studio/auth";
+import { DATABASE_UNAVAILABLE_MESSAGE, databaseFailure, isDatabaseUnavailable } from "@/lib/studio/database-recovery";
 import { prisma } from "@/lib/prisma";
 import { loadStudio, saveStudio, StudioError } from "@/lib/studio/store";
 import { directorReply } from "@/lib/studio/ai";
 import { approvePlan, chatImageRequest } from "@/lib/studio/logic";
 import {
   archiveTake,
-  generateVoices,
   magicHour,
   startMedia,
   startChatImage,
 } from "@/lib/studio/media";
-import { generateSceneMusic } from "@/lib/audio/music-service";
-import { DEFAULT_STUDIO_EDIT, MAX_STORY_CHARACTERS, MAX_STORY_SCENES, sceneEdit, type StudioMessage } from "@/types/studio";
+import { dialogueSpeakerIds, dialogueSpeakerLabel, DEFAULT_STUDIO_EDIT, MAX_STORY_CHARACTERS, MAX_STORY_SCENES, sceneEdit, type StudioMessage } from "@/types/studio";
 import {
   characterReferences,
   continuityProblem,
   sceneSetContinuityProblem,
   sceneImageRequirements,
+  sceneRequirements,
 } from "@/lib/studio/identity";
 import { reviewTake } from "@/lib/studio/continuity";
 import { referenceTakeProblem } from "@/lib/film/reference";
@@ -68,6 +68,13 @@ const editSchema = studioEditSchema;
 const creativeBriefSchema = z.object({
   audience: z.string().max(500).optional(), purpose: z.string().max(500).optional(),
   tone: z.string().max(500).optional(), genre: z.string().max(500).optional(), ending: z.string().max(1500).optional(),
+}).strict();
+const settingSchema = z.object({
+  mode: z.enum(["open", "specific"]),
+  country: z.string().trim().max(100).optional(),
+  place: z.string().trim().max(300).optional(),
+  surroundings: z.string().trim().max(1000).optional(),
+  culture: z.string().trim().max(500).optional(),
 }).strict();
 const directionSchema = z.object({
   location: z.string().max(1000).optional(), timeOfDay: z.string().max(200).optional(),
@@ -150,7 +157,7 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({
     action: z.literal("generate"),
     sceneId: z.string(),
-    kind: z.enum(["image", "video", "voice", "music"]),
+    kind: z.enum(["image", "video"]),
     direct: z.boolean().default(false),
   }),
   z.object({ action: z.literal("poll") }),
@@ -159,6 +166,7 @@ const actionSchema = z.discriminatedUnion("action", [
     sceneId: z.string(),
     takeId: z.string(),
     skipCheck: z.boolean().optional(),
+    acceptRevision: z.boolean().optional(),
   }),
   z.object({
     action: z.literal("timeline"),
@@ -196,7 +204,7 @@ const actionSchema = z.discriminatedUnion("action", [
     message: z.string().max(4000).optional(),
     currentValue: z.string().max(6000).optional(),
     context: z.object({ title: z.string().max(160).optional(), premise: z.string().max(5000).optional(),
-      sourceScript: z.string().max(24000).optional(), visualStyle: z.string().max(4000).optional(), creativeBrief: creativeBriefSchema.optional() }).strict().optional(),
+      sourceScript: z.string().max(24000).optional(), visualStyle: z.string().max(4000).optional(), world: z.string().max(4000).optional(), creativeBrief: creativeBriefSchema.optional(), setting: settingSchema.optional() }).strict().optional(),
   }),
   // Scene and dialogue editing, addressed by stable id.
   z.object({
@@ -206,6 +214,8 @@ const actionSchema = z.discriminatedUnion("action", [
       .object({
         title: z.string().trim().max(160).optional(),
         visualAction: z.string().max(6000).optional(),
+        narration: z.string().max(500).optional(),
+        captionNarration: z.boolean().optional(),
         characterIds: z.array(z.string().max(100)).max(12).optional(),
         direction: directionSchema.optional(),
         // Per-scene clip length. Clamped to what this deployment allows.
@@ -246,7 +256,7 @@ const actionSchema = z.discriminatedUnion("action", [
             musicVolume: z.number().min(0).max(1).optional(),
             fadeIn: z.number().min(0).max(5).optional(),
             fadeOut: z.number().min(0).max(5).optional(),
-            texts: z.array(textOverlaySchema).max(8).optional(),
+            texts: z.array(textOverlaySchema).max(24).optional(),
           })
           .strict(),
       }),
@@ -276,8 +286,8 @@ const actionSchema = z.discriminatedUnion("action", [
     action: z.literal("dialogue"),
     sceneId: z.string().max(100),
     operation: z.discriminatedUnion("kind", [
-      z.object({ kind: z.literal("add"), character: z.string().trim().min(1).max(100), text: z.string().max(1500).default("") }),
-      z.object({ kind: z.literal("update"), dialogueId: z.string().max(100), character: z.string().trim().min(1).max(100).optional(), text: z.string().max(1500).optional() }),
+      z.object({ kind: z.literal("add"), character: z.string().trim().min(1).max(100).optional(), speakerIds: z.array(z.string().max(100)).min(1).max(12).optional(), text: z.string().max(1500).default("") }),
+      z.object({ kind: z.literal("update"), dialogueId: z.string().max(100), character: z.string().trim().min(1).max(100).optional(), speakerIds: z.array(z.string().max(100)).min(1).max(12).optional(), text: z.string().max(1500).optional() }),
       z.object({ kind: z.literal("remove"), dialogueId: z.string().max(100) }),
       z.object({ kind: z.literal("reorder"), dialogueIds: z.array(z.string().max(100)).max(12) }),
     ]),
@@ -299,6 +309,7 @@ const actionSchema = z.discriminatedUnion("action", [
     patch: z
       .object({
         step: z.enum(["setup", "script", "generate", "edit"]).optional(),
+        completedDecisions: z.array(z.string().max(160)).max(1000).optional(),
         language: z.enum(["en", "ur"]).optional(),
         assist: z.enum(["guided", "custom"]).optional(),
         format: z.literal("landscape").optional(),
@@ -306,7 +317,10 @@ const actionSchema = z.discriminatedUnion("action", [
         premise: z.string().max(5000).optional(),
         visualStyle: z.string().max(4000).optional(),
         sourceScript: z.string().max(24000).optional(),
+        scriptPresentation: z.enum(["story", "narrated-captions", "cast-script"]).optional(),
+        scriptDelivery: z.enum(["alternating", "together"]).optional(),
         creativeBrief: creativeBriefSchema.optional(),
+        setting: settingSchema.optional(),
         directionMode: z.enum(["omni", "director"]).optional(),
         // null clears a count so Omni decides it again.
         storyPlan: z
@@ -324,9 +338,14 @@ const actionSchema = z.discriminatedUnion("action", [
   }),
 ]);
 function failure(error: unknown) {
+  if (!(error instanceof StudioError) && isDatabaseUnavailable(error)) {
+    const failure = databaseFailure(error);
+    console.warn(`[studio-database] Request unavailable (${failure.code}): ${failure.detail}`);
+    return NextResponse.json({ error: DATABASE_UNAVAILABLE_MESSAGE }, { status: 503 });
+  }
   if (error instanceof z.ZodError)
     return NextResponse.json(
-      { error: error.issues[0]?.message || "Invalid request." },
+      { error: "We couldn't read these changes. Check your answers, refresh the page, and try again." },
       { status: 400 },
     );
   return NextResponse.json(
@@ -341,10 +360,7 @@ function failure(error: unknown) {
 }
 export async function GET(_req: Request, context: Context) {
   try {
-    const {
-      data: { user },
-    } = await (await createClient()).auth.getUser();
-    if (!user) throw new StudioError("Unauthorized", 401);
+    const user = await requireStudioUser();
     return NextResponse.json({
       state: (await loadStudio(user.id, (await context.params).id)).state,
       // The browser cannot read the deployment's limits itself, and guessing
@@ -357,10 +373,7 @@ export async function GET(_req: Request, context: Context) {
 }
 export async function DELETE(_req: Request, context: Context) {
   try {
-    const {
-      data: { user },
-    } = await (await createClient()).auth.getUser();
-    if (!user) throw new StudioError("Unauthorized", 401);
+    const user = await requireStudioUser();
     const id = (await context.params).id;
     // Scoped to the owner, so a wrong-owner delete reports not-found rather
     // than removing someone else's project. Cascades clear jobs and references.
@@ -375,10 +388,7 @@ export async function DELETE(_req: Request, context: Context) {
 }
 export async function POST(req: Request, context: Context) {
   try {
-    const {
-      data: { user },
-    } = await (await createClient()).auth.getUser();
-    if (!user) throw new StudioError("Unauthorized", 401);
+    const user = await requireStudioUser();
     const body = actionSchema.parse(await req.json());
     if (body.action === "deleteTake") {
       const result = await deleteSceneTake(user.id, (await context.params).id, body.sceneId, body.takeId);
@@ -442,7 +452,7 @@ export async function POST(req: Request, context: Context) {
       const take = scene!.takes.find(item => item.id === body.takeId && item.status === "complete");
       if (!take) throw new StudioError("Wait for this take to finish before checking it.");
       let continuity: StudioTake["continuity"];
-      try { continuity = await reviewTake(loaded.project.id, take, scene); }
+      try { continuity = await reviewTake(loaded.project.id, take, scene, loaded.state); }
       catch (cause) {
         continuity = { method: "visual-review", status: "error", error: cause instanceof Error ? cause.message : "The check could not finish. Retry the check." };
       }
@@ -729,7 +739,7 @@ export async function POST(req: Request, context: Context) {
     } else if (body.action === "removeCharacter") {
       const character = state.characters.find(item => item.id === body.characterId);
       if (!character) throw new StudioError("Character not found.", 404);
-      if (state.scenes.some(item => item.characterIds.includes(character.id) || item.dialogues.some(line => line.character === character.name)))
+      if (state.scenes.some(item => item.characterIds.includes(character.id) || item.dialogues.some(line => dialogueSpeakerIds(line, state.characters).includes(character.id))))
         throw new StudioError("Remove this character from scene casts and dialogue first. Existing takes and references are preserved.");
       state.scriptUndo = { kind: "character", scenes: structuredClone(state.scenes), characters: structuredClone(state.characters), title: state.title, premise: state.premise, world: state.world };
       state.characters = state.characters.filter(item => item.id !== character.id);
@@ -778,7 +788,7 @@ export async function POST(req: Request, context: Context) {
           });
       if (character.name !== body.name) {
         for (const item of state.scenes) if (item.characterIds.includes(character.id)) {
-          item.dialogues = item.dialogues.map(line => line.character === character.name ? { ...line, character: body.name } : line);
+          item.dialogues = item.dialogues.map(line => line.speakerIds?.includes(character.id) ? { ...line, character: line.speakerIds.map(id => id === character.id ? body.name : state.characters.find(person => person.id === id)?.name ?? "Missing character").join(" & ") } : line.character === character.name ? { ...line, character: body.name } : line);
         }
       }
       Object.assign(character, {
@@ -821,8 +831,6 @@ export async function POST(req: Request, context: Context) {
         outdated: true,
       });
     } else if (body.action === "generate") {
-      if (nativeVideoEnabled() && ["voice", "music"].includes(body.kind))
-        throw new StudioError("Videos now include their own speech, music and sound effects. Describe the sound in your scene request.");
       // Reserve this project before any billable request. A simultaneous request
       // loses the revision check and never reaches the provider.
       state.operation = {
@@ -833,26 +841,7 @@ export async function POST(req: Request, context: Context) {
       loaded = await loadStudio(user.id, loaded.project.id);
       state.revision = loaded.state.revision;
       try {
-        if (body.kind === "voice")
-          scene!.dialogues = await generateVoices(
-            state,
-            loaded.project.id,
-            scene!.id,
-          );
-        else if (body.kind === "music")
-          scene!.musicUrl = (
-            await generateSceneMusic({
-              sceneId: scene!.id,
-              mood: "cinematic",
-              soundDesign: scene!.description,
-              sceneTitle: scene!.title,
-              projectId: loaded.project.id,
-              estimatedDuration: `${resolveClipSeconds(
-                scene!.requestedSeconds ?? state.clipSeconds,
-              ).toFixed(1)} seconds`,
-            })
-          ).url;
-        else {
+        {
           if (
             scene!.takes.some(
               (take) =>
@@ -946,6 +935,14 @@ export async function POST(req: Request, context: Context) {
         (item) => item.id === body.takeId && item.status === "complete",
       );
       if (!take) throw new StudioError("This take is not ready.");
+      if (body.acceptRevision) {
+        if (take.kind !== "video" || !take.url || !take.duration)
+          throw new StudioError("Only a completed video with a measured duration can be kept.");
+        take.revisionOverride = {
+          approvedAt: new Date().toISOString(), requirements: sceneRequirements(state, scene!),
+          sourceUrl: take.url, sourceRequirements: take.sourceRequirements,
+        };
+      }
       if (body.skipCheck) {
         if (take.kind !== "image" || !take.url) throw new StudioError("Only a completed image can be approved without its check.");
         take.reviewOverride = { approvedAt: new Date().toISOString(), requirements: sceneImageRequirements(state, scene!), sourceUrl: take.url };
@@ -1075,6 +1072,8 @@ export async function POST(req: Request, context: Context) {
       const scene = state.scenes.find((item) => item.id === body.sceneId);
       if (!scene) throw new StudioError("Scene not found.", 404);
       if (body.patch.title !== undefined) scene.title = body.patch.title;
+      if (body.patch.narration !== undefined) scene.narration = body.patch.narration;
+      if (body.patch.captionNarration !== undefined) scene.captionNarration = body.patch.captionNarration;
       if (body.patch.visualAction !== undefined) {
         scene.visualAction = body.patch.visualAction;
         // Kept in step so the generation prompt and the legacy UI agree.
@@ -1086,7 +1085,7 @@ export async function POST(req: Request, context: Context) {
         if (body.patch.characterIds.some((id) => !known.has(id)))
           throw new StudioError("That character is not in this project.");
         const removed = state.characters.filter(character => scene.characterIds.includes(character.id) && !body.patch.characterIds!.includes(character.id));
-        if (removed.some(character => scene.dialogues.some(line => line.character === character.name)))
+        if (removed.some(character => scene.dialogues.some(line => dialogueSpeakerIds(line, state.characters).includes(character.id))))
           throw new StudioError("Remove or reassign this character's dialogue before removing them from the scene cast.");
         scene.characterIds = body.patch.characterIds;
       }
@@ -1218,24 +1217,31 @@ export async function POST(req: Request, context: Context) {
       const scene = state.scenes.find((item) => item.id === body.sceneId);
       if (!scene) throw new StudioError("Scene not found.", 404);
       const operation = body.operation;
-      if ((operation.kind === "add" || operation.kind === "update") && operation.character !== undefined) {
-        const speaker = state.characters.find(character => character.name === operation.character);
-        if (!speaker) throw new StudioError("Choose a named project character for spoken dialogue. Scene descriptions are never spoken.");
-        if (!scene.characterIds.includes(speaker.id)) scene.characterIds.push(speaker.id);
+      let selectedSpeakers: string[] | undefined;
+      if ((operation.kind === "add" || operation.kind === "update") && (operation.speakerIds !== undefined || operation.character !== undefined)) {
+        selectedSpeakers = operation.speakerIds;
+        if (!selectedSpeakers) {
+          const matches = state.characters.filter(character => character.name === operation.character);
+          if (matches.length !== 1) throw new StudioError("Choose the speaking characters by name. Each speaker must identify one person.");
+          selectedSpeakers = [matches[0].id];
+        }
+        if (!selectedSpeakers.length || new Set(selectedSpeakers).size !== selectedSpeakers.length || selectedSpeakers.some(id => !state.characters.some(character => character.id === id)))
+          throw new StudioError("Choose each speaking character once from this project.");
+        scene.characterIds = [...new Set([...scene.characterIds, ...selectedSpeakers])];
       }
       if (operation.kind === "add") {
-        if (scene.dialogues.length >= 12)
-          throw new StudioError("A scene supports up to 12 dialogue lines.");
-        scene.dialogues.push({
-          id: randomUUID(),
-          character: operation.character,
-          text: operation.text,
-        });
+        if (!selectedSpeakers?.length) throw new StudioError("Choose at least one speaker for this line.");
+        if (scene.dialogues.length >= 12) throw new StudioError("A scene supports up to 12 dialogue lines.");
+        scene.dialogues.push({ id: randomUUID(), speakerIds: selectedSpeakers,
+          character: dialogueSpeakerLabel({ character: "", speakerIds: selectedSpeakers }, state.characters), text: operation.text });
       } else if (operation.kind === "update") {
-        const line = scene.dialogues.find((item) => item.id === operation.dialogueId);
+        const line = scene.dialogues.find(item => item.id === operation.dialogueId);
         if (!line) throw new StudioError("Dialogue line not found.", 404);
-        if (operation.character !== undefined) line.character = operation.character;
+        if (selectedSpeakers) { line.speakerIds = selectedSpeakers; line.character = dialogueSpeakerLabel(line, state.characters); }
         if (operation.text !== undefined) line.text = operation.text;
+        if (selectedSpeakers || operation.text !== undefined) {
+          delete line.audioUrl; delete line.audioDuration; delete line.audioStoragePath; delete line.audioFingerprint; delete line.audioError;
+        }
       } else if (operation.kind === "remove") {
         scene.dialogues = scene.dialogues.filter((item) => item.id !== operation.dialogueId);
         scene.beats = scene.beats?.map(beat => ({ ...beat, dialogueIds: beat.dialogueIds?.filter(id => id !== operation.dialogueId) }));
@@ -1268,8 +1274,8 @@ export async function POST(req: Request, context: Context) {
       if (patch.language && patch.language !== state.language && state.scenes.length) {
         state.scenes = state.scenes.map((scene) => ({ ...scene, outdated: true }));
       }
-      // `world` is the stored field the generation prompt already reads.
-      if (patch.visualStyle !== undefined) state.world = patch.visualStyle;
+      // Visual style and the established story setting are independent inputs.
+      // Saving a colour/lighting choice must never erase the story's world.
       if (patch.clipSeconds !== undefined) {
         // An unavailable length is REFUSED, not quietly shortened: a project
         // that asked for 20s and silently received 5s is worse than being told
@@ -1279,7 +1285,8 @@ export async function POST(req: Request, context: Context) {
         if (problem) throw new StudioError(problem);
       }
       const brief = patch.creativeBrief ? { ...state.creativeBrief, ...patch.creativeBrief } : state.creativeBrief;
-      const { storyPlan, ...rest } = patch;
+      const { storyPlan, completedDecisions, ...rest } = patch;
+      if (completedDecisions) state.completedDecisions = [...new Set([...(state.completedDecisions ?? []), ...completedDecisions])].slice(-1000);
       Object.assign(state, rest);
       if (brief) state.creativeBrief = brief;
       if (storyPlan) {

@@ -4,7 +4,7 @@ import { sceneSpeechGuidance, wordBudget } from "@/lib/film/dialogue";
 import type { FilmLanguage, StudioScene } from "@/types/studio";
 
 export function SpeechGuidance({ scene, language, seconds, options = [], id }: {
-  scene: Pick<StudioScene, "dialogues">; language: FilmLanguage; seconds: number;
+  scene: Pick<StudioScene, "dialogues" | "narration">; language: FilmLanguage; seconds: number;
   options?: readonly number[]; id?: string;
 }) {
   const fit = sceneSpeechGuidance(scene, language, seconds, options);

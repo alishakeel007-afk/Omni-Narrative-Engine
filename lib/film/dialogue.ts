@@ -5,8 +5,8 @@ import { spokenDialogue } from "@/types/studio";
  * Pre-generation speech estimates.
  *
  * These rates are a heuristic only. Label anything derived from them as
- * estimated: the real number arrives from the synthesised audio on the Urdu
- * path, and from the generated take's measured duration on the English one.
+ * estimated: Urdu speech is measured from synthesized audio before rendering;
+ * English timing remains an estimate until the native output is reviewed.
  *
  * Nothing here carries its own clip-length constant. The limit is always passed
  * in, because it depends on what the project asked for and on what this
@@ -54,10 +54,8 @@ export type DialogueFit = {
 /**
  * Whether one line fits the time available to it.
  *
- * `limitSeconds` is the budget for this line alone. On the Urdu path that is
- * the whole clip's speech budget, because a lip-synced clip carries one
- * speaking turn. On the English path a clip can hold several turns, so the
- * caller divides the budget — see `sceneSpeechFit`.
+ * `limitSeconds` is the budget for this line alone. A clip can hold several
+ * turns in either language, so the caller divides the shared budget.
  */
 export function dialogueFit(
   text: string,
@@ -84,37 +82,37 @@ export type SceneSpeechFit = {
 /**
  * Whether a scene's whole exchange fits one generated clip.
  *
- * This is the English check: several speakers may share one clip, so what
+ * Several speakers may share one clip in either language, so what
  * matters is the total, not any single line.
  */
 export function sceneSpeechFit(
-  scene: Pick<StudioScene, "dialogues">,
+  scene: Pick<StudioScene, "dialogues" | "narration">,
   language: FilmLanguage,
   clipSeconds: number,
 ): SceneSpeechFit {
   const spoken = spokenDialogue(scene);
   const estimatedSeconds = spoken.reduce(
     (total, line) => total + estimateSpokenSeconds(line.text, language),
-    0,
+    scene.narration ? estimateSpokenSeconds(scene.narration, language) : 0,
   );
   const budgetSeconds = speechBudgetSeconds(clipSeconds);
   return {
     estimatedSeconds,
     budgetSeconds,
     overBudget: estimatedSeconds > budgetSeconds,
-    lines: spoken.length,
+    lines: spoken.length + (scene.narration?.trim() ? 1 : 0),
   };
 }
 
 /** Local editor guidance, using exactly the same speech estimate as the render gate. */
 export function sceneSpeechGuidance(
-  scene: Pick<StudioScene, "dialogues">,
+  scene: Pick<StudioScene, "dialogues" | "narration">,
   language: FilmLanguage,
   clipSeconds: number,
   availableSeconds: readonly number[] = [],
 ) {
   const fit = sceneSpeechFit(scene, language, clipSeconds);
-  const words = spokenDialogue(scene).reduce((total, line) => total + wordCount(line.text), 0);
+  const words = spokenDialogue(scene).reduce((total, line) => total + wordCount(line.text), scene.narration ? wordCount(scene.narration) : 0);
   const budgetWords = wordBudget(language, clipSeconds);
   const suggestedSeconds = fit.overBudget
     ? [...availableSeconds].sort((a, b) => a - b).find(seconds =>

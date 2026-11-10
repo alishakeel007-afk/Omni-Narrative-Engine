@@ -1,5 +1,8 @@
 "use client";
 
+import { authErrorMessage } from "@/lib/user-facing-error";
+
+import { ErrorNotice } from "@/components/ui/error-notice";
 import Link from "next/link";
 import { useState } from "react";
 import { useAuth } from "@/context/AuthContext";
@@ -31,7 +34,7 @@ export default function ForgotPasswordScreen() {
       await forgotPassword(email.trim());
       setMessage("If an account exists for this email, a reset link has been sent.");
     } catch (submitError) {
-      setError(submitError instanceof Error ? submitError.message : "Unable to send reset link.");
+      setError(authErrorMessage(submitError, "We couldn't send a reset link. Please try again in a moment."));
     } finally {
       setIsSubmitting(false);
     }
@@ -53,7 +56,7 @@ export default function ForgotPasswordScreen() {
             Enter your email address and we will send a password reset link to your inbox.
           </p>
 
-          <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+          <form aria-describedby={error ? "auth-error" : undefined} onSubmit={handleSubmit} className="mt-8 space-y-5">
             <label className="block">
               <span className="mb-3 block text-sm font-semibold text-[var(--ink)]">Email</span>
               <input
@@ -66,9 +69,7 @@ export default function ForgotPasswordScreen() {
             </label>
 
             {error ? (
-              <div className="rounded-[1.2rem] border border-[var(--line)] bg-transparent px-4 py-3 text-sm font-medium text-[var(--ink)]">
-                {error}
-              </div>
+              <ErrorNotice id="auth-error" message={error} title="Check your details" />
             ) : null}
 
             {message ? (

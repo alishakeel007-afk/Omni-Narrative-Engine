@@ -1,5 +1,11 @@
 "use client";
 
+import { studioFetch } from "@/lib/auth/studio-fetch";
+
+import { ErrorNotice } from "@/components/ui/error-notice";
+
+import { userFacingError } from "@/lib/user-facing-error";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
@@ -42,12 +48,13 @@ type Props = {
   state: StudioState;
   onState: (state: StudioState) => void;
   onEdit: (operation: Operation) => Promise<boolean>;
+  onCompleteDecision?: (id: string) => Promise<boolean>;
 };
 
 /** Pixels per second at rest. Short clips still get a usable handle. */
 const SCALE = 48;
 
-export function EditStep({ projectId, state, onState, onEdit }: Props) {
+export function EditStep({ projectId, state, onState, onEdit, onCompleteDecision }: Props) {
   // Staleness is recomputed from the scenes on every render, so a take that
   // arrived while this was open is visible immediately — and nothing silently
   // repoints, because moving a clip's source is only ever Relink.
@@ -95,11 +102,12 @@ export function EditStep({ projectId, state, onState, onEdit }: Props) {
       setBusy(key);
       setError("");
       const ok = await onEdit(operation);
+      if (ok && onCompleteDecision) await onCompleteDecision(part);
       if (!ok) setError("That edit was not saved. Nothing changed.");
       setBusy("");
       return ok;
     },
-    [onEdit],
+    [onEdit, onCompleteDecision, part],
   );
 
   if (!clips.length) {
@@ -121,7 +129,7 @@ export function EditStep({ projectId, state, onState, onEdit }: Props) {
         { id: "text", title: "Add on-screen text", description: "Add titles and captions to one selected clip at a time.", optional: true, content: null },
         { id: "audio", title: "Set the sound", description: "Adjust the selected clip’s soundtrack level.", optional: true, content: null },
         { id: "export", title: "Download your story", description: "Review the export checks, then create your merged MP4.", content: null },
-      ]} onPageChange={setPart}>
+      ]} onBeforeNext={(id, action) => action === "continue" && onCompleteDecision ? onCompleteDecision(id) : Promise.resolve(true)} onPageChange={setPart}>
       <div className="space-y-6">
       {stale.length ? (
         <div className="rounded-xl border border-[var(--ink)] px-4 py-3">
@@ -162,12 +170,7 @@ export function EditStep({ projectId, state, onState, onEdit }: Props) {
       ) : null}
 
       {error ? (
-        <p
-          role="alert"
-          className="rounded-xl border border-[var(--line)] px-4 py-3 text-sm font-medium text-[var(--ink)]"
-        >
-          {error}
-        </p>
+        <ErrorNotice message={error} />
       ) : null}
 
       <div hidden={part === "export"}>
@@ -659,7 +662,7 @@ function Export({
     const timer = setInterval(() => {
       void (async () => {
         try {
-          const response = await fetch(
+          const response = await studioFetch(
             `/api/studio/${projectId}/render?requestId=${encodeURIComponent(requestId)}`,
             { cache: "no-store" },
           );
@@ -668,7 +671,7 @@ function Export({
           onState(body.state);
           setStatus(body.job?.status || "");
         } catch (cause) {
-          setError(cause instanceof Error ? cause.message : "The export status is unavailable.");
+          setError(userFacingError(cause, "The export status is unavailable."));
         }
       })();
     }, 5000);
@@ -681,7 +684,7 @@ function Export({
     setError("");
     setStatus("submitting");
     try {
-      const response = await fetch(`/api/studio/${projectId}/render`, {
+      const response = await studioFetch(`/api/studio/${projectId}/render`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ requestId: id }),
@@ -693,7 +696,7 @@ function Export({
       setStatus(body.job?.status || "queued");
     } catch (cause) {
       setStatus("");
-      setError(cause instanceof Error ? cause.message : "The export could not start.");
+      setError(userFacingError(cause, "The export could not start."));
     }
   };
 
@@ -719,14 +722,10 @@ function Export({
         <p className="mt-2 text-xs leading-5 text-[var(--muted)]">{problem}</p>
       ) : null}
       {error ? (
-        <p role="alert" className="mt-2 text-xs font-medium text-[var(--ink)]">
-          {error}
-        </p>
+        <ErrorNotice message={error} />
       ) : null}
       {job?.error ? (
-        <p role="alert" className="mt-2 text-xs font-medium text-[var(--ink)]">
-          {job.error}
-        </p>
+        <ErrorNotice message={job.error} />
       ) : null}
     </div>
   );

@@ -5,7 +5,6 @@ import {
   characterReferences,
   sceneRequirements,
   sceneImageRequirements,
-  sceneHasCharacterReferences,
 } from "./identity";
 import { normalizeStudioState, type StudioState, type StudioTake } from "@/types/studio";
 import { clipFrames, clipLengthProblem, generationLockMs, VALIDATED_MAX_FRAMES } from "@/lib/film/duration";
@@ -39,6 +38,8 @@ export type JobInput = {
   plan?: boolean;
 };
 export type JobSnapshot = {
+  speechVersion?: 1 | 2;
+  preparedSpeech?: import("./scripted-speech").ScriptedSpeech[];
   instructions?: string;
   ltxSubmission?: LtxVideoInput;
   state: StudioState;
@@ -246,35 +247,35 @@ export async function enqueueSceneJob(
       throw new StudioError(
         `${scene.title}: ${lengthProblem} Change the clip length in Setup, or for this scene, before generating.`,
       );
-    if (kind === "video" && clipFrames(scene.requestedSeconds ?? loaded.state.clipSeconds) > VALIDATED_MAX_FRAMES) {
+    const urduSpeech = kind === "video" && loaded.state.language === "ur" && (scene.narration?.trim() || scene.dialogues.some(line => line.text.trim()));
+    if (kind === "video" && (urduSpeech || clipFrames(scene.requestedSeconds ?? loaded.state.clipSeconds) > VALIDATED_MAX_FRAMES)) {
       if (!nativeVideoEnabled()) throw new StudioError("Longer clips require the validated Modal worker.");
       const health = await (await ltxRequest("/health")).json();
-      if (health.frame_rate !== 24 || health.frame_step !== 8 || health.max_video_frames < clipFrames(scene.requestedSeconds ?? loaded.state.clipSeconds))
+      if (urduSpeech && (!health.audio_conditioned_speech || !health.audio_models_cached))
+        throw new StudioError("Urdu lip-sync requires the audio-conditioned worker and its cached model weights. Prepare and deploy the audio models before generating.", 503);
+      if (health.frame_rate !== 24 || health.frame_step !== 8 || (urduSpeech ? health.max_audio_frames : health.max_video_frames) < clipFrames(scene.requestedSeconds ?? loaded.state.clipSeconds))
         throw new StudioError("The video worker does not support this clip length yet. Keep the request saved and choose an available length before generating.");
     }
   }
+  const direct = input.direct ?? !(scene.characterIds.length || scene.selectedImageId || parent?.kind === "image" || kind === "video" && parentJob?.kind === "image");
   const requirements = sceneRequirements(loaded.state, scene);
   const cast = loaded.state.characters.filter((character) =>
     scene.characterIds.includes(character.id),
   );
-  if (kind !== "chat" && cast.some(character => !character.locked && characterReferences(character).length))
+  if (kind !== "chat" && (kind === "image" || !direct) && cast.some(character => !character.locked && characterReferences(character).length))
     throw new StudioError("Review and lock this scene's character references in Script & Characters before generating.");
   if (
     kind !== "chat" &&
     (cast.length !== scene.characterIds.length ||
       cast.some(
         (character) =>
-          character.locked && !characterReferences(character).length,
+          (kind === "image" || !direct) && character.locked && !characterReferences(character).length,
       ))
   )
     throw new StudioError(
       "A locked character is missing its approved reference image. Add one or unlock that character to generate from its written description.",
     );
-  if (kind === "video" && input.direct === true && sceneHasCharacterReferences(loaded.state, scene))
-    throw new StudioError(
-      "This scene uses a character reference. Select a scene image after its check, or skip the check and use that image, before generating video.",
-    );
-  if (kind === "video" && (input.direct !== true || sceneHasCharacterReferences(loaded.state, scene))) {
+  if (kind === "video" && !direct) {
     const referenceProblem = sceneReferenceProblem(loaded.state, scene);
     if (referenceProblem) throw new StudioError(referenceProblem);
   }
@@ -347,11 +348,12 @@ export async function enqueueSceneJob(
           ]
         : [];
       const snapshot: JobSnapshot = {
+        ...(kind === "video" ? { speechVersion: 2 } : {}),
         ...(input.instructions?.trim() ? { instructions: input.instructions.trim() } : {}),
         state: loaded.state,
         requirements,
         key,
-        direct: input.direct ?? !scene.selectedImageId,
+        direct,
         ...(input.plan === false ? { plan: false } : {}),
         parent:
           previous?.take ||
@@ -502,7 +504,8 @@ export async function publishSceneTake(
     if (index < 0) scene.takes.push(take);
     else scene.takes[index] = { ...take,
       ...(scene.takes[index].savedForLater ? { savedForLater: true } : {}),
-      ...(scene.takes[index].reviewOverride ? { reviewOverride: scene.takes[index].reviewOverride } : {}) };
+      ...(scene.takes[index].reviewOverride ? { reviewOverride: scene.takes[index].reviewOverride } : {}),
+      ...(scene.takes[index].revisionOverride ? { revisionOverride: scene.takes[index].revisionOverride } : {}) };
     try {
       await saveStudio(loaded, state);
       return true;

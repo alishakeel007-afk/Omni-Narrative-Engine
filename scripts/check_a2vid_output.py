@@ -1,15 +1,13 @@
 """
 Objective review aids for one audio-conditioned clip.
 
-These are measurements, not a quality verdict. They answer three questions that
+These are measurements, not a lip-sync quality verdict. They answer questions that
 can be answered numerically:
 
   1. Is the clip's speech the audio that was supplied, or something the model
      generated instead?  -> waveform correlation and duration against the source.
-  2. Does the mouth move, and does it move when the speech is loud?
-     -> correlation between mouth-region motion and the audio envelope.
-  3. Is there speech where the source is silent (invented dialogue)?
-     -> energy in the output during source-silent spans.
+  2. Is there added audio where the source is silent?
+     -> energy in the output during aligned source-silent spans.
 
 Lip-sync *quality* still needs a person to watch the file. This script only
 narrows down whether that is worth doing.
@@ -21,6 +19,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import wave
 from pathlib import Path
 
 import numpy as np
@@ -48,7 +47,8 @@ def mono(path, directory, name):
     wav = Path(directory) / f"{name}.wav"
     run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(path),
          "-vn", "-ac", "1", "-ar", str(RATE), "-f", "wav", str(wav)])
-    raw = np.frombuffer(wav.read_bytes()[44:], dtype=np.int16).astype(np.float64)
+    with wave.open(str(wav), "rb") as stream:
+        raw = np.frombuffer(stream.readframes(stream.getnframes()), dtype=np.int16).astype(np.float64)
     return raw / 32768.0
 
 
@@ -66,34 +66,23 @@ def best_correlation(a, b):
     b = b - b.mean()
     if a.std() < 1e-9 or b.std() < 1e-9:
         return 0.0, 0
-    correlation = np.correlate(a / (a.std() * len(a)), b / b.std(), mode="full")
+    # FFT convolution gives the same full correlation without quadratic work
+    # over hundreds of thousands of samples from a real generated clip.
+    size = 1 << (2 * length - 1).bit_length()
+    normalized_a = a / (a.std() * len(a))
+    normalized_b = b / b.std()
+    correlation = np.fft.irfft(np.fft.rfft(normalized_a, size) * np.fft.rfft(normalized_b[::-1], size), size)[:2 * length - 1]
     index = int(np.argmax(np.abs(correlation)))
     return float(np.abs(correlation[index])), index - (len(a) - 1)
 
 
-def mouth_motion(clip, directory, fps):
-    """
-    Frame-to-frame change in the lower-centre of the frame, where a
-    forward-facing speaker's mouth sits. Not face detection: a coarse proxy.
-    """
-    frames_dir = Path(directory) / "frames"
-    frames_dir.mkdir(exist_ok=True)
-    run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(clip),
-         "-vf", f"fps={fps},scale=192:-1,crop=in_w/3:in_h/5:in_w/3:in_h*0.55",
-         str(frames_dir / "f%04d.png")])
-    from PIL import Image
-    frames = sorted(frames_dir.glob("f*.png"))
-    if len(frames) < 3:
-        return np.array([]), 0
-    stack = np.stack([np.asarray(Image.open(f).convert("L"), dtype=np.float64) for f in frames])
-    return np.abs(np.diff(stack, axis=0)).mean(axis=(1, 2)), len(frames)
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--source", required=True)
     parser.add_argument("--clip", required=True)
-    parser.add_argument("--fps", type=float, default=12.0)
+    parser.add_argument("--report", help="write audio-verification JSON here")
     parser.add_argument("--contact-sheet", help="write a strip of sampled frames here")
     args = parser.parse_args()
 
@@ -137,10 +126,14 @@ def main():
         }
 
         # 3. Invented speech where the source is silent.
-        quiet = source_env < max(source_env.max() * 0.08, 1e-6)
-        shared = min(len(quiet), len(clip_env))
+        delay = -env_offset
+        source_start, clip_start = max(0, -delay), max(0, delay)
+        aligned_source = source_env[source_start:]
+        aligned_clip = clip_env[clip_start:]
+        quiet = aligned_source < max(source_env.max() * 0.08, 1e-6)
+        shared = min(len(quiet), len(aligned_clip))
         if quiet[:shared].sum() > 5:
-            loud_in_silence = float(clip_env[:shared][quiet[:shared]].mean() / (clip_env[:shared].mean() + 1e-9))
+            loud_in_silence = float(aligned_clip[:shared][quiet[:shared]].mean() / (aligned_clip[:shared].mean() + 1e-9))
             report["extra_speech"] = {
                 "source_silent_frames": int(quiet[:shared].sum()),
                 "relative_energy_in_silence": round(loud_in_silence, 3),
@@ -149,36 +142,21 @@ def main():
         else:
             report["extra_speech"] = {"reading": "source has no sustained silence to test"}
 
-        # 2. Mouth motion against loudness.
-        motion, frame_count = mouth_motion(args.clip, directory, args.fps)
-        if motion.size:
-            step = max(1, int(round(RATE / args.fps / hop)))
-            speech = envelope(clip, hop)[::step][: len(motion)]
-            motion_trimmed = motion[: len(speech)]
-            corr, offset = best_correlation(speech, motion_trimmed)
-            report["mouth_motion"] = {
-                "frames_sampled": frame_count,
-                "mean_motion": round(float(motion.mean()), 4),
-                "motion_vs_loudness_correlation": round(corr, 4),
-                "offset_frames": offset,
-                "reading": (
-                    "static mouth region" if float(motion.mean()) < 0.5
-                    else "moves in time with the speech" if corr > 0.35
-                    else "moves, but not clearly in time with the speech"
-                ),
-            }
-        else:
-            report["mouth_motion"] = {"reading": "too few frames to measure"}
+        report["lip_sync"] = {"reading": "Not scored automatically. Review mouth movement with the soundtrack; frame differences do not prove phoneme alignment."}
 
         if args.contact_sheet:
             # A strip of evenly spaced frames, so the mouth can be inspected
-            # directly rather than trusted to the motion proxy above.
+            # directly alongside the actual soundtrack.
             sheet = Path(args.contact_sheet)
             sheet.parent.mkdir(parents=True, exist_ok=True)
             run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(args.clip),
                  "-vf", "fps=2,scale=320:-1,tile=4x3", "-frames:v", "1", str(sheet)])
             report["contact_sheet"] = str(sheet)
 
+    if args.report:
+        destination = Path(args.report)
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(json.dumps(report, indent=2), encoding="utf-8")
     print(json.dumps(report, indent=2))
     print("\nThese are measurements only. Watch the clip before calling lip-sync good.")
 

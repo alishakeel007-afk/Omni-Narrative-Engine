@@ -65,6 +65,9 @@ function prepareMocks(mocks, entry) {
   for (const [key, value] of Object.entries(mocks)) {
     if (IDENTIFIER.test(key)) {
       names.push(key);
+      // Bare packages such as pg can also be plain identifiers. Keep module
+      // substitution as well as the optional scope injection documented above.
+      bySpecifier.set(key, value);
       continue;
     }
     const resolved = findLocal(key, entry);
@@ -145,11 +148,18 @@ module.exports = { loadTs };
 
 // Node-only suites. Each file also runs standalone via `require.main`.
 const SUITES = [
+  "tests/user-facing-errors.cjs",
+  "tests/studio-auth.cjs",
   "tests/studio-entry.cjs",
   "tests/studio-state.cjs",
   "tests/studio-progress.cjs",
+  "tests/studio-take-revision.cjs",
+  "tests/studio-multi-cast.cjs",
   "tests/studio-workflow.cjs",
   "tests/studio-script.cjs",
+  "tests/studio-script-fidelity.cjs",
+  "tests/studio-scripted-speech.cjs",
+  "tests/studio-narrated-intro.cjs",
   "tests/studio-assist.cjs",
   "tests/studio-cloudflare.cjs",
   "tests/studio-duration.cjs",
@@ -157,11 +167,14 @@ const SUITES = [
   "tests/studio-generate.cjs",
   "tests/studio-edit.cjs",
   "tests/studio-characters.cjs",
+  "tests/studio-character-crop.cjs",
   "tests/studio-character-details.cjs",
+  "tests/studio-scene-direction.cjs",
   "tests/studio-consistency.cjs",
   "tests/studio-director.cjs",
   "tests/studio-ltx.cjs",
   "tests/studio-scene-retry.cjs",
+  "tests/studio-database-recovery.cjs",
   "tests/studio-reference.cjs",
   "tests/studio-reference-policy.cjs",
   "tests/studio-take-deletion.cjs",

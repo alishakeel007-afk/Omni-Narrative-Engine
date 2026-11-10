@@ -1,10 +1,14 @@
 "use client";
 
+import { studioFetch } from "@/lib/auth/studio-fetch";
+
+import { userFacingError } from "@/lib/user-facing-error";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2, MessageSquare } from "lucide-react";
 import { suggestionKey, type SuggestionContext } from "@/lib/film/suggestions";
 import type { AssistField } from "@/lib/film/ai";
-import type { StudioChoice, CreativeBrief } from "@/types/studio";
+import type { StudioChoice, StudioState } from "@/types/studio";
 
 export type AssistRequest = {
   field: AssistField;
@@ -13,7 +17,7 @@ export type AssistRequest = {
   characterId?: string;
   currentValue?: string;
   message?: string;
-  context?: { title?: string; premise?: string; sourceScript?: string; visualStyle?: string; creativeBrief?: CreativeBrief };
+  context?: Partial<Pick<StudioState, "title" | "premise" | "sourceScript" | "world" | "visualStyle" | "creativeBrief" | "setting">>;
 };
 
 export type AssistResult = {
@@ -92,7 +96,7 @@ export function useAssist(projectId: string | undefined) {
       setError("");
       try {
         const guest = projectId === "guest";
-        const response = await fetch(`/api/studio/${projectId}`, {
+        const response = await studioFetch(`/api/studio/${projectId}`, {
           method: "POST",
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify(guest ? {
@@ -114,7 +118,7 @@ export function useAssist(projectId: string | undefined) {
         return result;
       } catch (cause) {
         if (controller.signal.aborted) return undefined;
-        setError(cause instanceof Error ? cause.message : "The assistant is unavailable.");
+        setError(userFacingError(cause, "The assistant is unavailable."));
         return undefined;
       } finally {
         if (inFlight.current === controller) {
@@ -132,7 +136,7 @@ export function useAssist(projectId: string | undefined) {
       if (!projectId || cache.current.has(suggestionKey(context))) return;
       void (async () => {
         try {
-          const response = await fetch(`/api/studio/${projectId}`, {
+          const response = await studioFetch(`/api/studio/${projectId}`, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ action: "assist", ...request }),

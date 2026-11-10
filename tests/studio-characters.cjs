@@ -49,7 +49,7 @@ function character(overrides = {}) {
     },
   };
   const auth = {
-    createClient: async () => ({ auth: { getUser: async () => ({ data: { user } }) } }),
+    createClient: async () => ({ auth: { getClaims: async () => ({ data: { claims: user ? { sub: user.id } : {} } }) } }),
   };
   const store = {
     StudioError,

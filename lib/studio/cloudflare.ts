@@ -4,6 +4,7 @@ import { getEnvValue } from "@/lib/env";
 import { uploadToSupabaseStorage } from "@/lib/supabase-storage";
 import { referenceData, StudioError } from "./store";
 import type { StudioImageRequest, StudioTake } from "@/types/studio";
+import { boundImagePrompt } from "./identity";
 
 export const CLOUDFLARE_IMAGE_MODEL = "@cf/black-forest-labs/flux-2-klein-4b";
 export const CLOUDFLARE_REFERENCE_LIMIT = 4;
@@ -17,16 +18,16 @@ export async function startCloudflareImage(workspaceId: string, request: StudioI
   const ids = [...new Set(request.referenceIds)];
   if (ids.length > CLOUDFLARE_REFERENCE_LIMIT) throw new StudioError("Cloudflare supports four reference images per scene. Reduce the cast or reference views.");
   const form = new FormData();
-  const mapping: string[] = [];
   const references = await Promise.all(ids.map(id => referenceData(workspaceId, id)));
   for (const [index, id] of ids.entries()) {
     // referenceData is scoped to this workspace; arbitrary URLs are never fetched.
     const reference = references[index];
     const bytes = await sharp(Buffer.from(reference.data, "base64"), { limitInputPixels: 40_000_000 }).rotate().resize({ width: 512, height: 512, fit: "inside", withoutEnlargement: true }).png().toBuffer();
     form.set(`input_image_${index}`, new Blob([new Uint8Array(bytes)], { type: "image/png" }), `reference-${index}.png`);
-    mapping.push(`image ${index} = ${request.identity?.find(identity => identity.referenceIds.includes(id))?.name ?? "scene composition reference"}`);
   }
-  const prompt = `${request.prompt}${mapping.length ? `\nReference mapping, zero-based: ${mapping.join("; ")}. Preserve each person's identity; do not blend people. Multiple views with the same name are one person.` : ""}`;
+  // Multipart field names are zero-based; natural-language references are
+  // one-based, as in FLUX's multi-reference prompting guide.
+  const prompt = boundImagePrompt({ ...request, referenceIds: ids });
   form.set("prompt", prompt);
   form.set("width", "1024"); form.set("height", "576");
   form.set("seed", String(createHash("sha256").update(JSON.stringify([request.identity?.map(identity => identity.key) ?? ids, request.variation ?? 0])).digest().readUInt32BE(0)));

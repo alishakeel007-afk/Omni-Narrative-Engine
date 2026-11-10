@@ -1,5 +1,9 @@
 "use client";
 
+import { DialogueSpeakers } from "./dialogue-speakers";
+import { dialogueSpeakerIds, dialogueSpeakerLabel } from "@/types/studio";
+import { ErrorNotice } from "@/components/ui/error-notice";
+
 import { Select } from "@/components/ui/select";
 
 import { useEffect, useState } from "react";
@@ -108,7 +112,11 @@ export function ScriptStep({
         </div></li>;
       })}</ul></> },
   ];
-  return <DecisionFlow storageKey={`story:${projectId}:script`} pages={pages} finish={onContinue} finishLabel="Continue to video" />;
+  return <DecisionFlow storageKey={`story:${projectId}:script`} pages={pages} onBeforeNext={async (id, action) => {
+    if (action !== "continue" && action !== "skip") return true;
+    const ids = action === "skip" ? pages.filter(page => page.optional && page.id.startsWith(id.split(":")[0] + ":")).map(page => page.id) : [id];
+    return onAction({ action: "workflow", patch: { completedDecisions: ids.map(value => `script:${value}`) } });
+  }} finish={onContinue} finishLabel="Continue to video" />;
 }
 
 function SceneCard({
@@ -137,6 +145,8 @@ function SceneCard({
   const [title, setTitle] = useState(scene.title);
   useEffect(() => setTitle(scene.title), [scene.title]);
   const [visualAction, setVisualAction] = useState(scene.visualAction ?? scene.description ?? "");
+  const [narration, setNarration] = useState(scene.narration ?? "");
+  useEffect(() => setNarration(scene.narration ?? ""), [scene.narration]);
   useEffect(() => { setVisualAction(scene.visualAction ?? scene.description ?? ""); }, [scene.visualAction, scene.description]);
   const [adding, setAdding] = useState(false);
   const [dialogueDrafts, setDialogueDrafts] = useState<Record<string, string>>({});
@@ -151,7 +161,7 @@ function SceneCard({
       return changed ? next : current;
     });
   }, [scene.dialogues]);
-  const draftScene = { ...scene, dialogues: scene.dialogues.map((line, at) => {
+  const draftScene = { ...scene, ...(scene.narration !== undefined ? { narration } : {}), dialogues: scene.dialogues.map((line, at) => {
     const draft = dialogueDrafts[line.id ?? String(at)];
     return draft !== undefined ? { ...line, text: draft } : line;
   }) };
@@ -163,10 +173,6 @@ function SceneCard({
 
   const cast = state.characters.filter((character) => scene.characterIds.includes(character.id));
   const speakers = cast.length ? cast : state.characters;
-  // Urdu lip-sync drives one mouth from one supplied track, so a clip holds a
-  // single turn. English speech is generated inside the clip and can carry
-  // several speakers across its cuts.
-  const oneTurnOnly = language === "ur";
 
   return (
     <div className="rounded-2xl border border-[var(--line)] p-5">
@@ -213,7 +219,7 @@ function SceneCard({
       </> : null}
       {part === "cast" ? <>
       <fieldset className="mt-4"><legend className="text-xs font-medium">Cast in this scene</legend>
-        <p className="film-help">Each person shown needs an approved reference and a locked identity before generation. Remove or reassign their dialogue before removing them from the cast.</p>
+        <p className="film-help">Select every named person who should appear. Photos are optional; review and lock any photos you upload. Remove or reassign their dialogue before removing them from the cast.</p>
         <div className="mt-2 flex flex-wrap gap-3">{state.characters.map(character => <label key={character.id} className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={scene.characterIds.includes(character.id)}
             onChange={event => void onScenePatch(scene.id, { characterIds: event.target.checked ? [...scene.characterIds, character.id] : scene.characterIds.filter(id => id !== character.id) })} />
@@ -223,6 +229,10 @@ function SceneCard({
       </fieldset>
 
       </> : null}
+      {part === "dialogue" && scene.narration !== undefined ? <><label className="mt-4 block text-sm">Off-screen narration
+        <textarea aria-label="Off-screen narration" className="decision-input mt-2" rows={3} maxLength={500} value={narration} onChange={event => setNarration(event.target.value)} onBlur={() => { if (narration !== scene.narration) void onScenePatch(scene.id, { narration }); }} />
+        <span className="film-help">This line is spoken by the narrator. Its matching text is added when you assemble the video.</span>
+      </label><SpeechGuidance scene={draftScene} language={language} seconds={seconds} options={capability?.options} /></> : null}
       {(part === "cast" || part === "dialogue") && capability ? (
         <label className="mt-4 block">
           <span className="text-xs font-medium text-[var(--ink)]">This scene&apos;s length</span>
@@ -247,17 +257,11 @@ function SceneCard({
         </label>
       ) : null}
 
-      {part === "dialogue" ? <div className="mt-5">
+      {part === "dialogue" && scene.narration === undefined ? <div className="mt-5">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <span className="text-xs font-medium text-[var(--ink)]">Dialogue</span>
         </div>
         <SpeechGuidance id={speechHelpId} scene={draftScene} language={language} seconds={seconds} options={capability?.options} />
-        {oneTurnOnly && fit.lines > 1 ? (
-          <p className="mt-1.5 text-xs font-medium leading-5 text-[var(--ink)]">
-            Urdu clips are lip-synced from one speech track, so a clip carries a
-            single line. Move the reply into its own scene.
-          </p>
-        ) : null}
 
         {scene.dialogues.length === 0 ? (
           <p className="mt-1.5 text-xs leading-5 text-[var(--muted)]">
@@ -268,29 +272,12 @@ function SceneCard({
           <ul className="mt-2 space-y-2">
             {scene.dialogues.map((line, lineIndex) => {
               const draftText = draftScene.dialogues[lineIndex].text;
+              const speakerLabel = dialogueSpeakerLabel(line, state.characters);
               return (
                 <li key={line.id} className="rounded-xl border border-[var(--line)] p-3">
-                  <div className="flex items-center gap-2">
-                    <Select
-                      defaultValue={line.character}
-                      aria-label="Speaker"
-                      onChange={(event) =>
-                        void onDialogue(scene.id, {
-                          kind: "update",
-                          dialogueId: line.id,
-                          character: event.target.value,
-                        })
-                      }
-                      className="rounded-lg border border-[var(--line)] px-2 py-1.5 text-xs font-semibold text-[var(--ink)] outline-none"
-                    >
-                      {[line.character, ...speakers.map((item) => item.name)]
-                        .filter((name, position, all) => all.indexOf(name) === position)
-                        .map((name) => (
-                          <option key={name} value={name}>
-                            {name}
-                          </option>
-                        ))}
-                    </Select>
+                  <div className="flex flex-wrap items-start gap-2">
+                    <DialogueSpeakers characters={speakers} selected={dialogueSpeakerIds(line, state.characters)}
+                      onChange={speakerIds => onDialogue(scene.id, { kind: "update", dialogueId: line.id, speakerIds })} />
                     <span className="flex-1" />
                     {([-1, 1] as const).map(delta => <button type="button" key={delta}
                       aria-label={delta < 0 ? "Move dialogue up" : "Move dialogue down"}
@@ -310,7 +297,7 @@ function SceneCard({
                     </button>
                   </div>
                   <AssistedInput projectId={projectId} state={state} sceneId={scene.id} dialogueId={line.id} field="dialogue"
-                    label={`rewrite ${line.character}’s line`} inputLabel={`${line.character}’s dialogue`} value={line.text} rows={2}
+                    label={`rewrite ${speakerLabel}’s line`} inputLabel={`${speakerLabel}’s dialogue`} value={line.text} rows={2}
                     describedBy={speechHelpId} invalid={fit.overBudget}
                     onDraftChange={text => setDialogueDrafts(current => ({ ...current, [line.id ?? String(lineIndex)]: text }))}
                     onSave={text => onDialogue(scene.id, { kind: "update", dialogueId: line.id, text })} />
@@ -326,10 +313,10 @@ function SceneCard({
         {adding ? (
           <AddLine
             projectId={projectId} state={state} scene={draftScene} capability={capability}
-            speakers={speakers.map((item) => item.name)}
+            speakers={speakers}
             onCancel={() => setAdding(false)}
-            onAdd={async (character, text) => {
-              const ok = await onDialogue(scene.id, { kind: "add", character, text });
+            onAdd={async (speakerIds, text) => {
+              const ok = await onDialogue(scene.id, { kind: "add", speakerIds, text });
               if (ok) setAdding(false);
               return ok;
             }}
@@ -347,7 +334,7 @@ function SceneCard({
         )}
       </div> : null}
 
-      {part !== "shots" || oneTurnOnly ? null : (
+      {part !== "shots" ? null : (
         <ShotSequence projectId={projectId} state={state} scene={scene} rtl={rtl} onBeats={onBeats} />
       )}
     </div>
@@ -522,7 +509,7 @@ function ShotSequence({
                           className="h-3 w-3 accent-[var(--ink)]"
                         />
                         <span className="truncate text-[var(--ink)]">
-                          {line.character}: {line.text.slice(0, 40) || "(empty)"}
+                          {dialogueSpeakerLabel(line, state.characters)}: {line.text.slice(0, 40) || "(empty)"}
                         </span>
                       </label>
                     );
@@ -535,9 +522,7 @@ function ShotSequence({
       </ol>
 
       {error ? (
-        <p role="alert" className="mt-2 text-xs font-medium text-[var(--ink)]">
-          {error}
-        </p>
+        <ErrorNotice message={error} />
       ) : null}
 
       <button
@@ -575,29 +560,19 @@ function AddLine({
   state: StudioState;
   scene: StudioScene;
   capability?: ClipCapability;
-  speakers: string[];
-  onAdd: (character: string, text: string) => Promise<boolean>;
+  speakers: StudioState["characters"];
+  onAdd: (speakerIds: string[], text: string) => Promise<boolean>;
   onCancel: () => void;
 }) {
-  const [character, setCharacter] = useState(speakers[0] ?? "");
+  const [speakerIds, setSpeakerIds] = useState<string[]>(speakers[0] ? [speakers[0].id] : []);
+  const character = dialogueSpeakerLabel({ character: "", speakerIds }, state.characters);
   const [text, setText] = useState("");
   const seconds = sceneSeconds(scene, state, capability);
   const preview = { dialogues: [...scene.dialogues, { character, text }] };
   const helpId = `new-dialogue-speech-${scene.id}`;
   return (
     <div className="mt-3 rounded-xl border border-[var(--line)] p-3">
-      <Select
-        value={character}
-        onChange={(event) => setCharacter(event.target.value)}
-        aria-label="Speaker"
-        className="rounded-lg border border-[var(--line)] px-2 py-1.5 text-xs font-semibold text-[var(--ink)] outline-none"
-      >
-        {speakers.map((name) => (
-          <option key={name} value={name}>
-            {name}
-          </option>
-        ))}
-      </Select>
+      <DialogueSpeakers characters={speakers} selected={speakerIds} onChange={setSpeakerIds} />
       <textarea
         aria-label="New dialogue"
         aria-describedby={helpId}
@@ -612,8 +587,8 @@ function AddLine({
       <div className="mt-2 flex gap-2">
         <button
           type="button"
-          disabled={!character || !text.trim()}
-          onClick={() => void onAdd(character, text)}
+          disabled={!speakerIds.length || !text.trim()}
+          onClick={() => void onAdd(speakerIds, text)}
           className="rounded-full bg-[var(--accent)] px-4 py-1.5 text-xs font-semibold text-[var(--ink)] transition hover:opacity-90 disabled:opacity-50"
         >
           Add

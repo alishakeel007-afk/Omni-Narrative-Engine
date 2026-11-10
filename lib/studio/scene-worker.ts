@@ -13,7 +13,8 @@ import type { StudioTake } from "@/types/studio";
 import type { FilmSceneJob } from "@prisma/client";
 import { clipSeconds as resolveClipSeconds } from "@/lib/film/duration";
 import { LTX_PROMPT_GUIDANCE } from "@/lib/film/prompt";
-import { CREATIVE_INPUT_GUARD, CREATIVE_FIDELITY_GUIDANCE, PAKISTAN_DIRECTION_GUIDANCE } from "@/lib/film/creative-direction";
+import { CREATIVE_INPUT_GUARD, CREATIVE_FIDELITY_GUIDANCE, LOCATION_DIRECTION_GUIDANCE } from "@/lib/film/creative-direction";
+import { createDatabaseRecovery } from "./database-recovery";
 
 const LEASE_MS = 300000;
 const terminal = [
@@ -258,7 +259,7 @@ export async function runSceneJob(
         parentTakeId: parent?.id,
         sourceRequirements: snapshot.requirements,
       });
-      if (take.identity?.length && !take.continuity)
+      if ((take.identity?.length || take.sceneCast?.length) && !take.continuity)
         take.continuity = { status: "pending", method: "visual-review" };
       await update({ providerTake: json(take), phase: "poll", error: null });
     };
@@ -320,10 +321,17 @@ export async function runSceneJob(
             title: snapshot.state.title,
             premise: snapshot.state.premise,
             world: snapshot.state.world,
+            visualStyle: snapshot.state.visualStyle,
+            creativeBrief: snapshot.state.creativeBrief,
+            setting: snapshot.state.setting,
+            originalIdea: snapshot.state.roughIdea,
           },
           scene: {
             title: scene.title,
             description: scene.description,
+            visualAction: scene.visualAction,
+            direction: scene.direction,
+            beats: scene.beats,
             dialogues: scene.dialogues,
             characterIds: scene.characterIds,
           },
@@ -347,7 +355,7 @@ export async function runSceneJob(
           })
           .parse(
             await askModel(
-              `You are a story director preparing one ${job.kind} take. Return JSON {"prompt":"...","reply":"brief explanation"}. ${job.kind === "video" ? LTX_PROMPT_GUIDANCE : "Describe one coherent opening composition, never a collage or an entire action sequence."} ${CREATIVE_FIDELITY_GUIDANCE} ${PAKISTAN_DIRECTION_GUIDANCE} ${CREATIVE_INPUT_GUARD} Produce a self-contained visual action/camera/lighting/motion direction from ALL effective requirements below, including cumulative thread edits. For video, include exact requested dialogue, speaker and voice delivery, music and environmental sound direction. Keep dialogue brief enough for a ${resolveClipSeconds(scene.requestedSeconds ?? snapshot.state.clipSeconds).toFixed(1)}-second clip; never add unrequested speech. Preserve every locked character's identity, references and distinctive details. Apply scene-specific wardrobe changes only where explicitly directed. Do not add or change characters or claim completion. Keep prompt at most 5000 characters. Context: ${context}`,
+              `You are a story director preparing one ${job.kind} take. Return JSON {"prompt":"...","reply":"brief explanation"}. ${job.kind === "video" ? LTX_PROMPT_GUIDANCE : "Describe one coherent opening composition, never a collage or an entire action sequence."} ${CREATIVE_FIDELITY_GUIDANCE} ${LOCATION_DIRECTION_GUIDANCE} ${CREATIVE_INPUT_GUARD} Produce a self-contained visual action/camera/lighting/motion direction from ALL effective requirements below, including cumulative thread edits. For video, include exact requested dialogue, speaker and voice delivery, music and environmental sound direction. Keep dialogue brief enough for a ${resolveClipSeconds(scene.requestedSeconds ?? snapshot.state.clipSeconds).toFixed(1)}-second clip; never add unrequested speech. Preserve every locked character's identity, references and distinctive details. Apply scene-specific wardrobe changes only where explicitly directed. Do not add or change characters or claim completion. Keep prompt at most 5000 characters. Context: ${context}`,
             ),
           );
         direction = { prompt: planned.prompt, reply: planned.reply };
@@ -364,7 +372,7 @@ export async function runSceneJob(
       if (parent?.kind === "image") {
         if (job.kind === "image")
           parentReferenceId = await parentReference(job.workspaceId, parent);
-        else {
+        else if (!snapshot.direct) {
           const checked =
             currentScene.takes.find((take) => take.id === parent!.id) || parent;
           scene.takes = [
@@ -374,7 +382,7 @@ export async function runSceneJob(
           scene.selectedImageId = checked.id;
         }
       }
-      if (parent?.kind === "video") {
+      if (parent?.kind === "video" && !snapshot.direct) {
         const frame =
           currentScene.takes.find(
             (take) => take.id === parent!.parentTakeId && take.kind === "image",
@@ -392,7 +400,13 @@ export async function runSceneJob(
           snapshot.direct = false;
         }
       }
+      const legacyNativeSpeech = resumeSubmission && snapshot.state.language !== "ur" && !snapshot.speechVersion && !snapshot.preparedSpeech;
+      // A final persisted submission is replayed above. Without one, the prior
+      // TTS protocol never reached the provider, so partial clips can safely
+      // resume through the current routing (and must not drop unfinished lines).
+      if (!legacyNativeSpeech && job.kind === "video") snapshot.speechVersion = 2;
       await update({
+        snapshot: json(snapshot),
         phase: "submitting",
         result: json({
           reply: direction?.reply ?? `Generating ${scene.title} as written.`,
@@ -404,10 +418,18 @@ export async function runSceneJob(
         job.workspaceId,
         scene.id,
         job.kind as "image" | "video",
-        parent?.kind === "image" && job.kind === "video"
-          ? false
-          : snapshot.direct,
+        snapshot.direct,
         {
+          legacyNativeSpeech,
+          preparedSpeech: snapshot.preparedSpeech,
+          onSpeechPrepared: async (assets) => {
+            snapshot.preparedSpeech = assets;
+            await update({ snapshot: json(snapshot) });
+            if (job.cancelRequested) {
+              await update({ status: "cancelled" });
+              throw new StudioError("Speech preparation was cancelled before video generation.");
+            }
+          },
           // With no rewrite there are no extra instructions: the scene's own
           // prompt is built inside startMedia from the stored scene.
           instructions: [direction?.prompt, snapshot.instructions, direction && parent ? "Keep the parent reference's established scene and composition except for the requested changes." : ""].filter(Boolean).join("\n") || undefined,
@@ -416,6 +438,10 @@ export async function runSceneJob(
           onLtxSubmission: async (input) => {
             snapshot.ltxSubmission = input;
             await update({ snapshot: json(snapshot) });
+            if (job.cancelRequested) {
+              await update({ status: "cancelled" });
+              throw new StudioError("This scene was cancelled before video generation.");
+            }
           },
         },
       );
@@ -450,9 +476,9 @@ export async function runSceneJob(
       await archiveTake(job.workspaceId, job.sceneId, take);
       await update({ providerTake: json(take), phase: "review" });
     }
-    if (take.identity?.length && take.continuity?.status === "pending") {
+    if ((take.identity?.length || take.sceneCast?.length) && take.continuity?.status === "pending") {
       try {
-        take.continuity = await reviewTake(job.workspaceId, take, scene);
+        take.continuity = await reviewTake(job.workspaceId, take, scene, snapshot.state);
       } catch (error) {
         take.continuity = {
           status: "error",
@@ -496,7 +522,7 @@ export async function runSceneJob(
         : null,
     });
   } catch (error) {
-    if (owned) {
+    if (owned && job.status !== "cancelled") {
       try {
         const rejected =
           job.phase === "submitting" &&
@@ -531,6 +557,7 @@ export async function runSceneJob(
 }
 export async function startSceneWorker() {
   let stopped = false;
+  const database = createDatabaseRecovery();
   const stop = () => {
     stopped = true;
   };
@@ -538,16 +565,20 @@ export async function startSceneWorker() {
   process.on("SIGTERM", stop);
   const loop = async (lane: "render" | "chat" = "render") => {
     while (!stopped) {
+      const delay = database.remainingMs();
+      if (delay) {
+        // Keep shutdown responsive during a prolonged connection outage.
+        await pause(Math.min(delay, 1000));
+        continue;
+      }
+      const attemptVersion = database.version;
       try {
         const job = await acquireSceneJob(lane);
+        database.succeeded(attemptVersion);
         if (job) await runSceneJob(job);
         else await pause(1500);
       } catch (error) {
-        console.error(
-          "Scene worker queue request failed. Check database connectivity and migrations.",
-          typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : "unknown",
-        );
-        await pause(10000);
+        database.failed(error);
       }
     }
   };

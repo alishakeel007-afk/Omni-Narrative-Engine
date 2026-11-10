@@ -16,7 +16,7 @@ class StudioError extends Error {
     STUDIO_LTX_TOKEN: "test-only",
   };
   let job, loseResponse = true, paidCalls = 0, directorCalls = 0, mediaCalls = 0;
-  let pollFailure = false;
+  let pollFailure = false, cancelDuringSpeech = false;
   const requests = new Map(), calls = [], limits = [], published = [];
   const state = { title: "Film", characters: [], messages: [], scenes: [{ id: "scene", title: "The Fade", takes: [] }] };
   const ltx = loadTs("lib/studio/ltx.ts", {
@@ -77,6 +77,10 @@ class StudioError extends Error {
     "./media": {
       startMedia: async (_state, _workspace, _scene, _kind, _direct, options) => {
         mediaCalls++;
+        if (cancelDuringSpeech) {
+          job.cancelRequested = true;
+          await options.onSpeechPrepared([{ key: "saved-first-line", audio_base64: "fake-audio", group: 0, text: "Hello", speakerId: "ali", language: "en" }]);
+        }
         return ltx.startLtxVideo({
           prompt: options.instructions || "The scene as written",
           identity: [], continuityKey: "key", seconds: 5, requestId: options.requestId,
@@ -176,5 +180,11 @@ class StudioError extends Error {
   await run();
   assert.equal(job.status, "complete");
   assert.equal(calls.at(-1).prompt, job.snapshot.instructions, "Scene-as-written jobs retain additional generation instructions");
+  const beforeCancel = calls.length;
+  job = fresh(); job.snapshot.plan = false; cancelDuringSpeech = true;
+  await run();
+  assert.equal(job.status, "cancelled");
+  assert.equal(job.snapshot.preparedSpeech.length, 1, "Completed speech remains recoverable even when generation is cancelled");
+  assert.equal(calls.length, beforeCancel, "Cancellation while preparing speech must not start a paid video render");
   console.log("PASS: lost submission response recovery, durable final input, legacy timeout retries, single billing, retry availability, and saved-render polling recovery.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

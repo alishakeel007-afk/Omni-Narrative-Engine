@@ -304,7 +304,7 @@ async function testConsistency() {
   };
   const auth = {
     createClient: async () => ({
-      auth: { getUser: async () => ({ data: { user } }) },
+      auth: { getClaims: async () => ({ data: { claims: user ? { sub: user.id } : {} } }) },
     }),
   };
   const next = {
@@ -320,7 +320,6 @@ async function testConsistency() {
     // Only DELETE queries the database; these assertions never reach it.
     "@/lib/prisma": {},
     "@/lib/studio/ai": {},
-    "@/lib/audio/music-service": {},
     "@/lib/studio/media": {
       magicHour: async () => ({
         status: "complete",

@@ -1,5 +1,9 @@
 "use client";
 
+import { ErrorNotice } from "@/components/ui/error-notice";
+
+import { authErrorMessage } from "@/lib/user-facing-error";
+
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
@@ -28,7 +32,7 @@ export default function AccountScreen() {
         <Link key={id} href={`/account?tab=${id}`} aria-current={tab === id ? "page" : undefined}
           className={`guest-pill ${tab === id ? "active" : ""}`}>{label}</Link>)}
     </nav>
-    {error ? <p role="alert" className="mt-4 rounded-lg border border-black p-3 text-sm">{error}</p> : null}
+    {error ? <ErrorNotice message={error} /> : null}
     {message ? <p role="status" className="mt-4 text-sm">{message}</p> : null}
     <section className="mt-5 rounded-xl border border-[var(--line)] p-5">
       {tab === "security" ? <form className="space-y-4" onSubmit={async event => {
@@ -42,7 +46,7 @@ export default function AccountScreen() {
         }
         setBusy(true);
         try { await resetPassword(password); form.reset(); setMessage("Password updated."); }
-        catch (cause) { setError(cause instanceof Error ? cause.message : "The password could not be updated."); }
+        catch (cause) { setError(authErrorMessage(cause, "The password could not be updated.")); }
         finally { setBusy(false); }
       }}>
         <h2 className="font-semibold">Change password</h2>
@@ -65,7 +69,7 @@ export default function AccountScreen() {
           const { error } = await createClient().auth.updateUser({ data: { full_name: name.trim() } });
           if (error) throw error;
           await refreshUser(); setMessage("Profile saved.");
-        } catch (cause) { setError(cause instanceof Error ? cause.message : "The profile could not be updated."); }
+        } catch (cause) { setError(authErrorMessage(cause, "The profile could not be updated.")); }
         finally { setBusy(false); }
       }}>
         <h2 className="font-semibold">Profile</h2>

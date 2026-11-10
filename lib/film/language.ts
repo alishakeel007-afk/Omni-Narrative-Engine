@@ -3,12 +3,8 @@ import type { FilmLanguage } from "@/types/studio";
 /**
  * Which languages can actually produce video, in one place.
  *
- * Urdu needs the audio-conditioned (A2Vid) lip-sync pipeline, which is
- * implemented but not validated. It stays visible and selectable so the
- * product tells the truth about what is coming, and so a draft written in Urdu
- * is never lost — but generation is refused, here and on the server, rather
- * than quietly routed through the English path where the spoken words would not
- * be the authored ones.
+ * English uses native audiovisual generation. Urdu uses synthesized speech as
+ * conditioning before visual generation; lip-sync quality still needs review.
  */
 export type LanguageOption = {
   id: FilmLanguage;
@@ -31,16 +27,15 @@ export const FILM_LANGUAGES: LanguageOption[] = [
     label: "English",
     native: "English",
     available: true,
-    note: "Speech, ambience and score are generated with each clip.",
+    note: "LTX generates English speech, music, ambience and effects together with the video. No separate audio generation runs.",
     rtl: false,
   },
   {
     id: "ur",
     label: "Urdu",
     native: "اردو",
-    available: false,
-    status: "Coming soon",
-    note: "Urdu video and lip-sync are coming soon. You can write and save an Urdu script now, but clips cannot be generated yet.",
+    available: true,
+    note: "Urdu speech is synthesized first and supplied to the audio-conditioned video model for lip synchronization. Review pronunciation and mouth movement.",
     rtl: true,
   },
 ];
@@ -62,5 +57,5 @@ export function isRtl(language: FilmLanguage | undefined) {
 export function generationBlockedReason(language: FilmLanguage | undefined): string | null {
   const option = filmLanguage(language);
   if (option.available) return null;
-  return `${option.label} video generation is not available yet: it needs the lip-sync pipeline, which is still being validated. Your script is saved — switch the project to English in Setup to generate now.`;
+  return `${option.label} video generation is not available. Your script is saved; choose an available language in Setup.`;
 }

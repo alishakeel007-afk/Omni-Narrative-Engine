@@ -33,8 +33,10 @@ function failure(error: unknown) {
   const response = NextResponse.json(
     {
       error:
-        error instanceof StudioError || error instanceof z.ZodError
+        error instanceof StudioError
           ? error.message
+          : error instanceof z.ZodError
+            ? "We couldn't read that request. Refresh the page and send your message again."
           : "Your director couldn't reply. Please try again.",
     },
     {

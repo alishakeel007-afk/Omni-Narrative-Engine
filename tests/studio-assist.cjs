@@ -10,15 +10,17 @@ class StudioError extends Error{constructor(message,status=400){super(message);t
   let owner='owner', saves=0, prompt='';
   const ai=loadTs('lib/film/ai.ts',{'@/lib/studio/store':{StudioError},'@/lib/studio/ai':{askModel:async text=>{prompt=text;state={...state,revision:5,title:'Saved while thinking'};return {reply:'For this classroom, try a slow push in.',choices:[{label:'The archive reveal',message:text.includes('You are working on: dialogue')?'We keep these stories.':'Slow push in as Hina opens the village archive.'}]};}}});
   const route=loadTs('app/api/studio/[id]/route.ts',{
-    '@/lib/supabase/server':{createClient:async()=>({auth:{getUser:async()=>({data:{user:owner?{id:owner}:null}})}})},
+    '@/lib/supabase/server':{createClient:async()=>({auth:{getClaims:async()=>({data:{claims:owner?{sub:owner}:{}}})}})},
     '@/lib/prisma':{prisma:{}},'@/lib/studio/store':{StudioError,loadStudio:async(user,id)=>{if(user!=='owner'||id!=='project')throw new StudioError('Project not found.',404);return {project:{id,userId:user},state:structuredClone(state)};},saveStudio:async()=>{saves++;throw new Error('A proposal must never save an old snapshot');}},
     '@/lib/film/ai':ai,
   });
   const context={params:Promise.resolve({id:'project'})};
   const post=input=>route.POST({json:async()=>input},context);
-  const response=await post({action:'assist',field:'camera',sceneId:'classroom',characterId:'hina',context:{premise:'Hina returns to Hunza to reopen her village school.',visualStyle:'Natural mountain daylight'}});
+  const response=await post({action:'assist',field:'camera',sceneId:'classroom',characterId:'hina',context:{premise:'Hina returns to Hunza to reopen her village school.',visualStyle:'Natural mountain daylight',setting:{mode:'specific',country:'Japan',place:'Kyoto',surroundings:'A campus garden'},creativeBrief:{tone:'Curious and hopeful'}}});
   assert.equal(response.status,200);const body=await response.json();assert.equal(body.state.revision,5);assert.equal(body.state.title,'Saved while thinking');assert.equal(saves,0);
   assert.match(prompt,/Hina returns to Hunza/);assert.match(prompt,/Natural mountain daylight/);assert.match(prompt,/The classroom/);assert.match(prompt,/Anchor EVERY suggestion/);assert.match(prompt,/"id":"hina"/);
+  assert.match(prompt,/Country: Japan/);assert.match(prompt,/Kyoto/);assert.match(prompt,/A campus garden/);assert.match(prompt,/Curious and hopeful/);
+  assert.doesNotMatch(prompt,/Pakistan-focused|everyday Pakistani design/);
   assert.equal((await post({action:'assist',field:'camera',sceneId:'other'})).status,404);
   assert.equal((await post({action:'assist',field:'dialogue',sceneId:'classroom',dialogueId:'other'})).status,404);
   assert.equal((await post({action:'assist',field:'wardrobe',sceneId:'classroom',characterId:'other'})).status,404);

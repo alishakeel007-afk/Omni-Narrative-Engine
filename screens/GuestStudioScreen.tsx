@@ -1,4 +1,10 @@
 "use client";
+
+import { studioFetch } from "@/lib/auth/studio-fetch";
+
+import { ErrorNotice } from "@/components/ui/error-notice";
+
+import { userFacingError } from "@/lib/user-facing-error";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import type { Route } from "next";
@@ -150,13 +156,13 @@ export default function GuestStudioScreen({
     try {
       if (currentUser) {
         if (!privateProject.current) {
-          const response = await fetch("/api/studio", { method: "POST" });
+          const response = await studioFetch("/api/studio", { method: "POST" });
           const created = await response.json();
           if (!response.ok) throw new Error(created.error || "Could not start your story.");
           privateProject.current = created.id;
           try { localStorage.setItem(`omni-home-project:${currentUser.id}`, created.id); } catch { /* Optional recovery. */ }
         }
-        const data = await receive(await fetch(`/api/studio/${privateProject.current}`, {
+        const data = await receive(await studioFetch(`/api/studio/${privateProject.current}`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ action: "chat", text: value.trim(), tab: selectedTab, mode: mode || trial.state.mode || "develop" }),
@@ -166,7 +172,7 @@ export default function GuestStudioScreen({
         return;
       }
       const data = await receive(
-        await fetch("/api/studio/guest", {
+        await studioFetch("/api/studio/guest", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -189,9 +195,7 @@ export default function GuestStudioScreen({
     } catch (cause) {
       setText((current) => current || value, selectedTab);
       setError(
-        cause instanceof Error
-          ? cause.message
-          : "Your director couldn't reply. Please try again.",
+        userFacingError(cause, "Your director couldn't reply. Please try again."),
       );
     } finally {
       setPending(null);
@@ -209,10 +213,10 @@ export default function GuestStudioScreen({
       let id: string | null = null;
       try { id = localStorage.getItem(`omni-home-project:${currentUser.id}`); } catch { /* Optional recovery. */ }
       if (!id) { setReady(true); return; }
-      void fetch(`/api/studio/${id}`, { cache: "no-store" }).then(receive).then((data) => {
+      void studioFetch(`/api/studio/${id}`, { cache: "no-store" }).then(receive).then((data) => {
         privateProject.current = id;
         restoreConversation({ ...trial, state: data.state });
-      }).catch((cause) => setError(cause.message)).finally(() => setReady(true));
+      }).catch((cause) => setError(userFacingError(cause, "Your studio could not be opened. Please try again."))).finally(() => setReady(true));
       return;
     }
     if (currentUser) {
@@ -226,14 +230,14 @@ export default function GuestStudioScreen({
     const entry = readStudioEntry(id);
     initialId.current = entry ? id : null;
     if (entry) setText(entry.text);
-    void fetch("/api/studio/guest", { cache: "no-store" })
+    void studioFetch("/api/studio/guest", { cache: "no-store" })
       .then(receive)
       .then((data) => {
         restoreConversation(data);
         setReady(true);
       })
       .catch((cause) => {
-        setError(cause.message);
+        setError(userFacingError(cause, "Your studio could not be opened. Please try again."));
         setReady(true);
       });
   }, [loading, currentUser, router, embedded]);
@@ -348,9 +352,7 @@ export default function GuestStudioScreen({
             </button>
           </div>}
           {error && (
-            <div role="alert" className="studio-error">
-              {error}
-            </div>
+            <ErrorNotice message={error} />
           )}
           <div
             className="studio-scroll"

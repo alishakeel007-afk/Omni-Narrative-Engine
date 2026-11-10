@@ -4,6 +4,7 @@ import { clipFrames, clipLengthProblem, framesToSeconds } from "@/lib/film/durat
 import { StudioError } from "./store";
 import { uploadToSupabaseStorage } from "@/lib/supabase-storage";
 import type { StudioIdentity, StudioTake } from "@/types/studio";
+import type { ScriptedSpeech } from "./scripted-speech";
 
 export function nativeVideoEnabled() {
   return getEnvValue(["STUDIO_VIDEO_BACKEND"]) === "modal-ltx";
@@ -160,6 +161,13 @@ export async function exportSourceUrl(url: string) {
   return `${parsed.origin}/storage/v1${data.signedURL}`;
 }
 export type LtxVideoInput = {
+  speechMode?: "condition";
+  captions?: StudioTake["speechCaptions"];
+  speech?: ScriptedSpeech[];
+  narration?: string;
+  captionNarration?: boolean;
+  sceneCast?: StudioTake["sceneCast"];
+  conditioningMode?: StudioTake["conditioningMode"];
   prompt: string;
   imageUrl?: string;
   identity: StudioIdentity[];
@@ -181,6 +189,13 @@ export async function startLtxVideo(
   if (problem) throw new StudioError(problem);
   const takeId = randomUUID();
   const numFrames = clipFrames(input.seconds);
+  if (input.speech?.length) {
+    const health = await (await ltxRequest("/health")).json();
+    if (input.speechMode === "condition" && (!health.audio_conditioned_speech || !health.audio_models_cached || health.max_audio_frames < numFrames))
+      throw new StudioError("Urdu lip-sync needs the audio-conditioned worker and cached model weights for this scene length. Prepare and deploy the audio models before generating.", 503);
+    if (!health.scripted_speech || !health.speech_languages?.includes(input.speech[0].language))
+      throw new StudioError("The video worker needs the scripted speech update before it can render these saved lines.", 503);
+  }
   // Persist the final prompt, image source and stable request ID before any
   // network work. Retrying must not run the director again or change its input.
   input = { ...input, requestId: input.requestId || takeId };
@@ -188,6 +203,8 @@ export async function startLtxVideo(
   const response = await ltxRequest("/jobs", {
     request_id: input.requestId || takeId,
     prompt: input.prompt,
+    ...(input.speechMode === "condition" ? { speech_mode: "condition" } : {}),
+    ...(input.speech?.length ? { speech: input.speech.map(({ audio_base64, group, speakerName, speakerId }) => ({ audio_base64, group, ...(input.speechMode === "condition" ? { speaker: speakerName || speakerId } : {}) })) } : {}),
     ...(input.imageUrl
       ? { image_base64: await imagePayload(input.imageUrl) }
       : {}),
@@ -195,13 +212,15 @@ export async function startLtxVideo(
       .update(input.requestId || takeId)
       .digest()
       .readUInt32BE(0),
-    width: 1024,
-    height: 576,
+    width: input.speechMode === "condition" ? 1536 : 1024,
+    height: input.speechMode === "condition" ? 1024 : 576,
     num_frames: numFrames,
   });
   const data = await response.json();
   if (typeof data.id !== "string")
     throw new StudioError("The video worker returned no job ID.", 502);
+  const speechTimings = Array.isArray(data.speech_timings) ? data.speech_timings.filter((timing: { group: number; start: number; end: number }) =>
+    Number.isInteger(timing.group) && Number.isFinite(timing.start) && Number.isFinite(timing.end) && timing.start >= 0 && timing.end > timing.start && timing.end <= numFrames / 24 && input.speech?.some(item => item.group === timing.group)) : [];
   return {
     id: takeId,
     providerId: data.id,
@@ -209,84 +228,21 @@ export async function startLtxVideo(
     kind: "video",
     status: "queued",
     nativeAudio: true,
+    ...(input.captions?.length ? { speechCaptions: input.captions } : {}),
+    ...(input.speech?.length ? { speechLanguage: input.speech[0].language } : {}),
+    ...(input.captionNarration && input.speech?.length && speechTimings.length ? { speechCaptions: speechTimings.map((timing: { group: number; start: number; end: number }) => ({
+      text: input.speech!.find(item => item.group === timing.group)?.text ?? "", x: 0.5, y: 0.82, size: 40, color: "#ffffff", start: timing.start, end: timing.end,
+    })) } : {}),
     requestedFrames: numFrames,
     requestedSeconds: input.seconds ?? 5,
     prompt: input.prompt,
     identity: input.identity,
+    sceneCast: input.sceneCast,
+    conditioningMode: input.conditioningMode,
+    ...(input.narration ? { narration: input.narration, captionNarration: !!input.captionNarration } : {}),
     continuityKey: input.continuityKey,
     createdAt: new Date().toISOString(),
-    ...(input.identity.length
-      ? { continuity: { status: "pending", method: "visual-review" } as const }
-      : {}),
-  };
-}
-export function audioVideoEnabled() {
-  return nativeVideoEnabled() && getEnvValue(["STUDIO_LTX_AUDIO_PIPELINE"]) === "a2vid";
-}
-
-/**
- * Lip-synced generation from supplied speech. The clip length comes from the
- * audio, so the worker derives the frame count rather than taking one here.
- *
- * On THIS path a take carries one speaking turn: one supplied speech track
- * drives one mouth, so a scene with several turns is split into shots before
- * reaching here (`urduShotProblem` in `lib/film/shots.ts`). That restriction
- * belongs to lip-sync alone — native English generation can carry several
- * speakers across the cuts of a single clip.
- */
-export async function startLtxAudioVideo(input: {
-  prompt: string;
-  audioUrl: string;
-  imageUrl?: string;
-  identity: StudioIdentity[];
-  continuityKey: string;
-  requestId?: string;
-  /**
-   * FINAL output size. The worker's audio pipeline renders stage 1 at half of
-   * this, so 1536x1024 is the canonical choice: it puts stage 1 at the trained
-   * 768x512. Smaller sizes run stage 1 below the trained resolution.
-   */
-  width?: 1536 | 1024 | 768;
-  height?: 1024 | 576 | 512;
-  /** Measured length of the supplied speech, recorded as the request. */
-  audioSeconds?: number;
-}): Promise<StudioTake> {
-  if (!audioVideoEnabled())
-    throw new StudioError(
-      "Audio-conditioned video is not enabled. Set STUDIO_LTX_AUDIO_PIPELINE=a2vid once the worker is deployed with its audio weights.",
-      503,
-    );
-  const takeId = randomUUID();
-  const response = await ltxRequest("/jobs", {
-    request_id: input.requestId || takeId,
-    prompt: input.prompt,
-    // The worker reads the speech itself; a signed URL keeps the service role
-    // key server-side and the request body small.
-    audio_url: await exportSourceUrl(input.audioUrl),
-    ...(input.imageUrl ? { image_base64: await imagePayload(input.imageUrl) } : {}),
-    seed: createHash("sha256")
-      .update(input.requestId || takeId)
-      .digest()
-      .readUInt32BE(0),
-    width: input.width ?? 1024,
-    height: input.height ?? 576,
-  });
-  const data = await response.json();
-  if (typeof data.id !== "string")
-    throw new StudioError("The video worker returned no job ID.", 502);
-  return {
-    id: takeId,
-    providerId: data.id,
-    provider: "modal-ltx",
-    kind: "video",
-    status: "queued",
-    nativeAudio: true,
-    ...(input.audioSeconds ? { requestedSeconds: input.audioSeconds } : {}),
-    prompt: input.prompt,
-    identity: input.identity,
-    continuityKey: input.continuityKey,
-    createdAt: new Date().toISOString(),
-    ...(input.identity.length
+    ...(input.identity.length || input.sceneCast?.length
       ? { continuity: { status: "pending", method: "visual-review" } as const }
       : {}),
   };

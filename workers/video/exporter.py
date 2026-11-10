@@ -43,7 +43,7 @@ class Clip(BaseModel):
     volume: float = Field(default=1, ge=0, le=1)
     fade_in: float = Field(default=0, ge=0, le=5)
     fade_out: float = Field(default=0, ge=0, le=5)
-    texts: list[Overlay] = Field(default_factory=list, max_length=8)
+    texts: list[Overlay] = Field(default_factory=list, max_length=24)
     voices: list[str] = Field(default_factory=list, max_length=12)
     music: str | None = None
     voice_delay: float = Field(default=0, ge=0, le=60)
@@ -145,7 +145,10 @@ def render(payload, output):
                 text_file = directory / f"text-{index}-{text_index}.txt"
                 text_file.write_text(text.text, encoding="utf-8")
                 text_end = min(text.end or duration, duration)
-                visual += f",drawtext=fontfile='{font}':textfile='{filter_path(text_file)}':expansion=none:fontsize={text.size}:fontcolor={text.color}:x=(w-text_w)*{text.x}:y=(h-text_h)*{text.y}:borderw=2:bordercolor=black:enable='between(t,{text.start},{text_end})'"
+                # Manrope has no Urdu glyphs. Debian's DejaVu includes Arabic
+                # script; FFmpeg's shaping joins the letters and orders RTL.
+                text_font = filter_path(os.getenv("LTX_URDU_FONT_PATH", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")) if any("\u0600" <= char <= "\u06ff" for char in text.text) else font
+                visual += f",drawtext=fontfile='{text_font}':textfile='{filter_path(text_file)}':text_shaping=1:expansion=none:fontsize={text.size}:fontcolor={text.color}:x=(w-text_w)*{text.x}:y=(h-text_h)*{text.y}:borderw=2:bordercolor=black:enable='between(t,{text.start},{text_end})'"
             filters.append(visual + "[vout]")
             # Keep intermediate audio as PCM. Encoding AAC per clip adds an
             # encoder-delay/padding block at every cut; concatenating those

@@ -1,4 +1,5 @@
 import { getEnvValue } from "@/lib/env";
+import { createHash } from "node:crypto";
 import { referenceData, StudioError } from "./store";
 import { scenePrompt } from "./logic";
 import type {
@@ -6,7 +7,6 @@ import type {
   StudioState,
   StudioTake,
 } from "@/types/studio";
-import { uploadTtsAudioToStorage } from "@/lib/audio/tts-storage";
 import { uploadToSupabaseStorage } from "@/lib/supabase-storage";
 import {
   boundImagePrompt,
@@ -18,13 +18,14 @@ import {
 import { startQwenImage } from "./qwen";
 import { startCloudflareImage } from "./cloudflare";
 import { imageBackend } from "./image-backend";
-import { audioVideoEnabled, nativeVideoEnabled, startLtxVideo, type LtxVideoInput } from "./ltx";
+import { nativeVideoEnabled, startLtxVideo, type LtxVideoInput } from "./ltx";
 import { generationBlockedReason } from "@/lib/film/language";
 import { clipLengthProblem, clipSeconds as resolveClipSeconds } from "@/lib/film/duration";
 import { buildFilmPrompt } from "@/lib/film/prompt";
 import { clipProblem } from "@/lib/film/shots";
 import { referenceTakeProblem, sceneReferenceProblem } from "@/lib/film/reference";
 import { RENDER_CREATIVE_GUIDANCE } from "@/lib/film/creative-direction";
+import { prepareScriptedSpeech, type ScriptedSpeech } from "./scripted-speech";
 
 export async function magicHour(path: string, body?: object) {
   const key = getEnvValue(["MAGIC_HOUR_API_KEY"]);
@@ -137,6 +138,10 @@ export async function startMedia(
   kind: "image" | "video",
   direct: boolean,
   options: {
+    /** Only reconstruct pre-update, unconfirmed submissions without changing their fingerprint. */
+    legacyNativeSpeech?: boolean;
+    preparedSpeech?: ScriptedSpeech[];
+    onSpeechPrepared?: (assets: ScriptedSpeech[]) => Promise<void>;
     instructions?: string;
     parentReferenceId?: string;
     requestId?: string;
@@ -154,11 +159,16 @@ export async function startMedia(
   const {
     scene,
     cast,
-    prompt: basePrompt,
+    prompt: imagePrompt,
     continuityKey,
   } = scenePrompt(state, sceneId);
+  const basePrompt = kind === "image" ? imagePrompt : buildFilmPrompt({
+    state, scene, language: state.language ?? "en",
+    clipSeconds: resolveClipSeconds(scene.requestedSeconds ?? state.clipSeconds),
+    imageConditioned: !direct && scene.takes.some(take => take.id === scene.selectedImageId && take.kind === "image" && take.status === "complete" && !!take.url),
+  });
   const referenceLimit = imageBackend().referenceLimit;
-  if (cast.length > referenceLimit)
+  if (kind === "image" && cast.filter(character => character.locked && characterReferences(character).length).length > referenceLimit)
     throw new StudioError(
       `Split this shot into groups of ${referenceLimit} characters or fewer so every character receives a reference input.`,
     );
@@ -175,10 +185,10 @@ export async function startMedia(
     throw new StudioError(
       "A scene character is missing. Update the cast first.",
     );
-  if (cast.some(character => !character.locked && characterReferences(character).length))
+  if ((kind === "image" || !direct) && cast.some(character => !character.locked && characterReferences(character).length))
     throw new StudioError("Review and lock this scene's character references in Script & Characters before generating.");
   if (
-    cast.some(
+    (kind === "image" || !direct) && cast.some(
       (character) =>
         character.locked && !characterReferences(character).length,
     )
@@ -189,15 +199,13 @@ export async function startMedia(
   const anchoredCast = cast.filter(
     (character) => character.locked && characterReferences(character).length,
   );
-  if (kind === "video" && direct && anchoredCast.length)
-    throw new StudioError(
-      "A scene with locked character references needs a checked scene image first.",
-    );
-  if (kind === "video" && (!direct || cast.some(character => characterReferences(character).length))) {
+  if (kind === "video" && !direct) {
     const problem = sceneReferenceProblem(state, scene);
     if (problem) throw new StudioError(problem);
   }
-  const identity = anchoredCast.map(character => {
+  const sceneCast = cast.map(character => ({ characterId: character.id, name: character.name,
+    appearance: identityProfile(character).appearance, wardrobe: scene.direction?.wardrobe?.[character.id] || character.details?.clothing }));
+  const identity = (kind === "video" && direct ? [] : anchoredCast).map(character => {
     const wardrobe = scene.direction?.wardrobe?.[character.id] || character.details?.clothing;
     return { ...identityProfile(character), ...(wardrobe ? { sceneWardrobe: wardrobe } : {}) };
   });
@@ -210,17 +218,21 @@ export async function startMedia(
           prompt,
           referenceIds: [
             ...conditioningReferences(
-              identity,
+              imageBackend().cloudflare ? identity.map(person => ({ ...person, referenceIds: person.referenceIds.slice(0, 1) })) : identity,
               referenceLimit - (options.parentReferenceId ? 1 : 0),
             ),
             ...(options.parentReferenceId ? [options.parentReferenceId] : []),
           ],
           identity,
-          variation: scene.takes.filter((take) => take.kind === kind).length,
+          // A fresh request stays a fresh variation even after old takes were
+          // deleted. Retrying that request keeps its original seed.
+          variation: options.requestId ? createHash("sha256").update(options.requestId).digest().readUInt32BE(0) : scene.takes.filter((take) => take.kind === kind).length,
         },
         scene.title,
       )),
       continuityKey,
+      sceneCast,
+      ...(sceneCast.length ? { continuity: { status: "pending", method: "visual-review" } as const } : {}),
     };
   } else {
     const image = scene.takes.find(
@@ -239,12 +251,8 @@ export async function startMedia(
       // chronological prose with explicit cut markers, and the length asked for
       // is whatever this deployment is configured and validated for.
       const language = state.language ?? "en";
-      // Urdu speech has to be synthesised and sent to the audio-conditioned
-      // pipeline. Submitting Urdu text to the native-audio path would produce a
-      // clip whose speech is not the authored line, so it is refused outright
-      // rather than generated and left for the user to discover.
-      // One wording, from lib/film/language.ts, so the interface, the queue and
-      // this last line of defence all say the same thing.
+      // English keeps LTX's complete native soundtrack. Urdu speech conditions
+      // the audio-to-video model before visuals are generated.
       const unavailable = generationBlockedReason(language);
       if (unavailable) throw new StudioError(unavailable, 503);
       const seconds = resolveClipSeconds(scene.requestedSeconds ?? state.clipSeconds);
@@ -258,7 +266,15 @@ export async function startMedia(
       ]
         .filter(Boolean)
         .join("\n");
+      const speech = options.legacyNativeSpeech ? [] : language === "ur" ? await prepareScriptedSpeech(state, scene, options.preparedSpeech, options.onSpeechPrepared) : [];
+      const conditioned = language === "ur" && speech.length > 0;
+      const captionLines = scene.dialogues.filter(line => line.text.trim());
       return startLtxVideo({
+        ...(speech.length ? { speech } : {}),
+        ...(conditioned ? { speechMode: "condition" as const } : {}),
+        ...(language === "en" && scene.captionNarration && captionLines.length ? { captions: captionLines.map((line, index) => ({ text: line.text, x: .5, y: .82, size: 40, color: "#ffffff", start: index * seconds / captionLines.length, end: (index + 1) * seconds / captionLines.length })) } : {}),
+        captionNarration: !!scene.captionNarration,
+        ...(scene.narration ? { narration: scene.narration, captionNarration: !!scene.captionNarration } : {}),
         prompt: buildFilmPrompt({
           imageConditioned: !direct && !!image?.url,
           state,
@@ -266,14 +282,19 @@ export async function startMedia(
           language,
           clipSeconds: seconds,
           instructions: direction || undefined,
+          suppliedSpeech: conditioned,
         }),
         imageUrl: !direct ? image?.url : undefined,
+        sceneCast,
+        conditioningMode: direct || !image?.url ? "text" : "scene-image",
         identity,
         continuityKey,
         requestId: options.requestId,
         seconds: scene.requestedSeconds ?? state.clipSeconds ?? 5,
       }, options.onLtxSubmission);
     }
+    if (scene.narration?.trim() || scene.dialogues.some(line => line.text.trim()))
+      throw new StudioError("Scripted speech requires the Modal video worker. Configure it before generating spoken scenes.", 503);
     if (!direct && image) {
       const problem = continuityProblem(state, scene, image);
       if (problem) throw new StudioError(problem);
@@ -332,7 +353,9 @@ export async function startMedia(
     prompt,
     continuityKey,
     identity,
-    ...(identity.length
+    sceneCast,
+    conditioningMode: direct ? "text" : "scene-image",
+    ...(identity.length || sceneCast.length
       ? { continuity: { status: "pending", method: "visual-review" } as const }
       : {}),
     createdAt: new Date().toISOString(),
@@ -379,53 +402,4 @@ export async function archiveTake(
   take.url = result.publicUrl;
   take.stored = true;
   delete take.error;
-}
-export async function generateVoices(
-  state: StudioState,
-  projectId: string,
-  sceneId: string,
-) {
-  const scene = state.scenes.find((item) => item.id === sceneId);
-  if (!scene) throw new StudioError("Scene not found.", 404);
-  const key = getEnvValue(["DEEPGRAM_TTS_API_KEY", "DEEPGRAM_API_KEY"]);
-  if (!key)
-    throw new StudioError(
-      "Configure DEEPGRAM_TTS_API_KEY to generate dialogue.",
-      503,
-    );
-  if (!scene.dialogues.length)
-    throw new StudioError(
-      "Add dialogue to the scene before generating voices.",
-    );
-  const lines = [...scene.dialogues];
-  for (let index = 0; index < lines.length; index++) {
-    if (lines[index].audioUrl) continue;
-    const response = await fetch(
-      `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(getEnvValue(["DEEPGRAM_TTS_MODEL"]) || "aura-2-thalia-en")}`,
-      {
-        method: "POST",
-        headers: {
-          Authorization: `Token ${key}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ text: lines[index].text }),
-        signal: AbortSignal.timeout(30000),
-      },
-    );
-    if (!response.ok)
-      throw new StudioError(
-        `Dialogue generation failed (${response.status}).`,
-        502,
-      );
-    lines[index] = {
-      ...lines[index],
-      audioUrl: await uploadTtsAudioToStorage({
-        audioBuffer: await response.arrayBuffer(),
-        contentType: response.headers.get("content-type") || "audio/mpeg",
-        projectId,
-        dialogueId: `${sceneId}-${index}`,
-      }),
-    };
-  }
-  return lines;
 }

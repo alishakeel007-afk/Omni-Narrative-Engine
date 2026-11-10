@@ -187,7 +187,7 @@ async function testDirector() {
   };
   const auth = {
     createClient: async () => ({
-      auth: { getUser: async () => ({ data: { user } }) },
+      auth: { getClaims: async () => ({ data: { claims: user ? { sub: user.id } : {} } }) },
     }),
   };
   const route = loadTs("app/api/studio/[id]/route.ts", {
@@ -236,7 +236,6 @@ async function testDirector() {
         take.stored = true;
       },
     },
-    "@/lib/audio/music-service": {},
   });
   const context = { params: Promise.resolve({ id: "project" }) };
   const post = (body) => route.POST({ json: async () => body }, context);

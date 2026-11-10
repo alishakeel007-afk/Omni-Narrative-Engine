@@ -46,7 +46,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
       return { status: "passed", method: "visual-review", checks: [], sceneCheck: { verdict: "match", notes: "The study matches." } };
     } },
     "next/server": { NextResponse: { json: (value, init) => Response.json(value, init) } },
-    "@/lib/supabase/server": { createClient: async () => ({ auth: { getUser: async () => ({ data: { user: { id: "owner" } } }) } }) },
+    "@/lib/supabase/server": { createClient: async () => ({ auth: { getClaims: async () => ({ data: { claims: { sub: "owner" } } }) } }) },
     "@/lib/prisma": {},
     "@/lib/studio/store": {
       StudioError,
@@ -77,7 +77,8 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   });
   const selectedId = state.scenes[0].selectedImageId;
   delete state.scenes[0].selectedImageId;
-  await assert.rejects(() => queueApi.enqueueSceneJob("owner", "workspace", { requestId: "request", sceneId: "s", kind: "video", text: "Generate the study", plan: false }), /scene image first/);
+  await assert.rejects(() => queueApi.enqueueSceneJob("owner", "workspace", { requestId: "request", sceneId: "s", kind: "video", text: "Generate the study", plan: false }), /scene image first/, "Named cast defaults to an approved composite image");
+  await assert.rejects(() => queueApi.enqueueSceneJob("owner", "workspace", { requestId: "request", sceneId: "s", kind: "video", text: "Generate the study", plan: false, direct: true }), /queue transaction reached/, "Text-only remains an explicit choice");
   state.scenes[0].selectedImageId = selectedId;
   state.scenes[0].dialogues = [{ id: "too-long", character: "Writer", text: Array(50).fill("word").join(" ") }];
   await assert.rejects(() => queueApi.enqueueSceneJob("owner", "workspace", { requestId: "long-dialogue", sceneId: "s", kind: "video", text: "Generate the study", plan: false }), /spoken words total across all speakers/, "Over-budget dialogue is rejected before any queue transaction or paid render");

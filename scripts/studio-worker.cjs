@@ -4,26 +4,12 @@ require("dotenv").config({ path: ".env.local", quiet: true });
 const output = path.resolve(".studio-worker/worker.cjs");
 (async () => {
   if (process.argv.includes("--check")) {
-    const prisma = new (require("@prisma/client").PrismaClient)();
-    try {
-      const [pending, activeSlots] = await Promise.all([
-        prisma.filmSceneJob.count({
-          where: { status: { in: ["queued", "waiting", "running"] } },
-        }),
-        prisma.filmSceneSlot.count({
-          where: { leaseUntil: { gt: new Date() } },
-        }),
-      ]);
-      console.log(
-        JSON.stringify({
-          pendingJobs: pending,
-          activeSlots,
-          configuredSlots: await prisma.filmSceneSlot.count(),
-        }),
-      );
-    } finally {
-      await prisma.$disconnect();
-    }
+    const checkOutput = path.resolve(".studio-worker/check.cjs");
+    await require("esbuild").build({
+      entryPoints: [path.resolve("scripts/check-database.ts")], bundle: true,
+      platform: "node", target: "node22", format: "cjs", packages: "external", outfile: checkOutput,
+    });
+    require(checkOutput);
     return;
   }
   if (
