@@ -46,6 +46,7 @@
     "test:studio:state": "node tests/studio-state.cjs",
     "test:studio:workflow": "node tests/studio-workflow.cjs",
     "test:worker": ".venv-modal/Scripts/python.exe tests/video-worker.py",
+    "test:training": ".venv-modal/Scripts/python.exe tests/training-config.py",
     "test:studio:entry:browser": "node tests/studio-guided-browser.cjs"
   },
   "dependencies": {
