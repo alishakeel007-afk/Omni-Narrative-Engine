@@ -2,6 +2,14 @@
 
 A cinematic Next.js frontend for an AI-powered multimedia storytelling platform.
 
+Uploaded character photos automatically condition a scene-matched opening image
+before video generation. `FLUX_API_KEY` is the primary image provider; Cloudflare
+is the fallback. No separate opening-image generation or approval is required.
+The prepared image is saved and reused on retries. Five-second videos use one
+continuous view in one setting, with visible on-camera dialogue and mouth motion.
+Videos are previewed and selected by the writer; automated video scene/character
+reviews do not run or block selection and export, including for older takes.
+
 ## Stack
 
 - Next.js App Router

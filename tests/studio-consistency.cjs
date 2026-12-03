@@ -81,22 +81,24 @@ async function testConsistency() {
     continuity: { status: "pending", method: "visual-review" },
   };
   scene.takes = [take];
-  assert.match(
+  for (const status of ["pending", "failed", "review", "error", "passed"]) {
+    take.continuity.status = status;
+    take.continuity.sceneCheck = { verdict: "mismatch", notes: "An old reviewer rejected this video." };
+    assert.equal(identity.continuityProblem(state, scene, take), undefined);
+    assert.equal(identity.filmContinuityProblem(state), undefined, "Saved video reviews never block selection/export");
+  }
+  take.sourceRequirements = identity.sceneRequirements(state, scene);
+  take.stale = true;
+  assert.equal(
     identity.continuityProblem(state, scene, take),
-    /successful appearance check/,
+    undefined,
+    "A video whose saved requirements match the current scene can be selected even if its stale flag was persisted",
   );
-  take.continuity.status = "failed";
-  assert.match(identity.filmContinuityProblem(state), /drift/);
-  take.continuity.status = "review";
-  assert.match(
-    identity.filmContinuityProblem(state),
-    /successful appearance check/,
-  );
-  take.continuity.status = "passed";
-  assert.equal(identity.filmContinuityProblem(state), undefined);
   character.references.push({ id: "new-view", label: "Right profile" });
-  assert.match(identity.filmContinuityProblem(state), /changed/);
+  assert.match(identity.filmContinuityProblem(state), /older scene/);
   character.references.pop();
+  delete take.sourceRequirements;
+  take.stale = false;
   // Locking is optional. An unlocked character generates from their written
   // description and is never visually checked, so they never block a take.
   character.locked = false;
@@ -112,7 +114,7 @@ async function testConsistency() {
   assert.deepEqual(identity.sceneIdentity(state, scene).map((item) => item.name), ["Elara"]);
   assert.equal(identity.filmContinuityProblem(state), undefined, "A character without a locked reference never blocks");
   take.continuity.status = "failed";
-  assert.match(identity.filmContinuityProblem(state), /drift/, "The locked character is still checked");
+  assert.equal(identity.filmContinuityProblem(state), undefined, "Locked characters do not introduce a video review gate");
   take.continuity.status = "passed";
   scene.characterIds.pop();
   state.characters.pop();
@@ -120,7 +122,7 @@ async function testConsistency() {
   const unknown = { ...scene, characterIds: ["missing"] };
   assert.equal(identity.continuityProblem(state, unknown, take), undefined);
   console.log(
-    "PASS: multiple reference views, fair cast conditioning, stale/failed/uncertain take rejection for locked characters, unlocked characters never blocking, and the film export gate.",
+    "PASS: multiple reference views, fair cast conditioning, stale revision protection and video selection/export independent of saved AI verdicts.",
   );
 
   let verdict = "match";
@@ -155,33 +157,36 @@ async function testConsistency() {
     },
     fetch: async () => {
       fetches++;
-      return new Response(png, { headers: { "Content-Type": "video/mp4" } });
+      return new Response(png, { headers: { "Content-Type": "image/png" } });
     },
   });
-  assert.equal((await checker.reviewTake("project", take)).status, "passed");
+  await assert.rejects(() => checker.reviewTake("project", take), /video review is disabled/);
+  assert.equal(fetches, 0, "Video review is rejected before downloading or sending any media");
+  const imageTake = { ...take, kind: "image", url: "https://images.magichour.ai/reference.png" };
+  assert.equal((await checker.reviewTake("project", imageTake)).status, "passed");
   assert.equal(reviewAttachments.length, 4);
-  assert.equal(reviewAttachments.at(-1).mimeType, "video/mp4");
+  assert.equal(reviewAttachments.at(-1).mimeType, "image/png");
   verdict = "mismatch";
-  assert.equal((await checker.reviewTake("project", take)).status, "failed");
+  assert.equal((await checker.reviewTake("project", imageTake)).status, "failed");
   verdict = "uncertain";
-  assert.equal((await checker.reviewTake("project", take)).status, "review");
+  assert.equal((await checker.reviewTake("project", imageTake)).status, "review");
   omitCharacter = true;
   await assert.rejects(
-    () => checker.reviewTake("project", take),
+    () => checker.reviewTake("project", imageTake),
     /incomplete result/,
   );
   const previousFetches = fetches;
   await assert.rejects(
     () =>
       checker.reviewTake("project", {
-        ...take,
+        ...imageTake,
         url: "http://127.0.0.1/private",
       }),
     /Unsupported/,
   );
   assert.equal(fetches, previousFetches);
   console.log(
-    "PASS: multi-image plus video review inputs, conservative uncertainty, mismatch detection, incomplete result rejection and media-source restriction.",
+    "PASS: video review disabled without media transfer; image review, conservative uncertainty, mismatch detection, incomplete result rejection and media-source restriction.",
   );
   let visionBody;
   const vision = loadTs("lib/studio/ai.ts", {
@@ -343,10 +348,10 @@ async function testConsistency() {
   saved.scenes[0].takes[0].continuity.status = "pending";
   assert.equal(
     (await post({ action: "select", sceneId: "scene", takeId: "take" })).status,
-    400,
+    200,
   );
   assert.equal((await post({ action: "poll" })).status, 200);
-  assert.equal(checks, 1);
+  assert.equal(checks, 0, "Legacy polling must not send videos to the reviewer");
   assert.equal(saved.operation, undefined);
   assert.equal(
     (await post({ action: "select", sceneId: "scene", takeId: "take" })).status,
@@ -355,14 +360,15 @@ async function testConsistency() {
   assert.equal((await post({ action: "poll" })).status, 200);
   assert.equal(
     checks,
-    1,
-    "Passed checks must not be automatically billed again",
+    0,
+    "Polling never bills for a video check",
   );
   reviewStatus = "review";
-  await post({ action: "reviewTake", sceneId: "scene", takeId: "take" });
+  assert.equal((await post({ action: "reviewTake", sceneId: "scene", takeId: "take" })).status, 400);
+  assert.equal(checks, 0, "Manual requests cannot re-enable video review");
   assert.equal(
     (await post({ action: "timeline", sceneIds: ["scene"] })).status,
-    400,
+    200,
   );
   assert.equal(
     (
@@ -460,7 +466,7 @@ async function testConsistency() {
     404,
   );
   console.log(
-    "PASS: reserved one-time automatic checking, API selection/timeline gates, scoped primary/removal controls, multi-view profile analysis and reference ownership.",
+    "PASS: video polling without automatic review, selection/timeline without AI verdicts, disabled manual video review, scoped reference controls and multi-view profile analysis.",
   );
 }
 module.exports = testConsistency;

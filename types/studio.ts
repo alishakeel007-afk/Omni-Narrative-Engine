@@ -46,7 +46,9 @@ export type StudioTake = {
   error?: string;
   prompt: string;
   continuityKey?: string;
-  provider?: "magic-hour" | "qwen" | "modal-ltx" | "cloudflare";
+  provider?: "magic-hour" | "qwen" | "modal-ltx" | "cloudflare" | "flux";
+  /** Scene-matched frame prepared automatically before video generation. */
+  automaticVideoReference?: boolean;
   nativeAudio?: boolean;
   /**
    * MEASURED output length in seconds, read back from the finished file. Never

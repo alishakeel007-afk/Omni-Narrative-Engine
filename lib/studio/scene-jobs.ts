@@ -5,7 +5,6 @@ import {
   characterReferences,
   sceneRequirements,
   sceneImageRequirements,
-  sceneHasCharacterReferences,
 } from "./identity";
 import { normalizeStudioState, type StudioState, type StudioTake } from "@/types/studio";
 import { clipFrames, clipLengthProblem, generationLockMs, VALIDATED_MAX_FRAMES } from "@/lib/film/duration";
@@ -14,6 +13,7 @@ import { clipProblem } from "@/lib/film/shots";
 import { clipSeconds } from "@/lib/film/duration";
 import { canResumeLtxSubmission, ltxRequest, nativeVideoEnabled, type LtxVideoInput } from "./ltx";
 import { sceneReferenceProblem } from "@/lib/film/reference";
+import { stopSceneProvider } from "./job-cancellation";
 
 export const json = (value: unknown) => JSON.parse(JSON.stringify(value));
 export const activeJobs = ["queued", "waiting", "running"];
@@ -39,6 +39,7 @@ export type JobInput = {
   plan?: boolean;
 };
 export type JobSnapshot = {
+  preparedVideoImage?: StudioTake;
   instructions?: string;
   ltxSubmission?: LtxVideoInput;
   state: StudioState;
@@ -257,7 +258,7 @@ export async function enqueueSceneJob(
   const cast = loaded.state.characters.filter((character) =>
     scene.characterIds.includes(character.id),
   );
-  if (kind !== "chat" && cast.some(character => !character.locked && characterReferences(character).length))
+  if (kind === "image" && cast.some(character => !character.locked && characterReferences(character).length))
     throw new StudioError("Review and lock this scene's character references in Script & Characters before generating.");
   if (
     kind !== "chat" &&
@@ -270,11 +271,7 @@ export async function enqueueSceneJob(
     throw new StudioError(
       "A locked character is missing its approved reference image. Add one or unlock that character to generate from its written description.",
     );
-  if (kind === "video" && input.direct === true && sceneHasCharacterReferences(loaded.state, scene))
-    throw new StudioError(
-      "This scene uses a character reference. Select a scene image after its check, or skip the check and use that image, before generating video.",
-    );
-  if (kind === "video" && (input.direct !== true || sceneHasCharacterReferences(loaded.state, scene))) {
+  if (kind === "video" && input.direct !== true) {
     const referenceProblem = sceneReferenceProblem(loaded.state, scene);
     if (referenceProblem) throw new StudioError(referenceProblem);
   }
@@ -409,14 +406,29 @@ export async function changeSceneJob(
   if (!job) throw new StudioError("Job not found.", 404);
   if (operation === "cancel") {
     await prisma.filmSceneJob.updateMany({
-      where: { id, userId, status: { in: activeJobs } },
+      where: { id, userId, status: { in: [...activeJobs, "failed", "needs_attention"] } },
       data: {
         cancelRequested: true,
-        ...(["queued", "waiting"].includes(job.status)
-          ? { status: "cancelled" }
-          : {}),
+        ...(!activeJobs.includes(job.status) ? { status: "queued" } : {}),
       },
     });
+    if ([...activeJobs, "failed", "needs_attention"].includes(job.status)) {
+      try {
+        const stopped = await stopSceneProvider(job);
+        await prisma.filmSceneJob.updateMany({
+          where: { id, userId, status: { in: [...activeJobs, "failed", "needs_attention"] } },
+          data: stopped
+            ? { status: "cancelled", phase: "done", error: null, ...(job.providerTake ? { providerTake: json(job.providerTake) } : {}) }
+            : { error: null, ...(job.providerTake ? { providerTake: json(job.providerTake) } : {}),
+                ...(!activeJobs.includes(job.status) ? { status: "queued", phase: "poll" } : {}) },
+        });
+        if (stopped) await prisma.filmSceneSlot.updateMany({ where: { jobId: id }, data: { jobId: null, token: null, leaseUntil: new Date(0) } });
+      } catch (cause) {
+        const message = "Stop could not be confirmed with the provider. The request is saved; retry Stop while the worker reconnects.";
+        await prisma.filmSceneJob.updateMany({ where: { id, userId, cancelRequested: true, status: { in: activeJobs } }, data: { error: message } });
+        throw new StudioError(message, 502);
+      }
+    }
     if (job.dependsOnId) {
       const helper = await prisma.filmSceneJob.findFirst({
         where: {
@@ -461,7 +473,7 @@ export async function changeSceneJob(
       const state = normalizeStudioState(current[0].state);
       const snapshot = job.snapshot as unknown as JobSnapshot;
       const oldScene = snapshot.state.scenes.find(scene => scene.id === job.sceneId);
-      const required = [(job.providerTake as unknown as StudioTake | null)?.id, snapshot.parent?.id, oldScene?.selectedImageId];
+      const required = [(job.providerTake as unknown as StudioTake | null)?.id, snapshot.parent?.id, snapshot.preparedVideoImage?.id, oldScene?.selectedImageId];
       if (state.takeDeletions?.some(item => required.includes(item.takeId)))
         throw new StudioError("This generation uses deleted media and cannot be retried. Choose a remaining reference before starting another take.", 409);
       await tx.filmSceneJob.updateMany({
@@ -475,6 +487,7 @@ export async function changeSceneJob(
       });
     });
   }
+  return prisma.filmSceneJob.findFirst({ where: { id, workspaceId, userId } });
 }
 // Each attempt reloads the latest state and appends/replaces only this result.
 export async function publishSceneTake(

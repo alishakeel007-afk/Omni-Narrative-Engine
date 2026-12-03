@@ -14,7 +14,11 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   state.characters = [{ id: "writer", name: "Writer", appearance: "Dark curly hair and a blue shirt", locked: true, referenceId: "uploaded-photo" }];
   scene.characterIds = ["writer"];
   image.identity = identity.sceneIdentity(state, scene);
-  assert.match(sceneReferenceProblem(state, scene), /scene image first/);
+  assert.equal(sceneReferenceProblem(state, scene), undefined, "An uploaded character photo does not require a generated scene image");
+  const { sceneVideoReference } = loadTs("lib/film/reference.ts");
+  assert.equal(sceneVideoReference(state, scene).referenceId, "uploaded-photo");
+  const twoCast = { ...state, characters: [...state.characters, { id: "other", name: "Other", appearance: "Red coat", locked: true, referenceId: "other-primary", references: [{ id: "other-side", label: "Side" }] }] };
+  assert.equal(sceneVideoReference(twoCast, { ...scene, characterIds: ["other", "writer"] }).referenceId, "other-primary", "Scene order and the primary reference determine the single starting image");
   assert.match(referenceTakeProblem(state, scene, image), /check/i);
   image.continuity = { status: "failed", method: "visual-review", checks: [], sceneCheck: { verdict: "mismatch", notes: "The result shows a beach instead of the requested study." } };
   assert.match(referenceTakeProblem(state, scene, image), /beach/);
@@ -77,7 +81,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   });
   const selectedId = state.scenes[0].selectedImageId;
   delete state.scenes[0].selectedImageId;
-  await assert.rejects(() => queueApi.enqueueSceneJob("owner", "workspace", { requestId: "request", sceneId: "s", kind: "video", text: "Generate the study", plan: false }), /scene image first/);
+  await assert.rejects(() => queueApi.enqueueSceneJob("owner", "workspace", { requestId: "request", sceneId: "s", kind: "video", text: "Generate the study", plan: false }), /queue transaction reached/);
   state.scenes[0].selectedImageId = selectedId;
   state.scenes[0].dialogues = [{ id: "too-long", character: "Writer", text: Array(50).fill("word").join(" ") }];
   await assert.rejects(() => queueApi.enqueueSceneJob("owner", "workspace", { requestId: "long-dialogue", sceneId: "s", kind: "video", text: "Generate the study", plan: false }), /spoken words total across all speakers/, "Over-budget dialogue is rejected before any queue transaction or paid render");

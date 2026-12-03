@@ -7,31 +7,37 @@ this project. Hosted API options are distinguished from the self-hosted worker.
 
 ## User workflow
 
-Workflow updated on 21 October 2026:
+Workflow updated on 12 November 2026:
 
 1. A scene without uploaded/approved character references can generate video
    directly from its script. The optional opening-image controls start collapsed;
    no image generation or automatic visual approval check is required. References
    belonging to characters outside the scene's cast do not impose a gate.
-2. A scene with character references first uses a scene image, conditioned on the
-   reviewed, locked character profiles. The page shows concrete scenario/character
-   mismatch notes, a check retry, additional instructions and image regeneration.
-3. Click **Use this reference** after a successful check, or explicitly choose
+2. A scene with character photos automatically prepares an opening image in the
+   authored setting. FLUX is primary and Cloudflare is fallback. This replaces
+   the portrait's original background before video generation, preventing the
+   video model from dissolving between unrelated locations. No manual opening
+   image generation or approval is required. The prepared image is saved with
+   the job and reused on retry; it also appears in the scene's image takes.
+3. If choosing an existing scene image manually, click **Use this reference** after a successful check, or explicitly choose
    **Skip check and use this image** for a failed, uncertain or unavailable check.
    Explicit approval is saved separately: the original check result stays intact.
    It is bound to that image URL and the current image/character requirements;
    it cannot revive stale images or images made against an obsolete identity.
 4. Choose the video length, optionally add video instructions, and generate the
-   video. With character references the selected scene image is supplied to the
-   video model. Without character references, the writer can also uncheck
-   **Use the selected opening image** to render directly, even if an old optional
-   frame remains selected. Review and select the completed video.
+   video. Five-second clips hold one camera view and location, with the speakers'
+   faces and mouths visible. Every dialogue line is retained once, even when an
+   older draft contains several beats; the first visual action anchors the take.
+   Longer clips can still use intentional cuts. Uncheck **Use the selected opening
+   image** to use automatic scene preparation instead. Review the completed video.
 
-The server enforces the same conditional rules as the page. Video generation
-never silently purchases an image first. Automatic checks run only on takes with
-character-reference conditioning; an explicitly requested scenario check can
-still run independently. A sampled check is not proof that every video frame is
-identical. Generation, selection, check and duration feedback appears beside the
+The interface explains automatic scene-image preparation before submission.
+Automated video scene/character reviews are disabled. Completed videos go directly
+to the writer for preview and selection; saved failed, uncertain or pending video
+review results do not block selection, assembly or export and are not shown.
+Manual video-review API requests are disabled as well. Reference-image reviews
+remain available. Revision checks still prevent using an outdated take against
+changed requirements. Generation, selection, image-check and duration feedback appears beside the
 relevant control. Page-level errors use dismissible, fixed-position notifications
 so the writer does not have to scroll to the header.
 
@@ -91,6 +97,19 @@ Sources: [prompting guide](https://docs.ltx.io/api-documentation/implementation-
 
 ## Real duration tests
 
+### Single-shot speaking check, 12 November 2026
+
+One five-second English scene was rendered with a scene-matched apartment opening
+image, replacing an unrelated outdoor portrait background. The local file is
+1024 x 576, 5.041667 seconds, H.264 video with stereo AAC audio. Ten locally
+inspected samples show visible mouth/jaw changes and one stable apartment view,
+without the previous ghosted transition between locations. The user chose local
+inspection; no external review of this test video was performed. These observations
+do not constitute measured phoneme-to-mouth alignment. The preview is stored
+locally at `.run-screenshots/ali-speaking-apartment.mp4` and is not committed.
+
+### Earlier duration checks
+
 Each test used one fictional writer's opening frame, a continuous camera move,
 1024 x 576 output, 24 fps, and jointly generated stereo audio. There was one
 provider request per duration. The saved MP4s were inspected with ffprobe, checked
@@ -127,8 +146,9 @@ button feedback is separate from render completion.
 ### Keeping or deleting takes
 
 Every finished image/video offers a confirmed permanent deletion. When replacing
-failed matching checks, the writer chooses **Keep old images/videos & generate** or
-**Delete old images/videos & generate**. Cleanup must succeed before the latter
+images with failed matching checks, the writer chooses **Keep old images & generate** or
+**Delete old images & generate**. Videos do not prompt based on old review verdicts.
+Cleanup must succeed before the latter
 submits a new paid generation. Choosing Keep marks the mismatched take as saved
 for later immediately and persists that choice, including across page reloads.
 Its details sit behind a collapsed Saved takes disclosure while the new take
@@ -164,6 +184,11 @@ its retry submits a new render.
 
 - Queue polling does not overlap, stops fetching while the page is hidden, and
   ignores a response that predates a local queue mutation.
+- Stop cancels the actual Modal call and confirms the result before showing a
+  terminal state. A durable request-ID cancellation receipt prevents late
+  submissions from restarting stopped work. Dashboard cancellations clear the
+  site's active state on polling. Temporary status failures reconnect to the
+  existing provider ID and never submit replacement renders.
 - Unchanged project revisions do not replace the client state. Older revisions
   cannot overwrite a saved selection, and pending navigation remains visible
   while serialized edits finish.

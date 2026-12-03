@@ -746,7 +746,7 @@ function clip(overrides = {}) {
   assert.match((await response.json()).error, /Relink them first/);
   assert.equal(exported, null, "Nothing is submitted, so nothing is billed");
 
-  // And while an appearance check has failed.
+  // Export does not require an automated appearance check.
   saved = project();
   saved.characters = [
     { id: "c1", name: "Ayesha", appearance: "Dark suit.", locked: true, referenceId: "r1", references: [{ id: "r1", label: "Primary" }] },
@@ -756,11 +756,11 @@ function clip(overrides = {}) {
     { json: async () => ({ requestId: "cccccccc-dddd-4eee-8fff-000000000001" }) },
     context,
   );
-  assert.equal(response.status, 400);
-  assert.equal(exported, null);
+  assert.equal(response.status, 202);
+  assert.ok(exported, "A completed selected video can be exported without an AI verdict");
 
   console.log(
-    "PASS: API trim/split/reorder/delete/levels with refusals that save nothing, undoable relinking that only ever replaces a source on request, assembly gated on the live queue, and an export of clip instances refused while stale or unchecked.",
+    "PASS: API trim/split/reorder/delete/levels, undoable relinking, assembly gated on the live queue, stale source rejection and export without automated video review.",
   );
 })().catch((error) => {
   console.error(error);

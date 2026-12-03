@@ -12,7 +12,7 @@ export function ContinuityCheck({
   problem?: string;
   onReview: () => void;
 }) {
-  if (take.status !== "complete") return null;
+  if (take.kind === "video" || take.status !== "complete") return null;
   if (!take.identity?.length)
     return problem ? (
       <p className="studio-continuity" data-status="review">
@@ -40,9 +40,7 @@ export function ContinuityCheck({
       <details>
         <summary>Review details</summary>
         <p>
-          {take.kind === "video"
-            ? `Visual checks sample frames at ${take.continuity?.sampleFps || 24} fps. They can miss subtle changes and do not guarantee an identical face.`
-            : "The visual check compares visible features with the saved reference views; it is not biometric identity verification."}
+          The visual check compares visible features with the saved reference views; it is not biometric identity verification.
         </p>
         {take.continuity?.checks?.map((check) => (
           <p key={check.characterId}>

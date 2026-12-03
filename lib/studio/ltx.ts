@@ -162,6 +162,8 @@ export async function exportSourceUrl(url: string) {
 export type LtxVideoInput = {
   prompt: string;
   imageUrl?: string;
+  /** Owned character-photo pixels, persisted with the immutable submission for retries. */
+  imageBase64?: string;
   identity: StudioIdentity[];
   continuityKey: string;
   requestId?: string;
@@ -188,8 +190,8 @@ export async function startLtxVideo(
   const response = await ltxRequest("/jobs", {
     request_id: input.requestId || takeId,
     prompt: input.prompt,
-    ...(input.imageUrl
-      ? { image_base64: await imagePayload(input.imageUrl) }
+    ...(input.imageBase64 || input.imageUrl
+      ? { image_base64: input.imageBase64 || await imagePayload(input.imageUrl!) }
       : {}),
     seed: createHash("sha256")
       .update(input.requestId || takeId)
@@ -207,7 +209,7 @@ export async function startLtxVideo(
     providerId: data.id,
     provider: "modal-ltx",
     kind: "video",
-    status: "queued",
+    status: data.status === "cancelled" ? "cancelled" : "queued",
     nativeAudio: true,
     requestedFrames: numFrames,
     requestedSeconds: input.seconds ?? 5,
@@ -215,9 +217,6 @@ export async function startLtxVideo(
     identity: input.identity,
     continuityKey: input.continuityKey,
     createdAt: new Date().toISOString(),
-    ...(input.identity.length
-      ? { continuity: { status: "pending", method: "visual-review" } as const }
-      : {}),
   };
 }
 export function audioVideoEnabled() {
@@ -286,9 +285,6 @@ export async function startLtxAudioVideo(input: {
     identity: input.identity,
     continuityKey: input.continuityKey,
     createdAt: new Date().toISOString(),
-    ...(input.identity.length
-      ? { continuity: { status: "pending", method: "visual-review" } as const }
-      : {}),
   };
 }
 
@@ -319,7 +315,7 @@ export async function pollLtxVideo(
   const detail = await (
     await ltxRequest(`/jobs/${encodeURIComponent(take.providerId)}`)
   ).json();
-  if (!["queued", "rendering", "complete", "error"].includes(detail.status))
+  if (!["queued", "rendering", "complete", "error", "cancelled"].includes(detail.status))
     throw new StudioError("Invalid video job status.", 502);
   take.status = detail.status;
   if (detail.status === "error") {
@@ -339,4 +335,22 @@ export async function pollLtxVideo(
     take.nativeAudio = true;
     take.duration = detail.duration;
   }
+}
+
+/** Cancels an accepted call, including a call still waiting for a GPU. */
+export async function cancelLtxVideo(take: StudioTake) {
+  const detail = await (await ltxRequest(`/jobs/${encodeURIComponent(take.providerId)}/cancel`, {})).json();
+  if (!["cancelled", "complete", "error"].includes(detail.status))
+    throw new StudioError("The video worker has not confirmed Stop. Try stopping this job again.", 502);
+  if (detail.status !== "complete") take.status = detail.status;
+  if (detail.status === "error") take.error = detail.error || "Video generation failed.";
+  return detail.status as "cancelled" | "complete" | "error";
+}
+
+/** A durable stop receipt closes the race with an in-flight /jobs submission. */
+export async function cancelLtxRequest(requestId: string) {
+  const detail = await (await ltxRequest(`/requests/${encodeURIComponent(requestId)}/cancel`, {})).json();
+  if (!["cancelled", "complete", "error"].includes(detail.status))
+    throw new StudioError("The video worker has not confirmed Stop. Try stopping this job again.", 502);
+  return detail as { id: string; status: "cancelled" | "complete" | "error" };
 }

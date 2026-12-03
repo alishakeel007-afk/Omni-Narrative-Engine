@@ -1,4 +1,5 @@
 import { getEnvValue } from "@/lib/env";
+import { createHash } from "node:crypto";
 import { referenceData, StudioError } from "./store";
 import { scenePrompt } from "./logic";
 import type {
@@ -14,16 +15,18 @@ import {
   conditioningReferences,
   continuityProblem,
   identityProfile,
+  sceneImageRequirements,
 } from "./identity";
 import { startQwenImage } from "./qwen";
 import { startCloudflareImage } from "./cloudflare";
+import { FluxProviderError, startFluxImage } from "./flux";
 import { imageBackend } from "./image-backend";
 import { audioVideoEnabled, nativeVideoEnabled, startLtxVideo, type LtxVideoInput } from "./ltx";
 import { generationBlockedReason } from "@/lib/film/language";
 import { clipLengthProblem, clipSeconds as resolveClipSeconds } from "@/lib/film/duration";
-import { buildFilmPrompt } from "@/lib/film/prompt";
+import { buildFilmPrompt, buildVideoOpeningPrompt } from "@/lib/film/prompt";
 import { clipProblem } from "@/lib/film/shots";
-import { referenceTakeProblem, sceneReferenceProblem } from "@/lib/film/reference";
+import { referenceTakeProblem, sceneReferenceProblem, sceneVideoReference } from "@/lib/film/reference";
 
 export async function magicHour(path: string, body?: object) {
   const key = getEnvValue(["MAGIC_HOUR_API_KEY"]);
@@ -79,6 +82,18 @@ export async function startChatImage(
   name = "Director image",
 ): Promise<StudioTake> {
   const backend = imageBackend();
+  if (backend.flux) {
+    try { return await startFluxImage(draftId, request); }
+    catch (error) {
+      if (!(error instanceof FluxProviderError)) throw error;
+      console.warn(`[image-generation] FLUX fallback: ${error.message}`);
+      try { return await startCloudflareImage(draftId, request); }
+      catch (fallbackError) {
+        if (!(fallbackError instanceof StudioError)) throw fallbackError;
+        throw new StudioError(`${error.message} Cloudflare fallback: ${fallbackError.message}`, fallbackError.status);
+      }
+    }
+  }
   if (backend.cloudflare) return startCloudflareImage(draftId, request);
   if (backend.selfHosted && request.referenceIds.length)
     return startQwenImage(draftId, request);
@@ -139,6 +154,8 @@ export async function startMedia(
     parentReferenceId?: string;
     requestId?: string;
     onLtxSubmission?: (input: LtxVideoInput) => Promise<void>;
+    preparedVideoImage?: StudioTake;
+    onVideoImagePrepared?: (take: StudioTake) => Promise<void>;
   } = {},
 ): Promise<StudioTake> {
   if (kind === "video") {
@@ -156,13 +173,13 @@ export async function startMedia(
     continuityKey,
   } = scenePrompt(state, sceneId);
   const referenceLimit = imageBackend().referenceLimit;
-  if (cast.length > referenceLimit)
+  if (kind === "image" && cast.length > referenceLimit)
     throw new StudioError(
       `Split this shot into groups of ${referenceLimit} characters or fewer so every character receives a reference input.`,
     );
   const failed = [...scene.takes]
     .reverse()
-    .find((take) => take.kind === kind && take.continuity?.status === "failed");
+    .find((take) => kind === "image" && take.kind === kind && take.continuity?.status === "failed");
   const corrections = [
     failed?.continuity?.sceneCheck?.verdict === "mismatch" ? failed.continuity.sceneCheck.notes : "",
     ...(failed?.continuity?.checks?.filter(check => check.verdict === "mismatch").map(check => check.notes) ?? []),
@@ -173,7 +190,7 @@ export async function startMedia(
     throw new StudioError(
       "A scene character is missing. Update the cast first.",
     );
-  if (cast.some(character => !character.locked && characterReferences(character).length))
+  if (kind === "image" && cast.some(character => !character.locked && characterReferences(character).length))
     throw new StudioError("Review and lock this scene's character references in Script & Characters before generating.");
   if (
     cast.some(
@@ -187,11 +204,7 @@ export async function startMedia(
   const anchoredCast = cast.filter(
     (character) => character.locked && characterReferences(character).length,
   );
-  if (kind === "video" && direct && anchoredCast.length)
-    throw new StudioError(
-      "A scene with locked character references needs a checked scene image first.",
-    );
-  if (kind === "video" && (!direct || cast.some(character => characterReferences(character).length))) {
+  if (kind === "video" && !direct) {
     const problem = sceneReferenceProblem(state, scene);
     if (problem) throw new StudioError(problem);
   }
@@ -220,8 +233,12 @@ export async function startMedia(
     };
   } else {
     const image = scene.takes.find(
-      (take) => take.id === scene.selectedImageId && take.status === "complete",
+      (take) => take.id === scene.selectedImageId && take.kind === "image" && take.status === "complete",
     );
+    const uploadedReference = direct || !image ? sceneVideoReference(state, scene) : undefined;
+    const photoDirection = uploadedReference
+      ? `The supplied starting image shows ${uploadedReference.name}. Preserve this person's face, hair and distinctive appearance while following the authored scene, setting, action and wardrobe below. Other named characters follow their written descriptions.`
+      : "";
     const lockedReferences = anchoredCast;
     if (nativeVideoEnabled()) {
       if (image && !direct) {
@@ -246,6 +263,34 @@ export async function startMedia(
       const seconds = resolveClipSeconds(scene.requestedSeconds ?? state.clipSeconds);
       const problem = clipProblem({ scene, language, clipSeconds: seconds });
       if (problem) throw new StudioError(problem);
+      let videoImage = !direct ? image : undefined;
+      if (!videoImage && uploadedReference) {
+        const requirements = sceneImageRequirements(state, scene);
+        const prepared = options.preparedVideoImage;
+        videoImage = prepared?.sourceImageRequirements === requirements && prepared.status === "complete" && prepared.url
+          ? prepared
+          : [...scene.takes].reverse().find(take => take.automaticVideoReference && take.sourceImageRequirements === requirements &&
+            take.generationInstructions === options.instructions && !take.stale && take.status === "complete" && take.url && take.continuity?.status !== "failed");
+        if (!videoImage) {
+          const photoCast = cast.filter(character => characterReferences(character).length).map(identityProfile);
+          const referenceIds = photoCast.map(person => person.referenceIds[0]);
+          if (referenceIds.length > referenceLimit)
+            throw new StudioError(`The scene-opening image supports ${referenceLimit} referenced characters. Split this scene into a smaller cast.`);
+          const preparedImage = await startChatImage(draftId, {
+            prompt: `${buildVideoOpeningPrompt(state, scene, seconds)}${options.instructions ? ` Director's requirements: ${options.instructions}` : ""}`,
+            referenceIds, identity: photoCast,
+            variation: createHash("sha256").update(options.requestId || scene.id).digest().readUInt32BE(0),
+          }, `${scene.title} opening frame`);
+          if (preparedImage.status !== "complete" || !preparedImage.url || !preparedImage.stored)
+            throw new StudioError("The scene-opening image is still being prepared. A completed image is needed before video submission.", 502);
+          videoImage = { ...preparedImage, automaticVideoReference: true, continuityKey,
+            sourceImageRequirements: requirements, sourceRequirements: undefined,
+            ...(options.instructions ? { generationInstructions: options.instructions } : {}),
+            continuity: { status: "review", method: "visual-review" },
+          };
+        }
+        await options.onVideoImagePrepared?.(videoImage);
+      }
       const direction = [
         corrections
           ? `Correct these observed defects from the last rejected take while preserving the approved reference views: ${corrections}`
@@ -256,14 +301,14 @@ export async function startMedia(
         .join("\n");
       return startLtxVideo({
         prompt: buildFilmPrompt({
-          imageConditioned: !direct && !!image?.url,
+          imageConditioned: !!videoImage?.url,
           state,
           scene,
           language,
           clipSeconds: seconds,
           instructions: direction || undefined,
         }),
-        imageUrl: !direct ? image?.url : undefined,
+        imageUrl: videoImage?.url,
         identity,
         continuityKey,
         requestId: options.requestId,
@@ -302,10 +347,13 @@ export async function startMedia(
         resolution: "480p",
         audio: false,
       });
-    } else if (!direct && lockedReferences.length) {
-      throw new StudioError(
-        "Generate and select a scene image first to carry the character reference into your video. Or choose text-only video in Adjust.",
-      );
+    } else if (uploadedReference) {
+      result = await magicHour("/image-to-video", {
+        name: scene.title,
+        assets: { image_file_path: await uploadReference(draftId, uploadedReference.referenceId) },
+        style: { prompt: `${prompt}\n${photoDirection}` },
+        end_seconds: 5, model: "ltx-2.5", resolution: "480p", audio: false,
+      });
     } else {
       result = await magicHour("/text-to-video", {
         name: scene.title,
@@ -328,9 +376,6 @@ export async function startMedia(
     prompt,
     continuityKey,
     identity,
-    ...(identity.length
-      ? { continuity: { status: "pending", method: "visual-review" } as const }
-      : {}),
     createdAt: new Date().toISOString(),
   };
 }

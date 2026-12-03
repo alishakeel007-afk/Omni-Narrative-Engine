@@ -89,6 +89,18 @@ class StudioError extends Error {
     "https://demo.supabase.co/storage/v1/object/sign/generated-videos/clip.mp4?token=temporary",
   );
 
+  const beforePhoto = calls.length;
+  const photoRequest = { prompt: "The writer opens a book.", imageBase64: Buffer.from("owned-photo-pixels").toString("base64"), identity: [], continuityKey: "photo", requestId: randomUUID() };
+  let savedSubmission;
+  await ltx.startLtxVideo(photoRequest, async input => { savedSubmission = structuredClone(input); });
+  assert.equal(savedSubmission.imageBase64, photoRequest.imageBase64, "The exact photo pixels are saved for interrupted-request recovery");
+  await ltx.startLtxVideo(savedSubmission);
+  const photoCalls = calls.slice(beforePhoto);
+  assert.equal(photoCalls.length, 2, "Uploaded-photo video submits directly without an image-generation or download call");
+  assert.ok(photoCalls.every(call => call.url.endsWith("/jobs")));
+  assert.equal(JSON.parse(photoCalls[0].options.body).image_base64, photoRequest.imageBase64);
+  assert.equal(photoCalls[0].options.body, photoCalls[1].options.body, "A retry sends the same photo, prompt, seed and request ID");
+
   // Audio-conditioned generation stays off until the worker is deployed with
   // its audio weights, so an unconfigured deployment cannot be billed for it.
   assert.equal(ltx.audioVideoEnabled(), false);

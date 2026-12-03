@@ -9,7 +9,19 @@ import { spokenDialogue } from "@/types/studio";
 import { estimateSpokenSeconds } from "./dialogue";
 
 /** Official guidance: https://docs.ltx.io/api-documentation/implementation-guides/prompting-guide */
-export const LTX_PROMPT_GUIDANCE = "Write LTX 2.5 prompts as chronological, present-tense cinematic prose. Establish the shot, scene, concrete action, recurring subjects, camera movement and audio. For image-to-video let the approved opening image define appearance and composition; focus on motion and sound instead of reimagining it. Prefer one continuous shot, one coherent lighting setup and plausible actions. For requested multi-shot scenes prefer two to four shots with explicit prose transitions, repeated subject descriptors and audio continuity. Preserve exact quoted dialogue and named speakers. Add essential titles in post-production. Do not invent speech or add unrequested cuts.";
+export const LTX_PROMPT_GUIDANCE = "Write LTX 2.5 prompts as chronological, present-tense cinematic prose. Establish the shot, scene, concrete action, recurring subjects, camera movement and audio. For image-to-video the opening image defines the setting and composition; animate it without replacing its background. A five-second clip is one continuous shot in one setting, even if a draft contains multiple beats. Keep every speaking character's face and mouth visible and describe their lips and jaw articulating their exact quoted dialogue. Speech comes from the visible speaker, never a voiceover. Longer scenes may use explicitly requested cuts with continuous sound. Do not invent speech or unrequested cuts.";
+
+export const singleShotClip = (seconds: number) => seconds <= 121 / 24 + 0.001;
+
+/** Render short drafts as one performance while preserving every spoken line. */
+function performanceScene(scene: StudioScene, seconds: number): StudioScene {
+  if (!singleShotClip(seconds)) return scene;
+  return { ...scene, direction: { ...scene.direction,
+    camera: spokenDialogue(scene).length
+      ? "One steady medium close-up holding the speaking characters in the same frame, with their faces and mouths clearly visible throughout."
+      : "One continuous view of the authored action in the same setting for the entire take.",
+  } };
+}
 
 /**
  * Builds the generation prompt for one clip.
@@ -54,6 +66,11 @@ export function resolveBeats(
   language: FilmLanguage,
   clipSeconds: number,
 ): ResolvedBeat[] {
+  if (singleShotClip(clipSeconds)) return [{
+    id: scene.id,
+    visualAction: scene.beats?.[0]?.visualAction || scene.visualAction || scene.description || "",
+    lines: spokenDialogue(scene), startSeconds: 0, endSeconds: clipSeconds,
+  }];
   const beats = scene.beats?.length
     ? scene.beats
     : [{ id: scene.id, visualAction: scene.visualAction ?? scene.description ?? "", dialogueIds: undefined }];
@@ -81,7 +98,7 @@ export function resolveBeats(
 
 function castBlock(cast: StudioCharacter[]) {
   if (!cast.length) return "";
-  return `The cast is ${cast.map(character => `${character.name}, ${character.appearance}`).join("; ")}.`;
+  return `The cast is ${cast.map(character => `${character.name}, ${shortDescriptor(character.appearance)}`).join("; ")}.`;
 }
 
 function speechLine(
@@ -94,7 +111,7 @@ function speechLine(
   // same face on the same voice across a cut.
   const detail = character ? ` (${shortDescriptor(character.appearance)})` : "";
   const tongue = language === "ur" ? " in Urdu" : "";
-  return `${line.character}${detail} says exactly${tongue}: ${JSON.stringify(line.text)}`;
+  return `${line.character}${detail} is visibly speaking on camera and says exactly${tongue}: ${JSON.stringify(line.text)}. Their lips, jaw and cheeks visibly articulate each word in sync with their own voice; the mouth stays unobstructed and the other characters listen with relaxed, closed mouths`;
 }
 
 function audioDirection(
@@ -114,7 +131,7 @@ function audioDirection(
   if (suppliedSpeech) {
     return `\nSound: the speech track is supplied and must be preserved exactly as given — do not re-speak, re-time, translate, extend or add to it. Match mouth movement to the supplied speech. Add only environmental sound and, if it suits the scene, a quiet score kept well under the voice. Do not add any other voice. Do not render subtitles or captions.${continuity}`;
   }
-  return `\nSound: generate synchronized speech for exactly the lines written above and nothing else — no invented dialogue, no extra speakers, no voiceover and no narration. Keep speech intelligible with environmental sound and any score underneath it. Follow the written delivery, music and sound cues. Do not render subtitles or captions.${continuity}`;
+  return `\nSound: the on-screen characters speak the quoted lines with synchronized mouth movement. The voice belongs to the visible person whose lips are moving; it is not background narration or an off-screen voice. Generate exactly the written words, with clear natural articulation, followed by a brief relaxed pause. Keep ambience and any requested music underneath the dialogue. Do not render subtitles or captions.${continuity}`;
 }
 
 export type FilmPromptInput = {
@@ -144,7 +161,7 @@ export function buildFilmPrompt({
   const multiShot = beats.length > 1;
   const hasSpeech = beats.some((beat) => beat.lines.length > 0);
   const style = (state.visualStyle || state.world || "").trim();
-  const direction = sceneDirectionText(state, scene);
+  const direction = sceneDirectionText(state, performanceScene(scene, clipSeconds));
   const length = clipSeconds.toFixed(1);
 
   const header = multiShot
@@ -162,10 +179,10 @@ export function buildFilmPrompt({
 
   return [
     header,
+    hasSpeech ? `The performance centers on ${[...new Set(spokenDialogue(scene).map(line => line.character))].join(" and ")} speaking in view. Keep the speakers' faces and mouths readable for every spoken word.` : "",
     imageConditioned ? "The approved first-frame image establishes the composition, location, faces, wardrobe, props and lighting. Animate that image with the following actions while preserving its established appearance." : "",
     style && !imageConditioned ? `Visual style: ${style}` : "",
     imageConditioned ? "" : castBlock(cast),
-    imageConditioned ? "" : precedingSceneContext(state, scene),
     direction,
     body,
     audioDirection(language, hasSpeech, multiShot, suppliedSpeech),
@@ -173,10 +190,26 @@ export function buildFilmPrompt({
       ? "\nKeep every character's face, hair, outfit and distinctive details identical on both sides of every cut, and keep lighting, location and weather continuous unless a shot above says otherwise."
       : "",
     instructions ? `\nDirector's requirements:\n${instructions}` : "",
+    singleShotClip(clipSeconds) ? "The entire clip remains in this one physical setting and camera view. Continuous opaque footage only: no scene transitions, dissolves, crossfades, double exposures, overlapping images, cutaways or changes of background. Prioritize the visible spoken performance over extra camera moves or secondary actions." : "",
   ]
     .filter(Boolean)
     .join(" ").replace(/\s+/g, " ")
     .trim();
+}
+
+/** A scene-matched first frame avoids morphing an unrelated portrait background. */
+export function buildVideoOpeningPrompt(state: StudioState, scene: StudioScene, seconds: number) {
+  const cast = state.characters.filter(character => scene.characterIds.includes(character.id));
+  const opening = resolveBeats(scene, state.language ?? "en", seconds)[0];
+  return [
+    "Create ONE photorealistic opening frame for a continuous video scene. One coherent view, no collage, split screen, text or layered images.",
+    `The scene begins here: ${opening.visualAction}`,
+    sceneDirectionText(state, performanceScene(scene, seconds)),
+    `Visual style: ${state.visualStyle || state.world || "Natural cinematic lighting"}.`,
+    `Named cast: ${cast.map(character => `${character.name}: ${shortDescriptor(character.appearance)}`).join("; ")}.`,
+    "Use the supplied photos only for each named person's facial identity and appearance. Completely replace their original scenery, pose and framing with THIS scene's location, props, lighting and wardrobe. The scene's setting fills the entire background consistently.",
+    spokenDialogue(scene).length ? "Frame the speaking characters in a medium close-up, faces oriented toward the camera or one another with all mouths clearly visible and unobstructed, ready to speak. Show no other characters." : "Show the start of the authored action.",
+  ].filter(Boolean).join(" ");
 }
 
 /** Shared by image composition and video generation. */

@@ -16,7 +16,7 @@ api_secret = modal.Secret.from_name("ltx25-api-secret")
 base_image = (
     modal.Image.debian_slim(python_version="3.12")
     .env({"LTX_MAX_VIDEO_FRAMES": os.getenv("LTX_MAX_VIDEO_FRAMES", "121"),
-          "LTX_MAX_AUDIO_SECONDS": os.getenv("LTX_MAX_AUDIO_SECONDS", "10")})
+          "LTX_MAX_AUDIO_SECONDS": os.getenv("LTX_MAX_AUDIO_SECONDS", "20")})
     .apt_install("ffmpeg", "fonts-dejavu-core")
     .pip_install_from_requirements(str(folder / "requirements.txt"))
 )
@@ -31,10 +31,9 @@ gpu_image = (
     .pip_install("torch==2.9.1", "torchvision==0.24.1", "torchaudio==2.9.1", index_url="https://download.pytorch.org/whl/cu128")
     .pip_install("transformers==5.14.1", "accelerate==1.12.0", "diffusers==0.35.1", "sentencepiece==0.2.1", "safetensors==0.8.0", "numpy==2.2.6", "scipy==1.15.3", "einops==0.8.1", "av==15.1.0", "colour-science==0.4.6", "OpenImageIO==3.0.12.0", "cloudpickle==3.1.2")
     .pip_install(f"git+https://github.com/Lightricks/LTX-2.git@{UPSTREAM}#subdirectory=packages/ltx-core", f"git+https://github.com/Lightricks/LTX-2.git@{UPSTREAM}#subdirectory=packages/ltx-pipelines")
-    .run_commands("python -c 'from ltx_pipelines.distilled import DistilledPipeline; from ltx_pipelines.a2vid_two_stage import A2VidPipelineTwoStage; print(\"LTX import ready\")'")
+    .run_commands("python -c 'from ltx_pipelines.distilled import DistilledPipeline; from ltx_pipelines.utils.blocks import AudioConditioner; print(\"LTX import ready\")'")
     .env({"HF_HOME": "/models/hf", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
-          "LTX_A2V_STEPS": os.getenv("LTX_A2V_STEPS", "30"),
-          "LTX_MAX_AUDIO_SECONDS": os.getenv("LTX_MAX_AUDIO_SECONDS", "10")})
+          "LTX_MAX_AUDIO_SECONDS": os.getenv("LTX_MAX_AUDIO_SECONDS", "20")})
     .add_local_file(str(folder / "service.py"), "/root/ltx_service.py", copy=True)
     .add_local_file(str(folder / "inference.py"), "/root/ltx_inference.py")
 )
@@ -47,9 +46,8 @@ jobs = modal.Dict.from_name("omninarrative-ltx25-jobs", create_if_missing=True)
 @app.function(image=api_image, secrets=[hf_secret, api_secret], volumes={"/models": models}, timeout=7200)
 def prepare_models(download: bool = False, audio: bool = False):
     """
-    `audio=True` additionally fetches the base (dev) transformer and the
-    distilled LoRA that the audio-conditioned pipeline needs. That is a large,
-    separate download, so it is opt-in and tracked by its own marker file.
+    Both modes share the distilled weights. `audio=True` also enables the
+    audio-conditioned capability marker after checking/downloading that set.
     """
     import os
     from huggingface_hub import HfApi, hf_hub_url, get_hf_file_metadata, snapshot_download
@@ -81,49 +79,54 @@ def prepare_models(download: bool = False, audio: bool = False):
 
 
 @app.cls(image=gpu_image, gpu=os.getenv("LTX_GPU", "A100-80GB"),
+         cpu=float(os.getenv("LTX_GPU_CPU", "4")),
          memory=int(os.getenv("LTX_GPU_MEMORY_MB", "98304")),
          timeout=int(os.getenv("LTX_GPU_TIMEOUT", "1800")), startup_timeout=900,
-         min_containers=0, max_containers=1, scaledown_window=30,
+         min_containers=0, max_containers=1, scaledown_window=600,
          volumes={"/models": models, "/artifacts": artifacts}, secrets=[hf_secret])
 class VideoWorker:
     @modal.enter()
     def load(self):
-        from ltx_inference import Engine
         if not Path("/models/ltx25/ready").exists():
             raise RuntimeError("Run prepare_models with download=True before generation.")
-        # Engine builds its pipeline on first use, so container start does not
-        # load weights for a pipeline this job may not need.
-        self.engine = Engine("/models/ltx25")
 
     @modal.method()
     def generate(self, job_id: str, payload: dict):
-        import resource
+        import json
+        import subprocess
+        import sys
+        import tempfile
         import time
-        import torch
-        from ltx_service import probe, safe_failure
+        from ltx_service import probe, safe_failure, mux_scripted_speech
+        if jobs[job_id].get("status") == "cancelled":
+            return {"id": job_id, "status": "cancelled"}
         started = time.time()
         jobs[job_id] = {**jobs[job_id], "status": "rendering", "started_at": started}
         # The CPU API leaves prepared conditioning audio on this volume.
         artifacts.reload()
-        torch.cuda.reset_peak_memory_stats()
-
-        def usage():
-            # ru_maxrss is KiB on Linux and is a high-water mark, so it still
-            # reports the peak even when a failure unwinds the allocation.
-            return {
-                "peak_host_gib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024**2, 2),
-                "peak_gpu_gib": round(torch.cuda.max_memory_allocated() / 1024**3, 2),
-                "gpu_total_gib": round(torch.cuda.get_device_properties(0).total_memory / 1024**3, 2),
-            }
-
+        usage = {}
         try:
             output = f"/artifacts/{job_id}.mp4"
-            self.engine.generate(payload, output)
+            # Large tokenizer/checkpoint loads can hold the GIL long enough to
+            # starve Modal's heartbeat thread. Keep inference in its own process;
+            # the lightweight parent owns the job record and remains responsive.
+            with tempfile.TemporaryDirectory(prefix="ltx-job-") as directory:
+                request_path = Path(directory) / "request.json"
+                metrics_path = Path(directory) / "metrics.json"
+                request_path.write_text(json.dumps(payload), encoding="utf-8")
+                result = subprocess.run([sys.executable, "-u", "/root/ltx_inference.py", "--request", str(request_path), "--output", output, "--metrics", str(metrics_path)], timeout=max(30, int(os.getenv("LTX_GPU_TIMEOUT", "1800")) - 60))
+                if metrics_path.exists():
+                    usage = json.loads(metrics_path.read_text())
+                if result.returncode:
+                    raise ValueError(usage.pop("error", "The inference process failed. Check the worker logs."))
+            mux_scripted_speech(output, payload.get("speech_paths", []))
             metadata = probe(output, require_audio=True)
             artifacts.commit()
-            jobs[job_id] = {**jobs[job_id], "status": "complete", "seconds": round(time.time() - started, 2), **usage(), **metadata}
+            if jobs[job_id].get("status") != "cancelled":
+                jobs[job_id] = {**jobs[job_id], "status": "complete", "seconds": round(time.time() - started, 2), **usage, **metadata}
         except Exception as error:
-            jobs[job_id] = {**jobs[job_id], "status": "error", "seconds": round(time.time() - started, 2), **usage(), "error": safe_failure(error)}
+            if jobs[job_id].get("status") != "cancelled":
+                jobs[job_id] = {**jobs[job_id], "status": "error", "seconds": round(time.time() - started, 2), **usage, "error": safe_failure(error)}
         return {"id": job_id, "status": jobs[job_id]["status"]}
 
 

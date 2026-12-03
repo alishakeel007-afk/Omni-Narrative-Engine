@@ -87,13 +87,24 @@ export function continuityProblem(
   scene: StudioScene,
   take: StudioTake,
 ): string | undefined {
+  const requirements = sceneRequirements(state, scene);
+  const revisionMismatch =
+    take.kind === "video" && take.sourceRequirements
+      ? take.sourceRequirements !== requirements
+      : take.stale ||
+        (scene.outdated &&
+          !take.sourceRequirements &&
+          !take.sourceImageRequirements);
   if (
-    take.stale || (scene.outdated && !take.sourceRequirements && !take.sourceImageRequirements) ||
+    revisionMismatch ||
     (take.kind === "image" && take.sourceImageRequirements
       ? take.sourceImageRequirements !== sceneImageRequirements(state, scene)
-      : take.sourceRequirements && take.sourceRequirements !== sceneRequirements(state, scene))
+      : take.sourceRequirements && take.sourceRequirements !== requirements)
   )
     return "This take uses an older scene or story revision. Create a new take from the current requirements.";
+  // Video selection is the writer's decision; saved AI review verdicts do not
+  // gate selection, editing, assembly or export. Revision checks still apply.
+  if (take.kind === "video") return;
   const identities = sceneIdentity(state, scene);
   if (!identities.length) return;
   if (

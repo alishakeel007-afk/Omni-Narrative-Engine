@@ -36,6 +36,19 @@ function scene(overrides = {}) {
   assert.doesNotMatch(prompt, /CUT TO/, "A single take has no cut markers");
   assert.match(prompt, /Ayesha .*says exactly: "I came back for the recording\."/);
   assert.doesNotMatch(prompt, /\|/, "Shots are prose, never pipe-separated");
+  assert.match(prompt, /lips, jaw and cheeks visibly articulate each word/);
+  assert.match(prompt, /not background narration or an off-screen voice/);
+
+  const shortScene = scene({ dialogues: [{ id: "d1", character: "Ayesha", text: "I am here." }, { id: "d2", character: "Bilal", text: "So am I." }],
+    direction: { location: "A quiet study", background: "Bookcases", camera: "Cut to the street, then dissolve back" },
+    beats: [{ id: "one", visualAction: "Ayesha faces Bilal at the desk.", dialogueIds: ["d1"] }, { id: "two", visualAction: "A close-up in the street.", dialogueIds: ["d2"] }] });
+  const short = buildFilmPrompt({ state, scene: shortScene, language: "en", clipSeconds: 121 / 24, imageConditioned: true });
+  assert.match(short, /ONE continuous/);
+  assert.doesNotMatch(short, /A hard cut|connected shots|Cut to the street|A close-up in the street/);
+  assert.match(short, /"I am here\."/); assert.match(short, /"So am I\."/);
+  assert.match(short, /location: A quiet study/);
+  assert.match(short, /no scene transitions, dissolves, crossfades, double exposures/);
+  assert.deepEqual(resolveBeats(shortScene, "en", 5).map(beat => beat.lines.map(line => line.id)), [["d1", "d2"]], "A short take keeps every dialogue line once in its original order");
 
   // --- a multi-shot sequence, still one video -----------------------------
   const sequence = scene({

@@ -423,6 +423,7 @@ export async function POST(req: Request, context: Context) {
     if (body.action === "reviewTake") {
       const take = scene!.takes.find(item => item.id === body.takeId && item.status === "complete");
       if (!take) throw new StudioError("Wait for this take to finish before checking it.");
+      if (take.kind === "video") throw new StudioError("Automated video review is disabled. Preview the video and choose the take you want to use.");
       let continuity: StudioTake["continuity"];
       try { continuity = await reviewTake(loaded.project.id, take, scene); }
       catch (cause) {
@@ -475,7 +476,7 @@ export async function POST(req: Request, context: Context) {
       delete state.operation;
     };
     const checkAppearance = async (take: StudioTake) => {
-      if (take.status !== "complete" || !take.identity?.length)
+      if (take.kind !== "image" || take.status !== "complete" || !take.identity?.length)
         throw new StudioError(
           "Complete a reference-based render before checking its appearance.",
         );
@@ -917,7 +918,7 @@ export async function POST(req: Request, context: Context) {
         ),
       ].find(
         (take) =>
-          take.status === "complete" &&
+          take.kind === "image" && take.status === "complete" &&
           take.url &&
           take.identity?.length &&
           take.continuity?.status === "pending",

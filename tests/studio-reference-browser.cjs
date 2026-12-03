@@ -24,6 +24,7 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
   } });
   state.scenes[0].takes = [take("bad", "mismatch"), take("good", "match")];
   const jobs = [], submissions = [], deletions = [], actions = [];
+  let stopFailures = 1;
   state.scenes[0].takes.push({ ...take("bad-video", "mismatch"), kind: "video", url: "/sample.mp4", nativeAudio: true, duration: 10.04 });
   let selectRequests = 0, failSelection = true, stalePoll = true, initialPollCompleted = false, failImageCleanup = true, failNextSubmission = false, failQueue = false;
   const bundle = await esbuild.build({ stdin: { contents: `import React from 'react';import {createRoot} from 'react-dom/client';import Film from './screens/FilmStudioScreen';createRoot(document.getElementById('root')).render(<Film/>);`, resolveDir: process.cwd(), loader: "tsx" },
@@ -55,6 +56,18 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
       const input = JSON.parse(raw);
       actions.push(`${input.action}:${input.takeId ?? input.kind ?? ""}`);
       if (req.url.endsWith("/jobs")) {
+        if (input.action === "cancel") {
+          const job = jobs.find(item => item.id === input.jobId);
+          if (!job) { respond({ error: "Job not found" }, 404); return; }
+          job.cancelRequested = true;
+          await sleep(900);
+          if (stopFailures-- > 0) {
+            job.error = "Stop could not be confirmed with the provider. Retry Stop.";
+            respond({ error: job.error }, 502); return;
+          }
+          job.status = "cancelled"; job.phase = "done"; job.error = null;
+          respond({ ok: true, job }); return;
+        }
         submissions.push(input); await sleep(1000);
         if (failNextSubmission) { failNextSubmission = false; respond({ error: "The video could not be queued. Try again." }, 503); return; }
         const job = { id: `job-${submissions.length}`, sceneId: input.sceneId, kind: input.kind, status: "queued", phase: "prepare", cancelRequested: false, createdAt: new Date().toISOString() };
@@ -94,8 +107,15 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
     await page.goto(`http://127.0.0.1:${server.address().port}`);
     await expect(page.getByText("Need to change something first?", { exact: true })).toBeVisible();
     assert.equal(await page.locator(".generate-change-options").getAttribute("open"), null);
-    const imageStage = page.getByRole("region", { name: "1. Reference image" });
-    const videoStage = page.getByRole("region", { name: "2. Video" });
+    const imageStage = page.getByRole("region", { name: "Reference image (optional)" });
+    const videoStage = page.getByRole("region", { name: "Video", exact: true });
+    await expect(imageStage).toBeHidden();
+    await expect(videoStage.getByText(/uploaded character photos will be placed in the scene's setting automatically/)).toBeVisible();
+    await expect(videoStage.locator(".take-review-result")).toHaveCount(0);
+    await expect(videoStage.getByText(/does not match|checks passed|match is uncertain/)).toHaveCount(0);
+    await expect(videoStage.getByRole("button", { name: "Retry video check" })).toHaveCount(0);
+    await expect(videoStage.getByRole("button", { name: "Use this video", exact: true })).toBeEnabled();
+    await page.getByText("Add a reference image (optional)", { exact: true }).click();
     assert.ok((await imageStage.boundingBox()).y < (await videoStage.boundingBox()).y);
     const bad = page.locator(".scene-reference-option").filter({ has: page.locator('img[src="/bad.jpg"]') });
     const good = page.locator(".scene-reference-option").filter({ has: page.locator('img[src="/good.jpg"]') });
@@ -106,9 +126,7 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
     assert.equal(selectRequests, 0);
     await imageStage.getByText("Saved image takes (1)", { exact: true }).click();
     await expect(bad).toBeHidden();
-    await videoStage.getByRole("button", { name: "Generate another video", exact: true }).click();
-    await expect(videoStage.getByRole("alert").filter({ hasText: "scene image first" })).toBeVisible();
-    assert.equal(submissions.length, 0, "Video cannot be queued before image approval");
+    assert.equal(submissions.length, 0, "Viewing a video never submits a render or review");
     await good.getByRole("button", { name: "Use this reference", exact: true }).click();
     await expect(page.getByText("Saving your selection…", { exact: true })).toBeVisible({ timeout: 350 });
     await expect(good.getByRole("alert").filter({ hasText: "reference selection could not be saved" })).toBeVisible();
@@ -138,16 +156,18 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
     await expect(bad).toBeHidden();
     await expect(good.getByRole("button", { name: "Using this reference" })).toHaveAttribute("aria-pressed", "true");
     await videoStage.getByRole("button", { name: "Generate another video", exact: true }).click();
-    await expect(page.getByRole("group", { name: "Keep or delete old video takes" })).toBeVisible();
-    await page.getByRole("button", { name: "Delete old videos & generate", exact: true }).click();
+    await expect(page.getByRole("group", { name: "Keep or delete old video takes" })).toHaveCount(0);
     await expect(page.getByText("Queueing the video…", { exact: true })).toBeVisible({ timeout: 350 });
     await expect(page.getByText(/Video queued using your selected/)).toBeVisible();
     assert.equal(submissions[1].kind, "video");
     for (const job of jobs) { job.status = "complete"; job.phase = "done"; }
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
     await expect(regenerate).toBeEnabled();
-    assert.deepEqual(deletions, ["bad-video"]);
-    assert.ok(actions.indexOf("deleteTake:bad-video") < actions.indexOf("submit:video"), "Storage cleanup precedes a paid replacement");
+    assert.deepEqual(deletions, [], "Old AI video verdicts neither block generation nor delete existing videos");
+    await videoStage.getByRole("button", { name: "Delete video", exact: true }).click();
+    await page.getByRole("group", { name: "Delete video confirmation" }).getByRole("button", { name: "Delete permanently", exact: true }).click();
+    await expect(videoStage.getByRole("button", { name: "Delete video", exact: true })).toHaveCount(0);
+    assert.deepEqual(deletions, ["bad-video"], "A video is removed only after explicit deletion");
     await imageStage.getByText("Saved image takes (1)", { exact: true }).click();
     await bad.getByRole("button", { name: "Delete image", exact: true }).click();
     await expect(page.getByRole("group", { name: "Delete image confirmation" })).toBeVisible();
@@ -180,6 +200,7 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
     delete state.scenes[0].selectedImageId; delete state.scenes[0].selectedVideoId; state.revision++;
     await page.reload();
     const skipTake = page.locator(".scene-reference-option");
+    await page.getByText("Add a reference image (optional)", { exact: true }).click();
     await skipTake.getByRole("button", { name: "Skip check and use this image", exact: true }).click();
     const selectionError = skipTake.getByRole("alert").filter({ hasText: "reference selection could not be saved" });
     await expect(selectionError).toBeVisible(); await expect(selectionError).toBeInViewport();
@@ -190,10 +211,21 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
     assert.equal(state.scenes[0].takes[0].continuity.status, "failed");
     assert.ok(state.scenes[0].takes[0].reviewOverride);
     await page.reload();
+    await page.getByText("Add a reference image (optional)", { exact: true }).click();
     await expect(skipTake.getByRole("button", { name: "Using this reference", exact: true })).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("button", { name: "Generate video", exact: true }).click();
     await expect(page.getByText(/Video queued using your selected/)).toBeVisible();
     assert.equal(submissions.at(-1).direct, false);
+    // An uploaded photo can generate video while generated-image takes remain unselected.
+    jobs.length = 0; stalePoll = false;
+    delete state.scenes[0].selectedImageId; state.revision++;
+    await page.reload();
+    await expect(page.getByText(/uploaded character photos will be placed in the scene's setting automatically/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Generate reference image", exact: true })).toBeHidden();
+    await page.getByRole("button", { name: "Generate video", exact: true }).click();
+    await expect(page.getByText("Video queued. Preparing the scene's setting from your character photos automatically.", { exact: true })).toBeVisible();
+    assert.equal(submissions.at(-1).kind, "video");
+    assert.equal(submissions.at(-1).direct, true);
     // A character written without an uploaded reference needs no image stage.
     jobs.length = 0; stalePoll = false;
     state = { ...state, revision: state.revision + 1, characters: [{ id: "writer", name: "Writer", appearance: "Dark hair and a blue shirt", locked: false }],
@@ -211,6 +243,24 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
     await expect(page.getByText(/Video queued directly from your scene/)).toBeVisible();
     assert.equal(submissions.at(-1).direct, true);
     assert.equal(submissions.at(-1).kind, "video");
+    // Stop must show the provider's actual state, including a failed first
+    // cancellation attempt, and enable generation only after confirmation.
+    const queuedVideo = jobs.at(-1);
+    queuedVideo.phase = "provider-queued";
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+    await expect(videoStage.getByRole("status").filter({ hasText: "Waiting for a GPU…" })).toBeVisible();
+    const submissionCountBeforeStop = submissions.length;
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Stopping video…", exact: true })).toBeDisabled({ timeout: 500 });
+    await expect(page.getByRole("button", { name: "Retry stop", exact: true })).toBeVisible();
+    await expect(videoStage.getByRole("status").filter({ hasText: "Stopping…" })).toBeVisible();
+    await expect(page.getByText("Generation stopped.", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Stopping video…", exact: true })).toBeDisabled();
+    await page.getByRole("button", { name: "Retry stop", exact: true }).click();
+    await expect(page.getByText("Generation stopped.", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+    await expect(generateDirect).toBeEnabled();
+    assert.equal(submissions.length, submissionCountBeforeStop, "Stopping never submits a replacement generation");
     // An old optional frame must not trap a writer in image-based generation.
     jobs.length = 0; stalePoll = false;
     state.scenes[0].takes = [{ ...take("old", "mismatch"), url: "/bad.jpg", sourceImageRequirements: "old scene" }];

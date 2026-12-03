@@ -80,6 +80,8 @@ class StudioError extends Error {
   const words = (prompt) => Number(prompt.match(/within about (\d+) words per scene/)[1]);
   assert.match(asked[0], /TOTAL spoken dialogue across ALL speakers/);
   const longBudget = words(asked[0]);
+  assert.match(asked[0], /Optionally give a scene "shots"/);
+  assert.match(asked[0], /CAN carry several speakers across its internal cuts/);
 
   asked = [];
   replies = [good];
@@ -94,11 +96,11 @@ class StudioError extends Error {
   script = await ai.generateFilmScript({ state: project, idea: "a caretaker" });
   // English may carry several speakers in one clip; the single-turn rule is not
   // imposed on it.
-  assert.match(asked[0], /CAN carry several speakers across its internal cuts/);
+  assert.match(asked[0], /Several speakers can converse in the same continuous camera view/);
   assert.doesNotMatch(asked[0], /One clip contains at most ONE speaking turn/);
-  // Multi-shot is offered as an option, not required.
-  assert.match(asked[0], /Optionally give a scene "shots"/);
-  assert.match(asked[0], /omit "shots" for a single continuous take/);
+  // Short clips keep one view; longer clips may opt into multi-shot direction.
+  assert.match(asked[0], /omit shots entirely/);
+  assert.doesNotMatch(asked[0], /Optionally give a scene "shots"/);
 
   // A narrator speaker is rejected, then the retry is accepted.
   asked = [];

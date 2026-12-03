@@ -127,7 +127,7 @@ function capabilities(language: FilmLanguage, seconds: number) {
     "Each clip has ONE mixed soundtrack. Separate dialogue, music and effects tracks do not exist.",
     language === "ur"
       ? "Urdu speech is synthesised from a fixed set of archetype voices and sent to a lip-sync pipeline, which drives ONE mouth for the length of that speech. An Urdu clip therefore carries exactly one speaking turn by one character, and cannot cut inside itself."
-      : "English speech is generated natively inside the clip. The user cannot choose a voice and it is not guaranteed identical between clips. One English clip CAN carry several speakers across its internal cuts.",
+      : `English speech is generated natively inside the clip. The user cannot choose a voice and it is not guaranteed identical between clips. ${seconds <= 5.05 ? "Several speakers can converse in the same continuous camera view; keep their mouths visible and the location unchanged." : "One English clip CAN carry several speakers across its internal cuts."}`,
     "Voice cloning does not exist. Reference portraits inform likeness but never guarantee it.",
     `A clip runs about ${seconds.toFixed(1)} seconds, and a scene becomes one clip. Write dialogue that fits inside that.`,
     "You cannot save, approve, generate media, or export. Describe proposals; the app performs actions.",
@@ -150,6 +150,7 @@ function scriptRules(language: FilmLanguage, seconds: number) {
     )} words per scene, leaving room for action and pauses. This budget is shared, not per line. Split a long exchange across scenes rather than writing one long speech.`,
     language === "ur"
       ? `Urdu clips are lip-synced from one supplied speech track, so give each scene AT MOST ONE dialogue line, spoken by one character. Put a reply in the next scene. Omit "shots" entirely.`
+      : seconds <= 5.05 ? "For this short clip, omit shots entirely. Use one continuous camera view, one location and one simple action. Dialogue is spoken on screen with the speaker's mouth visible; no insert shots, cutaways, transitions or changes of background."
       : `Optionally give a scene "shots": 2-${Math.min(MAX_BEATS, 4)} cuts inside that one clip, each with its own "visualAction" and the 1-based positions of the scene's dialogue lines it contains. Every line must be assigned to exactly one shot. Use shots when a scene genuinely benefits from a change of angle or a reply in a new framing; omit "shots" for a single continuous take.`,
     language === "ur"
       ? "Write every audience-facing value - title, premise, scene titles, visual action and dialogue - in Urdu script. Do not use Roman Urdu."
@@ -488,14 +489,15 @@ export function applyFilmScript(state: StudioState, script: FilmScript): string[
     state.archivedScenes = [...archived.values()];
     notices.push("The previous script and its takes are preserved. Undo rebuild restores it; timeline edits remain saved.");
   }
-state.title = script.title;
-      state.premise = script.premise;
-      if (script.world) state.world = script.world;
+  if (!state.title.trim() || state.title.trim().toLowerCase() === "untitled story")
+    state.title = script.title;
+  state.premise = script.premise;
+  if (script.world) state.world = script.world;
 
-      // Identity lives in the character id, never in the name. A regenerated
-      // script is matched back onto existing characters by name only where
-      // that name identifies exactly one of them; anything ambiguous keeps its
-      // own id and is reported rather than guessed at.
+  // Identity lives in the character id, never in the name. A regenerated
+  // script is matched back onto existing characters by name only where
+  // that name identifies exactly one of them; anything ambiguous keeps its
+  // own id and is reported rather than guessed at.
       const key = (name: string) => name.trim().toLowerCase();
       const occurrences = new Map<string, number>();
       for (const character of state.characters)

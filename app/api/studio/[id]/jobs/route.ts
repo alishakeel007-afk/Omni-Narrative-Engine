@@ -82,8 +82,10 @@ export async function POST(
       const { id: jobId, sceneId, threadId, kind, status, phase, text, error, result, dependsOnId, cancelRequested, createdAt } = job;
       return NextResponse.json({ job: { id: jobId, sceneId, threadId, kind, status, phase, text, error, result, dependsOnId, cancelRequested, createdAt } }, { status: 202 });
     }
-    await changeSceneJob(user.id, id, input.jobId, input.action);
-    return NextResponse.json({ ok: true });
+    const job = await changeSceneJob(user.id, id, input.jobId, input.action);
+    return NextResponse.json({ ok: true, job: job ? {
+      id: job.id, status: job.status, phase: job.phase, cancelRequested: job.cancelRequested, error: job.error,
+    } : undefined });
   } catch (error) {
     return failure(error);
   }

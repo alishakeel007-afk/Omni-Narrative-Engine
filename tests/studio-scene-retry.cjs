@@ -17,6 +17,7 @@ class StudioError extends Error {
   };
   let job, loseResponse = true, paidCalls = 0, directorCalls = 0, mediaCalls = 0;
   let pollFailure = false;
+  let simulateOpening = false, failAfterOpening = false, openingPreparations = 0;
   const requests = new Map(), calls = [], limits = [], published = [];
   const state = { title: "Film", characters: [], messages: [], scenes: [{ id: "scene", title: "The Fade", takes: [] }] };
   const ltx = loadTs("lib/studio/ltx.ts", {
@@ -77,6 +78,11 @@ class StudioError extends Error {
     "./media": {
       startMedia: async (_state, _workspace, _scene, _kind, _direct, options) => {
         mediaCalls++;
+        if (simulateOpening) {
+          const opening = options.preparedVideoImage || { id: `opening-${++openingPreparations}`, kind: "image", status: "complete", stored: true, url: "https://storage.example/opening.png", automaticVideoReference: true };
+          await options.onVideoImagePrepared(opening);
+          if (failAfterOpening) { failAfterOpening = false; throw new StudioError("Interrupted after preparing the opening image", 502); }
+        }
         return ltx.startLtxVideo({
           prompt: options.instructions || "The scene as written",
           identity: [], continuityKey: "key", seconds: 5, requestId: options.requestId,
@@ -163,12 +169,9 @@ class StudioError extends Error {
   // Once a provider ID exists, a polling failure resumes it without any POST.
   job = fresh({ phase: "poll", providerTake: { id: "take", provider: "modal-ltx", providerId: "accepted", kind: "video", status: "queued" } });
   pollFailure = true;
-  await run();
-  assert.equal(job.status, "failed");
   const submissions = calls.length;
-  await jobApi.changeSceneJob("owner", "workspace", job.id, "retry");
   await run();
-  assert.equal(job.status, "complete");
+  assert.equal(job.status, "complete", "A temporary status timeout reconnects to the same accepted render");
   assert.equal(calls.length, submissions);
   job = fresh();
   job.snapshot.plan = false;
@@ -176,5 +179,18 @@ class StudioError extends Error {
   await run();
   assert.equal(job.status, "complete");
   assert.equal(calls.at(-1).prompt, job.snapshot.instructions, "Scene-as-written jobs retain additional generation instructions");
+  simulateOpening = true; failAfterOpening = true;
+  job = fresh(); job.snapshot.plan = false;
+  const beforeOpeningRetry = paidCalls;
+  await run();
+  assert.equal(job.status, "needs_attention");
+  assert.equal(job.snapshot.preparedVideoImage.id, "opening-1", "The image is durable before video submission");
+  assert.equal(job.snapshot.ltxSubmission, undefined);
+  assert.equal(paidCalls, beforeOpeningRetry);
+  await jobApi.changeSceneJob("owner", "workspace", job.id, "retry");
+  await run();
+  assert.equal(job.status, "complete");
+  assert.equal(openingPreparations, 1, "Retry resumes the same scene-matched frame without another image generation");
+  assert.equal(paidCalls, beforeOpeningRetry + 1);
   console.log("PASS: lost submission response recovery, durable final input, legacy timeout retries, single billing, retry availability, and saved-render polling recovery.");
 })().catch((error) => { console.error(error); process.exitCode = 1; });

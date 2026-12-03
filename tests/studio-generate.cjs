@@ -387,7 +387,7 @@ function scene(overrides = {}) {
   assert.equal(response.status, 400);
   assert.match((await response.json()).error, /still needs a finished video: Doorway/);
 
-  // A failed appearance check is a gate, not a warning.
+  // Saved video-review failures do not gate assembly.
   saved = project({
     scenes: [
       scene({
@@ -402,8 +402,8 @@ function scene(overrides = {}) {
     ],
   });
   response = await assemble();
-  assert.equal(response.status, 400);
-  assert.match((await response.json()).error, /Doorway/);
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).state.step, "edit");
 
   // Over the export length, assembling is refused before any work is lost.
   saved = assembledLong;
@@ -452,7 +452,7 @@ function scene(overrides = {}) {
   assert.match(started.prompt, /I came back\./);
 
   console.log(
-    "PASS: assemble gates on finished scenes, appearance checks and the export length; Urdu is refused on the native path instead of generating the wrong speech.",
+    "PASS: assemble gates on finished scenes and export length, ignores saved video review failures, and refuses unsupported Urdu generation.",
   );
 })().catch((error) => {
   console.error(error);

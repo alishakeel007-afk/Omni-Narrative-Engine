@@ -9,6 +9,7 @@ import { reviewTake } from "./continuity";
 import { loadStudio, StudioError } from "./store";
 import { sceneImageRequirements, sceneRequirements } from "./identity";
 import { json, publishSceneTake, type JobSnapshot } from "./scene-jobs";
+import { SceneJobStopped, stopSceneProvider } from "./job-cancellation";
 import type { StudioTake } from "@/types/studio";
 import type { FilmSceneJob } from "@prisma/client";
 import { clipSeconds as resolveClipSeconds } from "@/lib/film/duration";
@@ -58,11 +59,10 @@ export async function acquireSceneJob(lane: "render" | "chat" = "render") {
       job = null;
       for (const candidate of candidates) {
         if (candidate.cancelRequested) {
-          await tx.filmSceneJob.update({
-            where: { id: candidate.id },
-            data: { status: "cancelled" },
-          });
-          continue;
+          // A queued local retry may already own a paid provider call. Claim
+          // it so runSceneJob can confirm remote cancellation, not just hide it.
+          job = candidate;
+          break;
         }
         if (candidate.dependsOnId) {
           const parent = await tx.filmSceneJob.findUnique({
@@ -222,10 +222,26 @@ export async function runSceneJob(
         owned = false;
         throw new StudioError("The job lease moved to another worker.", 409);
       }
+      if (data.status && data.status !== "cancelled") {
+        const current = await tx.filmSceneJob.findUnique({ where: { id: job.id } });
+        if (current?.status === "cancelled") { job = current; throw new SceneJobStopped(); }
+      }
       return tx.filmSceneJob.update({ where: { id: job.id }, data });
     }, { timeout: 30000, maxWait: 10000 });
+    if (job.status === "cancelled" && data.status !== "cancelled") throw new SceneJobStopped();
+  };
+  const checkStop = async () => {
+    const current = await prisma.filmSceneJob.findUnique({ where: { id: job.id } });
+    if (current) job = current;
+    if (job.status === "cancelled") throw new SceneJobStopped();
+    if (job.cancelRequested && await stopSceneProvider(job)) {
+      await update({ status: "cancelled", phase: "done", error: null,
+        ...(job.providerTake ? { providerTake: json(job.providerTake) } : {}) });
+      throw new SceneJobStopped();
+    }
   };
   try {
+    await checkStop();
     const resumeSubmission = !job.providerTake && canResumeLtxSubmission(job);
     if (job.phase === "submitting" && !job.providerTake && !resumeSubmission) {
       await update({
@@ -257,15 +273,12 @@ export async function runSceneJob(
         parentTakeId: parent?.id,
         sourceRequirements: snapshot.requirements,
       });
-      if (take.identity?.length && !take.continuity)
+      if (take.kind === "image" && take.identity?.length && !take.continuity)
         take.continuity = { status: "pending", method: "visual-review" };
       await update({ providerTake: json(take), phase: "poll", error: null });
     };
     if (resumeSubmission && snapshot.ltxSubmission) {
-      if (job.cancelRequested) {
-        await update({ status: "cancelled" });
-        return;
-      }
+      await checkStop();
       // The worker deduplicates request_id and rejects changed requirements.
       // A lost response therefore resumes the same render, even after restart.
       await saveSubmittedTake(await startLtxVideo(snapshot.ltxSubmission));
@@ -286,10 +299,7 @@ export async function runSceneJob(
         });
         return;
       }
-      if (job.cancelRequested) {
-        await update({ status: "cancelled" });
-        return;
-      }
+      await checkStop();
       if (job.kind === "chat") {
         const instructions = `${job.text}\nThis conversation targets scene ${scene.title}. Preserve these revision-thread requirements: ${JSON.stringify(snapshot.history)}${parent ? `\nParent take direction: ${parent.prompt}` : ""}`;
         const reply = await directorReply(
@@ -355,8 +365,7 @@ export async function runSceneJob(
         where: { id: job.id },
       });
       if (latest.cancelRequested) {
-        await update({ status: "cancelled" });
-        return;
+        await checkStop();
       }
       // A parent image is supplied as actual pixels, alongside cast references.
       let parentReferenceId: string | undefined;
@@ -412,9 +421,21 @@ export async function runSceneJob(
           instructions: [direction?.prompt, snapshot.instructions, direction && parent ? "Keep the parent reference's established scene and composition except for the requested changes." : ""].filter(Boolean).join("\n") || undefined,
           parentReferenceId,
           requestId: job.id,
+          preparedVideoImage: snapshot.preparedVideoImage,
+          onVideoImagePrepared: async (take) => {
+            snapshot.preparedVideoImage = take;
+            await update({ snapshot: json(snapshot) });
+            await checkStop();
+            while (!await publishSceneTake(job.userId, job.workspaceId, job.sceneId, take)) {
+              await owns();
+              await checkStop();
+              await pause(1500);
+            }
+          },
           onLtxSubmission: async (input) => {
             snapshot.ltxSubmission = input;
             await update({ snapshot: json(snapshot) });
+            await checkStop();
           },
         },
       );
@@ -423,11 +444,25 @@ export async function runSceneJob(
     let take = job.providerTake as unknown as StudioTake | null;
     if (!take)
       throw new StudioError("This job has no saved provider response.");
+    if (take.kind === "video") delete take.continuity;
     // Resume the accepted provider ID. Never resubmit a render during recovery.
     while (take.status !== "complete") {
       await owns();
+      await checkStop();
       if (take.provider === "qwen") await pollQwenImage(job.workspaceId, take);
-      else if (take.provider === "modal-ltx") await pollLtxVideo(job.workspaceId, job.sceneId, take);
+      else if (take.provider === "modal-ltx") {
+        try { await pollLtxVideo(job.workspaceId, job.sceneId, take); }
+        catch (cause) {
+          const status = cause instanceof StudioError ? cause.status : 0;
+          if ([502, 503, 504].includes(status) || (cause instanceof Error && ["TimeoutError", "AbortError", "TypeError"].includes(cause.name))) {
+            await update({ error: "The video status service is temporarily unavailable. Reconnecting to the same render; Stop remains available." });
+            await checkStop();
+            await pause(5000);
+            continue;
+          }
+          throw cause;
+        }
+      }
       else {
         const detail = await magicHour(
           `/${take.kind === "image" ? "image" : "video"}-projects/${encodeURIComponent(take.providerId)}`,
@@ -436,7 +471,11 @@ export async function runSceneJob(
         take.url =
           detail.downloads?.[0]?.url || detail.files?.[0]?.url || take.url;
       }
-      await update({ providerTake: json(take) });
+      await update({ providerTake: json(take), error: null, ...(take.provider === "modal-ltx" ? { phase: take.status === "queued" ? "provider-queued" : "poll" } : {}) });
+      if (take.status === "cancelled") {
+        await update({ status: "cancelled", phase: "done", error: null });
+        return;
+      }
       if (["error", "failed", "cancelled"].includes(take.status))
         throw new StudioError(
           "The provider could not finish this take. Create a revised generation.",
@@ -445,11 +484,12 @@ export async function runSceneJob(
     }
     if (!take.url)
       throw new StudioError("The provider finished without a media URL.");
+    await checkStop();
     if (!take.stored) {
       await archiveTake(job.workspaceId, job.sceneId, take);
-      await update({ providerTake: json(take), phase: "review" });
+      await update({ providerTake: json(take), phase: take.kind === "image" ? "review" : "publish" });
     }
-    if (take.identity?.length && take.continuity?.status === "pending") {
+    if (take.kind === "image" && take.identity?.length && take.continuity?.status === "pending") {
       try {
         take.continuity = await reviewTake(job.workspaceId, take, scene);
       } catch (error) {
@@ -462,9 +502,10 @@ export async function runSceneJob(
               : "Appearance check failed. Review this take before selecting it.",
         };
       }
-      await update({ providerTake: json(take), phase: "publish" });
     }
+    await update({ providerTake: json(take), phase: "publish" });
     for (;;) {
+      await checkStop();
       const current = await loadStudio(job.userId, job.workspaceId);
       const currentScene = current.state.scenes.find(
         (scene) => scene.id === job.sceneId,
@@ -495,8 +536,17 @@ export async function runSceneJob(
         : null,
     });
   } catch (error) {
+    if (error instanceof SceneJobStopped) return;
     if (owned) {
       try {
+        const current = await prisma.filmSceneJob.findUnique({ where: { id: job.id } });
+        if (current?.status === "cancelled") { job = current; return; }
+        if (current?.cancelRequested) {
+          job = current;
+          await update({ error: "Stop could not be confirmed with the provider. Retrying Stop automatically; you can also retry Stop on the site." });
+          await pause(2000);
+          return;
+        }
         const rejected =
           job.phase === "submitting" &&
           error instanceof StudioError &&
@@ -542,9 +592,15 @@ export async function startSceneWorker() {
         if (job) await runSceneJob(job);
         else await pause(1500);
       } catch (error) {
+        const detail =
+          error instanceof Error
+            ? `${error.name}: ${error.message}`
+            : JSON.stringify(error);
         console.error(
           "Scene worker queue request failed. Check database connectivity and migrations.",
-          typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : "unknown",
+          typeof (error as { code?: unknown })?.code === "string"
+            ? (error as { code: string }).code
+            : detail,
         );
         await pause(10000);
       }
