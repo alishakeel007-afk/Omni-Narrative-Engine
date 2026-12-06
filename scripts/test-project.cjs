@@ -18,7 +18,7 @@ for (const file of [casesPath, workerPath]) {
 const jobs = [
   { id: "numbered-cases", group: "Numbered unit / API integration / business cases", bin: process.execPath, args: ["tests/project-cases.cjs", "--json", relative(casesPath)] },
   ...SUITES.map(file => ({ id: path.basename(file, ".cjs"), group: "Regression suite (isolated services)", bin: process.execPath, args: [file] })),
-  ...["character-details", "reference", "dialogue", "controls"].map(name => ({ id: `browser-${name}`, group: "Browser integration (React + fixture APIs)", bin: process.execPath, args: [`tests/studio-${name}-browser.cjs`], timeout: 240000 })),
+  ...["character-panel", "storyboard-panel", "shot-video-panel", "edit-stage"].map(name => ({ id: `browser-${name}`, group: "Browser integration (React + fixture APIs)", bin: process.execPath, args: [`tests/${name}-browser.cjs`], timeout: 240000 })),
   { id: "worker-contracts", group: "Python worker contracts (CPU / mock inference)", bin: python, args: ["scripts/test-worker-report.py", relative(workerPath)], timeout: 120000 },
   { id: "typescript", group: "Static verification", bin: process.execPath, args: ["node_modules/typescript/bin/tsc", "--noEmit", "--incremental", "false"], timeout: 120000 },
   { id: "worker-build", group: "Build verification (worker bundle)", bin: process.execPath, args: ["scripts/studio-worker.cjs", "--build"], timeout: 120000 },

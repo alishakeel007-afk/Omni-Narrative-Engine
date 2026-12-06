@@ -53,9 +53,11 @@ function linesFor(scene: StudioScene, ids: string[] | undefined) {
  */
 export function resolveBeats(
   scene: StudioScene,
-  language: FilmLanguage,
-  clipSeconds: number,
+  languageOrSeconds: FilmLanguage | number,
+  seconds?: number,
 ): ResolvedBeat[] {
+  const language = typeof languageOrSeconds === "number" ? "en" : languageOrSeconds;
+  const clipSeconds = typeof languageOrSeconds === "number" ? languageOrSeconds : seconds!;
   const beats = scene.beats?.length
     ? scene.beats
     : [{ id: scene.id, visualAction: scene.visualAction ?? scene.description ?? "", dialogueIds: undefined }];
@@ -137,9 +139,9 @@ function audioDirection(
 
 export type FilmPromptInput = {
   imageConditioned?: boolean;
-  state: Pick<StudioState, "world" | "visualStyle" | "characters"> & CreativeContextState & Partial<Pick<StudioState, "scenes">>;
+  state: Pick<StudioState, "world" | "visualStyle" | "characters"> & CreativeContextState & Partial<Pick<StudioState, "scenes" | "language">>;
   scene: StudioScene;
-  language: FilmLanguage;
+  language?: FilmLanguage;
   /** The length actually being requested, already snapped to the frame grid. */
   clipSeconds: number;
   /** True on the Urdu path, where speech is sent to the worker as audio. */
@@ -151,7 +153,7 @@ export type FilmPromptInput = {
 export function buildFilmPrompt({
   state,
   scene,
-  language,
+  language = state.language ?? "en",
   clipSeconds,
   suppliedSpeech = false,
   instructions,
@@ -166,7 +168,7 @@ export function buildFilmPrompt({
   const noMusic = /^(?:no\s+(?:background\s+)?(?:music|score)|none|silent|silence)\b/i.test(scene.direction?.music?.trim() ?? "");
 
   const header = multiShot
-    ? `This is one ${length}-second scene at 24 frames per second, with ${beats.length} connected shots in chronological order.`
+    ? `This is one ${length}-second scene at 24 frames per second, with ${beats.length} connected shots in chronological order. Render one source video, not separate clips.`
     : `This is ONE continuous ${length}-second take at 24 frames per second, with no cuts.`;
 
   const body = beats

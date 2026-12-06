@@ -1,0 +1,1 @@
+module.exports={status:'ready',models_cached:true,native_audio:true,generation_workflow:'distilled',transformer:'distilled',active_character_lora:false,frame_rate:24,frame_step:8,max_video_frames:481};

@@ -1,0 +1,65 @@
+const assert = require("node:assert/strict");
+const { loadTs } = require("../scripts/test-studio.cjs");
+const { prepareMissingShotPlans } = loadTs("lib/film/planned-shots.ts");
+const scene = (id, text = "Hello") => ({ id, title: id, description: "A person opens a door", characterIds: ["c"], dialogues: [{ id: `${id}-line`, character: "Ada", text }], takes: [] });
+const existing = scene("existing");
+existing.plannedShots = [{ id: "edited", sceneId: "existing", visualAction: "User authored", dialogueIds: ["existing-line"], characterIds: ["c"], expectedSeconds: 5, camera: "", wardrobe: {}, referenceIds: [] }];
+const legacy = scene("legacy");
+legacy.beats = [{ id: "legacy-cut", visualAction: "Old cut", dialogueIds: ["legacy-line"] }];
+const tooLong = scene("long", "word ".repeat(100));
+const unknown = scene("unknown"); unknown.dialogues[0].character = "Other";
+const state = { characters: [{ id: "c", name: "Ada" }], scenes: [existing, legacy, tooLong, unknown] };
+const result = prepareMissingShotPlans(state, [5]);
+assert.equal(result.prepared.length, 1);
+assert.equal(result.skipped.length, 2);
+assert.equal(existing.plannedShots[0].id, "edited");
+assert.equal(legacy.plannedShots[0].visualAction, legacy.description);
+assert.deepEqual(legacy.plannedShots[0].dialogueIds, ["legacy-line"]);
+const firstId = legacy.plannedShots[0].id;
+assert.equal(prepareMissingShotPlans(state, [5]).prepared.length, 0);
+assert.equal(legacy.plannedShots[0].id, firstId);
+assert.equal(tooLong.plannedShots, undefined);
+assert.equal(unknown.plannedShots, undefined);
+const reordered = scene("ordered");
+reordered.dialogues.push({ id: "ordered-line-2", character: "Ada", text: "Goodbye" });
+reordered.beats = [{ id: "b1", visualAction: "Second", dialogueIds: ["ordered-line-2"] }, { id: "b2", visualAction: "First", dialogueIds: ["ordered-line"] }];
+prepareMissingShotPlans({ characters: state.characters, scenes: [reordered] }, [5], undefined, true);
+assert.deepEqual(reordered.plannedShots.flatMap(shot => shot.dialogueIds), ["ordered-line", "ordered-line-2"]);
+const duplicate = scene("duplicate"); duplicate.dialogues.push({ id: "duplicate-line-2", character: "Ada", text: "Goodbye" });
+duplicate.beats = [{ id: "b1", visualAction: "Close up of Ada opening the door", dialogueIds: ["duplicate-line"] }, { id: "b2", visualAction: "Close up of Ada opening the door", dialogueIds: ["duplicate-line-2"] }];
+prepareMissingShotPlans({ characters: state.characters, scenes: [duplicate] }, [5], undefined, true);
+assert.equal(duplicate.plannedShots.length, 1); assert.equal(duplicate.plannedShots[0].camera.toLowerCase(), "close up");
+assert.deepEqual(duplicate.plannedShots[0].dialogueIds, ["duplicate-line", "duplicate-line-2"]);
+const timed = scene("timed"); timed.dialogues.push({ id: "timed-line-2", character: "Ada", text: "Goodbye" });
+timed.beats = [{ id: "b1", visualAction: "Ada opens the door", dialogueIds: ["timed-line"], durationSeconds: 2, durationRationale: "Brief greeting" }, { id: "b2", visualAction: "Ada opens the door", dialogueIds: ["timed-line-2"], durationSeconds: 3, durationRationale: "Reaction" }];
+prepareMissingShotPlans({ characters: state.characters, scenes: [timed] }, [5], undefined, true);
+assert.deepEqual(timed.plannedShots.map(shot => shot.expectedSeconds), [2, 3]);
+assert.deepEqual(timed.plannedShots.map(shot => shot.durationRationale), ["Brief greeting", "Reaction"]);
+console.log("PASS: missing shot plans preserve existing work, dialogue, legacy cuts, and safe retry behavior.");
+
+class StudioError extends Error {}
+const { normalizeStudioState } = loadTs("types/studio.ts");
+const { applyFilmScript, filmScriptSchema } = loadTs("lib/film/ai.ts", {
+  "@/lib/studio/ai": { askModel: async () => ({}) },
+  "@/lib/studio/store": { StudioError },
+});
+const modelScript = filmScriptSchema.parse({ title: "Signal from Tomorrow", premise: "A distant signal arrives", world: "Orbit", characters: [], scenes: [{ title: "Signal", visualAction: "A light flashes", direction: { camera: "Wide shot", lighting: "Low-key" }, characters: [], dialogues: [] }] });
+const makeState = title => normalizeStudioState({ title, premise: "An engineer hears a distant signal", scenes: [], characters: [], messages: [], timeline: [], edits: {} });
+const fresh = makeState("Untitled story");
+applyFilmScript(fresh, modelScript);
+assert.equal(fresh.title, "Signal from Tomorrow");
+assert.equal(fresh.scenes[0].plannedShots.length, 1);
+assert.equal(fresh.scenes[0].plannedShots[0].camera, "Wide shot");
+assert.equal(fresh.scenes[0].direction.lighting, "Low-key");
+assert.match(fresh.scenes[0].plannedShots[0].requirementsRevision, /^v1:/);
+const timedScript = filmScriptSchema.parse({ ...modelScript, scenes: [{ ...modelScript.scenes[0], shots: [{ visualAction: "A light flashes", lines: [], durationSeconds: 2, durationRationale: "A brief signal" }, { visualAction: "The room settles", lines: [], durationSeconds: 7, durationRationale: "Time for a reaction" }] }] });
+const timedState = makeState("Untitled story"); applyFilmScript(timedState, timedScript);
+assert.deepEqual(timedState.scenes[0].plannedShots.map(shot => shot.expectedSeconds), [2, 7]);
+assert.deepEqual(timedState.scenes[0].plannedShots.map(shot => shot.durationRationale), ["A brief signal", "Time for a reaction"]);
+const authored = makeState("My Film"); applyFilmScript(authored, modelScript); assert.equal(authored.title, "My Film");
+const fallback = makeState("Untitled story"); applyFilmScript(fallback, { ...modelScript, title: "" }); assert.equal(fallback.title, "Signal");
+console.log("PASS: generated titles, user titles, fallback titles and persisted initial plans.");
+const castScene={id:'cast',title:'Shop',description:'Adam enters',visualAction:'Adam enters',characterIds:['a','v'],dialogues:[],takes:[],beats:[{id:'one',visualAction:'Adam enters the antique shop',dialogueIds:[]},{id:'two',visualAction:'Close-up of the old key',dialogueIds:[]}]};
+prepareMissingShotPlans({characters:[{id:'a',name:'Adam'},{id:'v',name:'Victor'}],scenes:[castScene]},[5],undefined,true);assert.deepEqual(castScene.plannedShots[0].characterIds,['a']);assert.equal(castScene.plannedShots[0].camera,'Medium shot');assert.deepEqual(castScene.plannedShots[1].characterIds,[]);assert.match(castScene.plannedShots[1].camera,/close-up/i);
+const generatedDetails=filmScriptSchema.parse({...modelScript,title:'A young traveler enters a mysterious antique',premise:'A young traveler enters a mysterious antique shop.',characters:[{name:'Ada',appearance:'Brown hair and a scar',wardrobeDefault:'Green coat',motivation:'Find her brother',narrativeRole:'Traveler'}],scenes:[{title:'The Antique Shop',visualAction:'Ada enters the shop and finds a letter.',characters:['Ada'],dialogues:[]}]});const detailState=normalizeStudioState({title:'Untitled story',premise:'A young traveler enters a mysterious antique shop.',characters:[{id:'ada',name:'Ada',appearance:'',locked:false,origin:'user',relationships:'Victor is her brother'}],scenes:[],messages:[],timeline:[],edits:{}});applyFilmScript(detailState,generatedDetails);assert.equal(detailState.title,'The Antique Shop');assert.equal(detailState.characters[0].motivation,'Find her brother');assert.equal(detailState.characters[0].relationships,'Victor is her brother');assert.equal(detailState.characters[0].wardrobeDefault,'Green coat');assert.match(detailState.premise,/finds a letter/);
+const offscreenScene={id:'off',title:'Shop',description:'Adam enters',visualAction:'Adam enters',characterIds:['a','v'],dialogues:[],takes:[],beats:[{id:'one',visualAction:'Adam enters while Victor speaks off-screen',dialogueIds:[]}]};prepareMissingShotPlans({characters:[{id:'a',name:'Adam'},{id:'v',name:'Victor'}],scenes:[offscreenScene]},[5],undefined,true);assert.deepEqual(offscreenScene.plannedShots[0].characterIds,['a']);

@@ -60,7 +60,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   assert.match(result.error, /cleanup did not finish/); assert.ok(result.state.takeDeletions[0].pending); assert.equal(result.state.scenes[0].takes.length, 0);
   storageFailure = false; result = await remove(); assert.equal(result.error, undefined); assert.equal(result.state.takeDeletions[0].pending, undefined);
   reset(video); workerFailure = true; result = await remove("video"); assert.match(result.error, /cleanup did not finish/);
-  assert.deepEqual(workerCalls[0], ["/jobs/provider-video/file", undefined, "DELETE"]);
+  assert.deepEqual(workerCalls[0], ["/jobs/provider-video/file", undefined, undefined, "DELETE"]);
   workerFailure = false; result = await remove("video"); assert.equal(result.error, undefined); assert.equal(workerCalls.length, 2);
   reset();
   let queued = 0, stale = false;
@@ -78,7 +78,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   await assert.rejects(() => queue.changeSceneJob("owner", "project", "stopped", "retry"), /uses deleted media/, "Retry cannot re-archive a deliberately deleted source");
   // Confirm the actual HTTP storage helper deletes object bytes via the Storage API.
   const requests = [];
-  const storage = loadTs("lib/supabase-storage.ts", { process: { env: { NEXT_PUBLIC_SUPABASE_URL: env.NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: "test-only" } }, fetch: async (...args) => { requests.push(args); return new Response("[]"); } });
+  const storage = loadTs("lib/supabase-storage.ts", { "@/lib/studio/store":{StudioError}, process: { env: { NEXT_PUBLIC_SUPABASE_URL: env.NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY: "test-only" } }, fetch: async (...args) => { requests.push(args); return new Response("[]"); } });
   await storage.deleteFromSupabaseStorage({ bucket: "generated-images", path: "studio/project/cloudflare/image.png" });
   assert.equal(requests[0][0], "https://demo.supabase.co/storage/v1/object/generated-images"); assert.equal(requests[0][1].method, "DELETE"); assert.deepEqual(JSON.parse(requests[0][1].body), { prefixes: ["studio/project/cloudflare/image.png"] });
   console.log("PASS: owned take deletion, exact storage scope, active-generation/edit/export guards, retryable cleanup, idempotence, concurrent-edit preservation, Undo/late-publication protection and native-worker artifact removal. No real media deleted.");

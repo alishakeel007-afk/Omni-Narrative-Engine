@@ -11,14 +11,9 @@ const {sceneGeneration} = loadTs('lib/film/generate.ts');
 function checkOrderedFill(state) {
   const progress = filmProgress(state);
   const weights = [0.15, 0.3, 0.35, 0.2];
-  progress.steps.forEach((step, index) => {
-    assert.ok(step.fillFraction >= 0 && step.fillFraction <= 1);
-    if (step.fillFraction > 1e-9)
-      for (const earlier of progress.steps.slice(0, index))
-        assert.ok(earlier.fillFraction >= 1 - 1e-9, 'A later number only fills after every earlier number is full');
-  });
-  const filled = progress.steps.reduce((sum, step, index) => sum + step.fillFraction * weights[index], 0) * 100;
-  assert.ok(Math.abs(filled - progress.percent) < 0.051, 'The numbered fill agrees with overall progress');
+  progress.steps.forEach(step => assert.ok(step.fraction >= 0 && step.fraction <= 1));
+  const filled = progress.steps.reduce((sum, step, index) => sum + step.fraction * weights[index], 0) * 100;
+  assert.ok(Math.abs(Math.round(filled) - progress.percent) < 0.051, 'The numbered fill agrees with overall progress');
 }
 
 let state = normalizeStudioState({});
@@ -45,19 +40,25 @@ assert.ok(filmProgress(state).steps.find(step=>step.id==='generate').invalidated
 assert.ok(filmProgress(state).steps.find(step=>step.id==='edit').invalidated,'Timeline sources are checked against live scene requirements');
 checkOrderedFill(state);
 
+const shot = {id:'shot-1',sceneId:'s1',visualAction:'A character opens a window.',dialogueIds:[],characterIds:[],expectedSeconds:5,camera:'',wardrobe:{},referenceIds:[]};
+const shotKey=JSON.stringify(['s1','shot-1']);
+const shotState={...state,scenes:[{...scene,plannedShots:[shot]}],selectedShotVideos:{[shotKey]:'shot-take'},shotVideoTakes:[{id:'shot-take',sceneId:'s1',shotId:'shot-1',status:'complete',requirementsCurrent:true}]};
+assert.equal(filmProgress(shotState).steps.find(step=>step.id==='generate').fraction,1,'Current selected independent shot videos complete the Generate stage');
+assert.equal(filmProgress({...shotState,shotVideoTakes:[{...shotState.shotVideoTakes[0],requirementsCurrent:false}]}).steps.find(step=>step.id==='generate').fraction,0,'Stale shot videos do not count as complete');
+
 state.characters=[{id:'c1',name:'Mira',appearance:'Adult, short dark curls, small eyebrow scar.',locked:true,referenceId:'r1'}];
 scene.characterIds=['c1'];
 const identity=state.characters[0].appearance;
-const prompt=buildFilmPrompt({state,scene,language:'en',clipSeconds:5.04});
+const prompt=buildFilmPrompt({state,scene,clipSeconds:5.04});
 assert.match(prompt,/yellow raincoat/);
 assert.match(prompt,/THIS scene only/);
 assert.match(scenePrompt(state,'s1').prompt,/yellow raincoat/,'The intermediate image receives wardrobe cues as well as the video');
 assert.equal(state.characters[0].appearance,identity,'A scene outfit cannot rewrite locked identity');
 const other={...scene,id:'s2',direction:{}};
-assert.doesNotMatch(buildFilmPrompt({state,scene:other,language:'en',clipSeconds:5.04}),/yellow raincoat/);
+assert.doesNotMatch(buildFilmPrompt({state,scene:other,clipSeconds:5.04}),/yellow raincoat/);
 // Background people and expressions reach both the image and the video prompt.
 scene.direction={...scene.direction,background:'Two students studying in the corner',expression:{c1:'Nervous, avoiding eye contact',ghost:'Should never appear'}};
-for(const text of [buildFilmPrompt({state,scene,language:'en',clipSeconds:5.04}),scenePrompt(state,'s1').prompt]){
+for(const text of [buildFilmPrompt({state,scene,clipSeconds:5.04}),scenePrompt(state,'s1').prompt]){
   assert.match(text,/Background \(silent extras only, never named characters, never speaking\): Two students studying in the corner/);
   assert.match(text,/Expressions and body language in THIS scene: Mira: Nervous, avoiding eye contact/);
   assert.doesNotMatch(text,/Should never appear/,'An expression for someone not cast is dropped');

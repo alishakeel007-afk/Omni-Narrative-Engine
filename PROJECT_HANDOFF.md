@@ -1,5 +1,8 @@
 # Omni-Narrative Engine — current version handoff
 
+This is the historical handoff for `main-with-new-ui-landing-ltx`. For the merged
+application, use [FINAL_BRANCH_INTEGRATION.md](docs/FINAL_BRANCH_INTEGRATION.md).
+
 Audited against executable code and the configured database on 28 October 2026.
 This document describes the working tree, including uncommitted changes.
 Provider integration, deployment readiness and observed output quality are separate

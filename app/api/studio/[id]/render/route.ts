@@ -7,6 +7,8 @@ import { sceneSetContinuityProblem } from "@/lib/studio/identity";
 import { exportProblem, markStaleClips, renderClips } from "@/lib/film/edit";
 import { exportSignature } from "@/lib/film/export-state";
 import { ltxRequest, exportSourceUrl, saveLtxArtifact } from "@/lib/studio/ltx";
+import { shotVideoCurrent } from "@/lib/studio/shot-video-state";
+import { verifyShotVideoAsset } from "@/lib/studio/shot-video-asset";
 import type { StudioState, StudioRenderJob } from "@/types/studio";
 
 export const runtime = "nodejs";
@@ -113,8 +115,14 @@ export async function POST(req: Request, context: Context) {
     // user cannot see in the editor is worse than making them relink first.
     const stale = exportProblem(loaded.state, timeline);
     if (stale) throw new StudioError(stale);
+    const verifiedShotTakes = new Set<string>();
+    for (const clip of timeline.filter(item => item.shotId)) {
+      const take = loaded.state.shotVideoTakes?.find(item => item.id === clip.sourceTakeId && item.sceneId === clip.sceneId && item.shotId === clip.shotId);
+      if (!take || !shotVideoCurrent(loaded.state, take)) throw new StudioError("A shot video is stale or unavailable. Review the shot before exporting.", 409);
+      if (!verifiedShotTakes.has(take.id)) { await verifyShotVideoAsset(loaded.project.id, take); verifiedShotTakes.add(take.id); }
+    }
     const appearance = sceneSetContinuityProblem(loaded.state, [
-      ...new Set(timeline.map((clip) => clip.sceneId)),
+      ...new Set(timeline.filter(clip => !clip.shotId).map((clip) => clip.sceneId)),
     ]);
     if (appearance) throw new StudioError(appearance);
     const clips = renderClips(loaded.state, timeline);

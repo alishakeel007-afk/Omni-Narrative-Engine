@@ -17,18 +17,22 @@ from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+CHARACTER_DEPLOYMENT = os.getenv("LTX_CHARACTER_DEPLOYMENT", "0") == "1"
 MODEL_FILES = [
-    "diffusion_models/ltx-2.5-22b-dev-transformer-bf16.safetensors",
+    "diffusion_models/ltx-2.5-22b-dev-transformer-bf16.safetensors" if CHARACTER_DEPLOYMENT else "diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors",
     "text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors",
     "vae/ltx-2.5-video-vae-conv-bf16.safetensors",
     "vae/ltx-2.5-audio-vae-bf16.safetensors",
     "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
-    "loras/ltx-2.5-22b-distilled-lora-450-bf16.safetensors",
+    *(["loras/ltx-2.5-22b-distilled-lora-450-bf16.safetensors"] if CHARACTER_DEPLOYMENT else []),
 ]
 
-# Both paths use the Dev transformer; the official distilled LoRA is applied
-# only for their second-stage spatial refinement.
-AUDIO_MODEL_FILES = []
+# The separate character endpoint uses Dev plus its published identity adapter.
+# Standard generation never loads that adapter or changes the visible cast.
+AUDIO_MODEL_FILES = [] if CHARACTER_DEPLOYMENT else [
+    "diffusion_models/ltx-2.5-22b-dev-transformer-bf16.safetensors",
+    "loras/ltx-2.5-22b-distilled-lora-450-bf16.safetensors",
+]
 CHARACTER_NAME = os.getenv("LTX_CHARACTER_NAME", "nadeem").strip().lower()
 CHARACTER_LORA_PATH = Path(os.getenv(
     "LTX_CHARACTER_LORA_PATH",
@@ -407,23 +411,30 @@ def create_api(jobs, artifacts, models, worker, exporter):
     @web.get("/health")
     def health():
         models.reload()
-        audio_ready = Path("/models/ltx25/audio-ready").exists()
-        character_ready = CHARACTER_LORA_PATH.is_file()
+        audio_ready = os.getenv("LTX_DISTILLED_ONLY") != "1" and Path("/models/ltx25/audio-ready").exists()
+        character_ready = CHARACTER_DEPLOYMENT and CHARACTER_LORA_PATH.is_file()
         modes = ["text-to-video", "image-to-video"]
         if audio_ready:
             modes.append("audio-to-video")
         return {
             "status": "ready",
-            "models_cached": Path("/models/ltx25/ready").exists(),
+            "models_cached": Path("/models/ltx25/ready").exists() and (not CHARACTER_DEPLOYMENT or character_ready),
             "audio_models_cached": audio_ready,
             "character_lora_cached": character_ready,
-            "character_name": CHARACTER_NAME,
-            "character_lora_path": str(CHARACTER_LORA_PATH),
-            "transformer": "dev",
+            "generation_workflow": "dev-character" if CHARACTER_DEPLOYMENT else "distilled",
+            "transformer": "dev" if CHARACTER_DEPLOYMENT else "distilled",
+            "active_character_lora": CHARACTER_DEPLOYMENT,
+            **({
+                "character_name": CHARACTER_NAME,
+                "trained_character_id": os.getenv("LTX_TRAINED_CHARACTER_ID", CHARACTER_NAME),
+                "character_artifact_id": os.getenv("LTX_CHARACTER_ARTIFACT_ID"),
+                "character_artifact_version": os.getenv("LTX_CHARACTER_ARTIFACT_VERSION"),
+                "refinement": "dev-character-distilled-lora-x2",
+            } if CHARACTER_DEPLOYMENT else {}),
             "modes": modes,
             "native_audio": True,
             "scripted_speech": True,
-            "audio_conditioned_speech": True,
+            "audio_conditioned_speech": audio_ready,
             "speech_languages": ["en", "ur"],
             "artifact_deletion": True,
             "max_audio_seconds": MAX_AUDIO_SECONDS,
@@ -438,10 +449,12 @@ def create_api(jobs, artifacts, models, worker, exporter):
 
     @web.post("/jobs", status_code=202)
     def video(payload: VideoRequest):
+        if os.getenv("LTX_DISTILLED_ONLY") == "1" and (payload.audio_url or payload.speech_mode == "condition"):
+            raise HTTPException(422, "This deployment is Distilled-only; supplied-audio Dev generation is disabled.")
         models.reload()
         if not Path("/models/ltx25/ready").exists():
             raise HTTPException(503, "Model cache is not prepared yet.")
-        if not CHARACTER_LORA_PATH.is_file():
+        if CHARACTER_DEPLOYMENT and not CHARACTER_LORA_PATH.is_file():
             raise HTTPException(
                 503,
                 f"The published {CHARACTER_NAME} character LoRA is not available yet.",

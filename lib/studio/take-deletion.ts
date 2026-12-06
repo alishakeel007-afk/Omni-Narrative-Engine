@@ -67,7 +67,7 @@ export async function deleteSceneTake(userId: string, workspaceId: string, scene
     const object = takeStorageObject(workspaceId, reserved.take);
     if (object) await deleteFromSupabaseStorage({ ...object, allowNotFound: true });
     if (reserved.take.provider === "modal-ltx")
-      await ltxRequest(`/jobs/${encodeURIComponent(reserved.take.providerId)}/file`, undefined, "DELETE");
+      await ltxRequest(`/jobs/${encodeURIComponent(reserved.take.providerId)}/file`, undefined, reserved.take.generationRoute, "DELETE");
   } catch {
     cleanupError = "The take is hidden, but storage cleanup did not finish. Retry deletion to free its remaining storage. No new generation was started.";
   }

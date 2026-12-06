@@ -165,6 +165,10 @@ async function testDirector() {
   let user = { id: "owner" };
   let saved = structuredClone(state);
   let failImage = true;
+  let failPortraitStorage = false;
+  let failPreflight = false;
+  let verifiedPortraits = 0;
+  const retainedPortraits = new Map();
   let starts = 0;
   const nextResponse = {
     NextResponse: {
@@ -194,6 +198,21 @@ async function testDirector() {
     "next/server": nextResponse,
     "@/lib/supabase/server": auth,
     "@/lib/studio/store": store,
+    "@/lib/supabase-storage": { assertGeneratedMediaStorage: async () => { if (failPreflight) throw new StudioError("Storage unavailable.", 503); } },
+    "@/lib/studio/image-backend": { imageBackend: () => ({ cloudflare: true }) },
+    "@/lib/studio/storyboard-spool": {
+      assertStoryboardSpoolCapacity: async () => {},
+      hasRetainedStoryboard: async (workspace, job, request) => retainedPortraits.has(JSON.stringify([workspace, job, request])),
+      inspectPortraitRetention: async (workspace, job, request) => retainedPortraits.get(JSON.stringify([workspace, job, request])) || null,
+      RecoverySpoolError: class RecoverySpoolError extends Error {},
+      markStoryboardPublished: async () => {},
+    },
+    "@/lib/studio/cloudflare": { archiveRetainedCloudflareImage: async (workspace, job, request) => {
+      const image = retainedPortraits.get(JSON.stringify([workspace, job, request]));
+      if (!image) throw new StudioError("No retained image", 409);
+      return image;
+    } },
+    "@/lib/studio/portrait-asset": { readOwnedPortrait: async () => { verifiedPortraits++; return { bytes: Buffer.alloc(40), mimeType: "image/png" }; } },
     // Only DELETE queries the database; these assertions never reach it.
     "@/lib/prisma": {},
     "@/lib/studio/ai": {
@@ -207,7 +226,7 @@ async function testDirector() {
       }),
     },
     "@/lib/studio/media": {
-      startChatImage: async (_, input) => {
+      startChatImage: async (_, input, name, recovery) => {
         starts++;
         assert.ok(
           saved.operation,
@@ -220,6 +239,10 @@ async function testDirector() {
         assert.equal(input.referenceIds[0], "ref-replacement");
         if (failImage)
           throw new StudioError("Magic Hour has insufficient credits.", 402);
+        if (failPortraitStorage && recovery) {
+          retainedPortraits.set(JSON.stringify(["project", recovery.jobId, input]), { id: "retained-image", providerId: "retained-image", kind: "image", status: "complete", stored: true, url: "https://storage.example/portrait.png", prompt: input.prompt });
+          throw new StudioError("Image is retained but storage failed.", 503);
+        }
         return {
           id: `image-${starts}`,
           providerId: "provider-image",
@@ -279,6 +302,49 @@ async function testDirector() {
     assert.equal(saved.messages.at(-1).tab, tab);
     assert.equal(saved.messages.at(-1).image.status, "queued");
   }
+  const portraitRequestId = "00000000-0000-4000-8000-000000000022";
+  const startsBeforePortrait = starts;
+  assert.equal(
+    (await post({
+      action: "generatePortrait",
+      characterId: "elara",
+      requestId: portraitRequestId,
+    })).status,
+    200,
+  );
+  const portrait = saved.messages.find(
+    (message) => message.requestId === portraitRequestId,
+  );
+  assert.equal(portrait.portraitCharacterId, "elara");
+  assert.equal(portrait.image.status, "queued");
+  assert.equal(starts, startsBeforePortrait + 1);
+  assert.equal(
+    (await post({
+      action: "generatePortrait",
+      characterId: "elara",
+      requestId: portraitRequestId,
+    })).status,
+    200,
+  );
+  assert.equal(starts, startsBeforePortrait + 1, "A portrait request replay must not reach the provider twice");
+  failPortraitStorage = true;
+  const recoveryRequestId = "00000000-0000-4000-8000-000000000023";
+  assert.equal((await post({ action: "generatePortrait", characterId: "elara", requestId: recoveryRequestId, expectedRevision: saved.revision })).status, 200);
+  const recoveryMessage = saved.messages.find(message => message.requestId === recoveryRequestId);
+  assert.match(recoveryMessage.imageError, /retained/);
+  recoveryMessage.imageRequest = Object.fromEntries(Object.entries(recoveryMessage.imageRequest).reverse());
+  const beforeRecovery = starts;
+  assert.equal((await post({ action: "recoverPortrait", characterId: "elara", requestId: recoveryRequestId, expectedRevision: saved.revision })).status, 200);
+  assert.equal(starts, beforeRecovery, "storage recovery never submits another image request");
+  assert.equal(saved.messages.find(message => message.requestId === recoveryRequestId).image.stored, true);
+  assert.equal((await post({ action: "recoverPortrait", characterId: "elara", requestId: recoveryRequestId, expectedRevision: saved.revision })).status, 200);
+  assert.equal(verifiedPortraits, 1, "already published portrait is verified without retained bytes or provider calls");
+  assert.equal((await post({ action: "recoverPortrait", characterId: "missing", requestId: recoveryRequestId, expectedRevision: saved.revision })).status, 404);
+  failPreflight = true;
+  const preflight = await post({ action: "generatePortrait", characterId: "elara", requestId: "00000000-0000-4000-8000-000000000024", expectedRevision: saved.revision });
+  assert.equal(preflight.body.portraitSubmission, "not_submitted");
+  assert.equal(starts, beforeRecovery);
+  failPreflight = false;
   user = { id: "intruder" };
   assert.equal(
     (await post({ action: "generateChatImage", messageId })).status,

@@ -1,16 +1,15 @@
-import { dialogueSpeakerIds, type FilmStep, type StudioState, type SceneJob } from "@/types/studio";
+import type { FilmStep, StudioState } from "@/types/studio";
 import { FILM_STEPS, stepIndex } from "./steps";
-import { characterReferences, continuityProblem, sceneRequirements } from "@/lib/studio/identity";
-import { filmLanguage } from "./language";
+import { characterVisualRole } from "./planned-shots";
+import { characterReferences, continuityProblem } from "@/lib/studio/identity";
+import { generationBlockedReason } from "./language";
 import { exportSignature } from "./export-state";
-import { sceneSpeechFit } from "./dialogue";
-import { beatProblem } from "./shots";
 import { markStaleClips } from "./edit";
 
 /**
  * How far a project has actually come.
  *
- * Progress is derived from saved decisions, media and worker milestones. Opening a step changes nothing:
+ * Progress is derived from saved state only. Opening a step changes nothing:
  * `state.step` is where the user is, never evidence of work done. Each step
  * reports the fraction of its own requirements that are met, so the bar moves
  * when something real is saved and moves back when that work is invalidated.
@@ -25,8 +24,6 @@ export type StepProgress = {
   status: StepStatus;
   /** 0–1 for this step alone. */
   fraction: number;
-  /** Overall progress fills the numbered stages in order, from 1 through 4. */
-  fillFraction: number;
   /** What this step still needs, in the user's terms. */
   remaining: string[];
   /**
@@ -57,68 +54,88 @@ function ratio(met: number, total: number) {
   return total <= 0 ? 0 : Math.min(1, Math.max(0, met / total));
 }
 
-export const SETUP_DECISIONS = ["idea", "setting", "scenes", "cast", "title", "look", "audience", "purpose", "tone", "genre", "ending", "format", "review"] as const;
-const DIRECTION_FIELDS = ["location", "timeOfDay", "lighting", "props", "background", "camera", "delivery", "music", "ambience", "soundEffects"] as const;
-
 function setupProgress(state: StudioState) {
-  const completed = new Set(state.completedDecisions ?? []);
-  const idea = Boolean(state.premise.trim().length > 10 || (state.sourceScript ?? "").trim().length > 40);
-  const values: Record<string, boolean> = {
-    idea,
-    setting: state.setting?.mode === "specific" && !![state.setting.country, state.setting.place, state.setting.surroundings, state.setting.culture].some(value => value?.trim()),
-    scenes: typeof state.storyPlan?.sceneCount === "number" && state.storyPlan.sceneCount > 0,
-    cast: typeof state.storyPlan?.characterCount === "number" && state.storyPlan.characterCount > 0 || state.characters.length > 0,
-    title: !!state.title.trim() && state.title !== "Untitled story",
-    look: !!(state.visualStyle || state.world || "").trim(),
-    ...Object.fromEntries(["audience", "purpose", "tone", "genre", "ending"].map(key => [key, !!state.creativeBrief?.[key as keyof NonNullable<StudioState["creativeBrief"]>]?.trim()])),
-  };
-  const met = SETUP_DECISIONS.filter(id => id === "idea" ? idea : values[id] || completed.has(`setup:${id}`));
-  return { fraction: ratio(met.length, SETUP_DECISIONS.length), remaining: !idea ? ["Describe your idea, or paste a script"] : met.length < SETUP_DECISIONS.length ? ["Complete your remaining setup decisions, or leave optional choices open"] : [] };
+  const remaining: string[] = [];
+  const checks = [
+    Boolean((state.premise ?? "").trim().length > 10 || (state.sourceScript ?? "").trim().length > 40),
+  ];
+  if (!checks[0]) remaining.push("Describe your idea, or paste a script");
+  return { fraction: ratio(checks.filter(Boolean).length, checks.length), remaining };
 }
 
 function scriptProgress(state: StudioState) {
-  if (!state.scenes.length) return { fraction: 0, remaining: ["Build the script"], invalidated: undefined };
-  const completed = new Set(state.completedDecisions ?? []);
-  const auto = state.directionMode === "omni" && !!state.autoDirected;
-  const checks: number[] = [1]; // Building a script earns one milestone, not the whole stage.
   const remaining: string[] = [];
-  const review = (id: string, valid: boolean, note: string) => {
-    const checked = completed.has(`script:${id}`) || auto;
-    checks.push(valid ? checked ? 1 : 0.5 : 0);
-    if (!valid || !checked) remaining.push(note);
+  if (!state.scenes.length)
+    return { fraction: 0, remaining: ["Build the script"], invalidated: undefined };
+
+  const described = state.scenes.filter((scene) =>
+    (scene.visualAction ?? scene.description ?? "").trim(),
+  ).length;
+  // Historical scenes with an explicitly selected completed video remain valid
+  // legacy work; they are not reclassified as independent shot videos.
+  const planned = state.scenes.filter(scene => Boolean(scene.plannedShots?.length) || scene.takes.some(take => take.id === scene.selectedVideoId && take.kind === "video" && take.status === "complete")).length;
+  const cast = new Set(state.scenes.flatMap((scene) => scene.characterIds));
+  const named = state.characters.filter((character) => cast.has(character.id));
+  const ready = named.filter(
+    (character) => !character.locked || characterVisualRole(state, character.id) === "offscreen" || characterReferences(character).length,
+  );
+
+  if (described < state.scenes.length)
+    remaining.push(`Describe the visual action in ${state.scenes.length - described} scene(s)`);
+  if (planned < state.scenes.length) remaining.push(`Plan shots for ${state.scenes.length - planned} scene(s)`);
+  if (named.length && ready.length < named.length)
+    remaining.push(
+      `Add a reference view for locked character ${named
+        .filter((character) => !ready.includes(character))
+        .map((character) => character.name)
+        .join(", ")}`,
+    );
+  if (named.length < cast.size) remaining.push("Repair the missing character in the scene cast");
+
+  const parts = [
+    ratio(described, state.scenes.length),
+    ratio(planned, state.scenes.length),
+    // A project with no cast is valid, so an empty cast counts as satisfied.
+    cast.size ? ratio(ready.length, cast.size) : 1,
+  ];
+  return {
+    fraction: parts.reduce((total, value) => total + value, 0) / parts.length,
+    remaining,
+    invalidated: undefined,
   };
-  review("who-directs", !!state.directionMode, "Choose who directs the scene details");
-  review("add-character", true, "Confirm your character list");
-  review("ready", true, "Finish reviewing your script");
-  review("order", true, "Review your scene order");
-  for (const character of state.characters) {
-    const valid = !!character.name.trim() && !!character.appearance.trim() && (!character.locked || !!characterReferences(character).length);
-    review(`character:${character.id}`, valid, `Review ${character.name || "your character"}'s profile`);
-  }
-  for (const scene of state.scenes) {
-    review(`${scene.id}:action`, !!(scene.visualAction || scene.description).trim(), `Review the action in ${scene.title}`);
-    const knownCast = scene.characterIds.every(id => state.characters.some(character => character.id === id));
-    review(`${scene.id}:cast`, knownCast, `Review the cast in ${scene.title}`);
-    const validSpeech = scene.dialogues.every(line => !line.text.trim() || dialogueSpeakerIds(line, state.characters).length > 0) && !sceneSpeechFit(scene, state.language ?? "en", scene.requestedSeconds ?? state.clipSeconds ?? 5).overBudget;
-    review(`${scene.id}:dialogue`, validSpeech, `Review dialogue or confirm silence in ${scene.title}`);
-    for (const field of DIRECTION_FIELDS) {
-      if (field === "delivery" && !scene.narration?.trim() && !scene.dialogues.some(line => line.text.trim())) continue;
-      const done = !!scene.direction?.[field]?.trim() || completed.has(`script:${scene.id}:${field}`) || auto;
-      checks.push(done ? 1 : 0);
-      if (!done) remaining.push(`Set or leave open ${field} for ${scene.title}`);
-    }
-    for (const id of scene.characterIds) for (const field of ["wardrobe", "expression"] as const) {
-      const done = !!scene.direction?.[field]?.[id]?.trim() || completed.has(`script:${scene.id}:${field}:${id}`) || auto;
-      checks.push(done ? 1 : 0);
-      if (!done) remaining.push(`Review each character's ${field} in ${scene.title}`);
-    }
-    review(`${scene.id}:shots`, !beatProblem(scene), `Confirm the camera cuts in ${scene.title}`);
-  }
-  return { fraction: checks.reduce((sum, value) => sum + value, 0) / checks.length, remaining, invalidated: undefined };
 }
 
-function generateProgress(state: StudioState, jobs: SceneJob[]) {
+function generateProgress(state: StudioState) {
   if (!state.scenes.length) return { fraction: 0, remaining: ["Build the script first"] };
+  const shots = state.scenes.flatMap(scene => (scene.plannedShots ?? []).map(shot => ({ scene, shot })));
+  if (shots.length) {
+    const finished = shots.filter(({ scene, shot }) => {
+      const selectedId = state.selectedShotVideos?.[JSON.stringify([scene.id, shot.id])];
+      return state.shotVideoTakes?.some(take =>
+        take.id === selectedId &&
+        take.sceneId === scene.id &&
+        take.shotId === shot.id &&
+        take.status === "complete" &&
+        !take.stale &&
+        take.requirementsCurrent !== false,
+      );
+    });
+    const stale = shots.filter(({ scene, shot }) => {
+      const selectedId = state.selectedShotVideos?.[JSON.stringify([scene.id, shot.id])];
+      return state.shotVideoTakes?.some(take =>
+        take.id === selectedId &&
+        (take.stale || take.requirementsCurrent === false),
+      );
+    });
+    const outstanding = shots.length - finished.length;
+    return {
+      fraction: ratio(finished.length, shots.length),
+      remaining: outstanding ? [`Generate or select current videos for ${outstanding} planned shot(s)`] : [],
+      invalidated: stale.length
+        ? `${stale.length} selected shot video(s) no longer match their approved storyboard or current requirements.`
+        : undefined,
+    };
+  }
   const finished = state.scenes.filter((scene) =>
     scene.takes.some(
       (take) =>
@@ -134,20 +151,7 @@ function generateProgress(state: StudioState, jobs: SceneJob[]) {
   );
   const outstanding = state.scenes.length - finished.length;
   return {
-    fraction: state.scenes.reduce((sum, scene) => {
-      if (finished.includes(scene)) return sum + 1;
-      const phases: Record<string, number> = { prepare: 0.05, submitting: 0.2, poll: 0.4, review: 0.65, publish: 0.85 };
-      const work = Math.max(0, ...jobs.filter(job => job.sceneId === scene.id && ["queued", "waiting", "running"].includes(job.status) && !job.result?.stale && (!job.result?.requirements || job.result.requirements === sceneRequirements(state, scene)))
-        .map(job => job.kind === "video" ? phases[job.phase] ?? 0.05 : job.kind === "image" ? 0.025 : 0));
-      const current = scene.takes.filter(take => !take.stale && !continuityProblem(state, scene, take));
-      const video = current.filter(take => take.kind === "video");
-      if (video.some(take => take.status === "complete" && take.url)) return sum + 0.9;
-      if (scene.takes.some(take => take.kind === "video" && take.status === "complete" && take.url && !take.stale && !scene.outdated)) return sum + 0.65;
-      if (scene.takes.some(take => take.kind === "video" && ["queued", "rendering", "running"].includes(take.status))) return sum + Math.max(work, 0.3);
-      if (current.some(take => take.kind === "image" && take.id === scene.selectedImageId)) return sum + Math.max(work, 0.2);
-      if (scene.takes.some(take => take.kind === "image" && take.status === "complete" && take.url && !take.stale)) return sum + Math.max(work, 0.1);
-      return sum + work;
-    }, 0) / state.scenes.length,
+    fraction: ratio(finished.length, state.scenes.length),
     remaining: outstanding ? [`Generate ${outstanding} more scene(s)`] : [],
     invalidated: stale.length
       ? `${stale.length} scene(s) have a video that no longer matches the scene. Generate them again.`
@@ -163,7 +167,7 @@ function editProgress(state: StudioState) {
   const exported = !stale.length && Boolean(state.exports?.some((item) => item.sourceSignature === exportSignature(state)));
   return {
     // Assembling is most of this step; the export is the last piece.
-    fraction: exported ? 1 : stale.length ? 0.2 : 0.3 + ["preview", "arrange", "text", "audio"].filter(id => state.completedDecisions?.includes(`edit:${id}`)).length * 0.075,
+    fraction: exported ? 1 : stale.length ? 0.4 : 0.6,
     remaining: exported ? [] : ["Export the story"],
     invalidated: stale.length
       ? `${stale.length} clip(s) point at an older video. Relink them before exporting.`
@@ -171,28 +175,18 @@ function editProgress(state: StudioState) {
   };
 }
 
-export function filmProgress(state: StudioState, jobs: SceneJob[] = []): FilmProgress {
+export function filmProgress(state: StudioState): FilmProgress {
   const current = state.step ?? "setup";
   const computed = {
     setup: setupProgress(state),
     script: scriptProgress(state),
-    generate: generateProgress(state, jobs),
+    generate: generateProgress(state),
     edit: editProgress(state),
   } as Record<FilmStep, { fraction: number; remaining: string[]; invalidated?: string }>;
 
-  // A current export proves the workflow was completed, including accepted
-  // defaults in older projects that predate decision tracking.
-  if (computed.edit.fraction === 1 && computed.generate.fraction === 1) {
-    computed.setup = { fraction: 1, remaining: [] };
-    computed.script = { fraction: 1, remaining: [] };
-  }
-  const totalFraction = FILM_STEPS.reduce((total, meta) => total + computed[meta.id].fraction * WEIGHT[meta.id], 0);
-  let filledWeight = 0;
   const steps: StepProgress[] = FILM_STEPS.map((meta, index) => {
     const result = computed[meta.id];
     const complete = result.fraction >= 1 && !result.invalidated;
-    const fillFraction = Math.max(0, Math.min(1, (totalFraction - filledWeight) / WEIGHT[meta.id]));
-    filledWeight += WEIGHT[meta.id];
     // A step is reachable when the one before it has produced what it needs,
     // so the user is never sent to a step that cannot show anything — but
     // earlier steps always stay open, so revisiting never costs work.
@@ -212,7 +206,6 @@ export function filmProgress(state: StudioState, jobs: SceneJob[] = []): FilmPro
             ? "done"
             : "todo",
       fraction: result.fraction,
-      fillFraction,
       remaining: result.remaining,
       invalidated: result.invalidated,
       reachable,
@@ -220,18 +213,17 @@ export function filmProgress(state: StudioState, jobs: SceneJob[] = []): FilmPro
   });
 
   const percent = Math.round(
-    steps.reduce((total, step) => total + step.fraction * WEIGHT[step.id], 0) * 1000,
+    steps.reduce((total, step) => total + step.fraction * WEIGHT[step.id], 0) * 100,
   );
-  return { steps, percent: percent / 10, current };
+  return { steps, percent, current };
 }
 
 /** A one-line summary for the compact indicator. */
 export function progressSummary(progress: FilmProgress, state: StudioState) {
-  const language = filmLanguage(state.language);
   const blocked = progress.steps.find((step) => step.invalidated);
   if (blocked) return blocked.invalidated as string;
-  if (!language.available && state.scenes.length)
-    return language.note;
+  const unavailable = generationBlockedReason(state.language);
+  if (unavailable && state.scenes.length) return unavailable;
   const next = progress.steps.find((step) => step.remaining.length);
   return next?.remaining[0] ?? "Your story is finished and exported.";
 }

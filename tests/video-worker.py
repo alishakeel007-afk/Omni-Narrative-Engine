@@ -149,7 +149,7 @@ class WorkerContracts(unittest.TestCase):
     @unittest.skipUnless(HAS_FFPROBE, "ffmpeg/ffprobe not installed")
     def test_mono_speech_is_converted_to_stereo(self):
         # Regression: the audio VAE's first conv needs two channels. Mono input
-        # (what ElevenLabs returns) previously failed inside the pipeline only
+        # commonly returned mono MP3 audio previously failed inside the pipeline only
         # after the model had loaded, wasting the whole GPU start.
         import tempfile
         with tempfile.TemporaryDirectory() as directory:
@@ -179,7 +179,7 @@ class WorkerContracts(unittest.TestCase):
     def test_engine_routing_without_weights(self):
         # Pure dispatch: selecting a pipeline must not import torch or LTX.
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workers/video"))
-        import inference
+        import character_inference as inference
         self.assertEqual(inference.engine_kind({"prompt": "x"}), "dev")
         self.assertEqual(inference.engine_kind({"prompt": "x", "audio_url": AUDIO}), "audio")
         self.assertEqual(inference.engine_kind({"prompt": "x", "audio_path": "/artifacts/audio/a.wav"}), "audio")
@@ -202,7 +202,7 @@ class WorkerContracts(unittest.TestCase):
     def test_character_and_refinement_loras_are_both_required(self):
         import tempfile
         from types import SimpleNamespace
-        import inference
+        import character_inference as inference
         captured = []
         class Spec:
             def __init__(self, path, strength, mapping):
@@ -237,7 +237,7 @@ class WorkerContracts(unittest.TestCase):
     def test_reference_image_uses_pinned_binding_factory(self):
         import tempfile
         from types import SimpleNamespace
-        import inference
+        import character_inference as inference
 
         captured = []
 
@@ -262,7 +262,7 @@ class WorkerContracts(unittest.TestCase):
         self.assertEqual(Path(captured[0][0]).name, "reference.png")
 
     def test_speech_metadata_is_motion_prose_not_display_text(self):
-        import inference
+        import character_inference as inference
         base = "Ali faces Imran."
         cue = ' Supplied audio timing in seconds: [{"group":0,"start":0.15,"end":1.15,"speakers":["Ali","Imran"]}]. Only listed speakers move. '
         result = inference.audio_visual_prompt(base + cue)
@@ -282,7 +282,7 @@ class WorkerContracts(unittest.TestCase):
     def test_isolated_inference_preserves_audio_input_and_usage(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        import inference
+        import character_inference as inference
         fake_torch = SimpleNamespace(set_num_threads=Mock(), set_num_interop_threads=Mock(), cuda=SimpleNamespace(
             reset_peak_memory_stats=Mock(), max_memory_allocated=lambda: 2 * 1024**3,
             get_device_properties=lambda _: SimpleNamespace(total_memory=80 * 1024**3)))
@@ -302,7 +302,7 @@ class WorkerContracts(unittest.TestCase):
     def test_prompt_window_without_weights(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        import inference
+        import character_inference as inference
         hf = Mock(bos_token_id=1)
         tokenizer = SimpleNamespace(tokenizer=hf, max_length=1024)
         hf.encode.return_value = [2] * 1023
@@ -650,7 +650,7 @@ class ScriptedSpeech(unittest.TestCase):
                 self.assertNotIn("speech_paths", spawned[-1], "Urdu audio conditions inference, rather than replacing the soundtrack afterward")
                 self.assertIn('"Ali"', spawned[-1]["prompt"])
                 self.assertIn('"start": 0.15', spawned[-1]["prompt"])
-                import inference
+                import character_inference as inference
                 self.assertEqual(inference.engine_kind(spawned[-1]), "audio")
 
 

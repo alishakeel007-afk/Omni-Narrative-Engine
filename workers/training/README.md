@@ -22,10 +22,12 @@ Deploying or importing the app does **not** allocate a GPU.
 | GPU | Modal `A100-80GB` |
 
 The HF revision and LTX source commit are intentionally the same immutable pins
-used by `workers/video/app.py`. Training and production both use the Dev
+used by `workers/video/character_app.py`. Training and the optional trained-character endpoint both use the Dev
 transformer. Production adds the official distilled LoRA only during its
 second-stage spatial refinement. The Conv VAE is a published LTX-2.5 split
-component supported by the pinned trainer.
+component supported by the pinned trainer. The ordinary film endpoint in
+`workers/video/app.py` uses Distilled with no character LoRA. See
+`docs/FINAL_BRANCH_INTEGRATION.md` for registration and deployment boundaries.
 
 After a successful run, training atomically publishes the final checkpoint to
 `/published/<trigger>/weights.safetensors` on the runs volume. The production

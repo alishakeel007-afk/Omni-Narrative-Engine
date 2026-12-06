@@ -40,6 +40,8 @@ function readSetup(value: unknown): StudioEntrySetup | undefined {
   const raw = value as Record<string, unknown>;
   const setup: StudioEntrySetup = {};
   if (raw.assist === "guided" || raw.assist === "custom") setup.assist = raw.assist;
+  // Old browser drafts may still carry the retired language; the landing
+  // workflow normalizes it to English when handing off a new project.
   if (raw.language === "en" || raw.language === "ur") setup.language = raw.language;
   if (typeof raw.visualStyle === "string" && raw.visualStyle.trim().length <= 300)
     setup.visualStyle = raw.visualStyle;

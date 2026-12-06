@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Pool } from "pg";
 import { databaseFailure } from "./studio/database-recovery";
+import { databaseConnectionTimeout } from "./database-config";
+import { databaseErrorDetails } from "./studio/database-error";
 
 const globalForPrisma = global as unknown as { prisma: PrismaClient };
 
@@ -22,7 +24,7 @@ function createPrismaClient() {
     database: url.pathname.slice(1),
     user: decodeURIComponent(url.username),
     password: decodeURIComponent(url.password),
-    connectionTimeoutMillis: 10000,
+    connectionTimeoutMillis: databaseConnectionTimeout(url),
     query_timeout: 30000,
     max: 5,
     // Detect dead sockets after transient network/pooler interruptions instead
@@ -35,14 +37,24 @@ function createPrismaClient() {
       servername: url.hostname,
     },
   });
+  // Pool events expose connection creation separately from transaction and query
+  // timings. Never log connection parameters or query content.
+  let lastPoolEvent = 0;
+  pool.on("connect", () => {
+    if (Date.now() - lastPoolEvent >= 60000) {
+      lastPoolEvent = Date.now();
+      console.info("Database pool connection established.", JSON.stringify({ operation: "connection_acquisition", total: pool.totalCount, idle: pool.idleCount, waiting: pool.waitingCount }));
+    }
+  });
   // Idle connection errors otherwise surface as unhandled process errors.
-  let lastIdleFailure = "", lastIdleLog = -Infinity;
-  pool.on("error", (error: unknown) => {
-    const failure = databaseFailure(error);
-    const signature = `${failure.kind}:${failure.code}`;
-    if (signature !== lastIdleFailure || Date.now() - lastIdleLog >= 60_000) {
-      console.error(`Database idle connection lost (${failure.code}): ${failure.detail}`);
-      lastIdleFailure = signature; lastIdleLog = Date.now();
+  let lastIdleError = 0, idleErrors = 0, lastIdleKind = "";
+  pool.on("error", (error: NodeJS.ErrnoException) => {
+    const details = databaseErrorDetails(error);
+    const kind = `${details.code}:${details.category}`;
+    idleErrors++;
+    if (kind !== lastIdleKind || Date.now() - lastIdleError >= 60000) {
+      console.error("Database idle connection failed; the pool will discard it.", JSON.stringify({ ...details, occurrencesSinceLastLog: idleErrors }));
+      lastIdleError = Date.now(); idleErrors = 0; lastIdleKind = kind;
     }
   });
 

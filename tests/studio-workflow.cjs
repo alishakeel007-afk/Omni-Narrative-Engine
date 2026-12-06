@@ -33,7 +33,7 @@ class StudioError extends Error {
       json: (body, init) => ({ status: init?.status || 200, json: async () => body }),
     },
   };
-  const auth = { createClient: async () => ({ auth: { getClaims: async () => ({ data: { claims: user ? { sub: user.id } : {} } }) } }) };
+  const auth = { createClient: async () => ({ auth: { getUser: async () => ({ data: { user } }) } }) };
   const store = {
     StudioError,
     loadStudio: async (owner, id) => {
@@ -61,13 +61,17 @@ class StudioError extends Error {
   // A deployment with long clips enabled, so the clamping is observable.
   let scriptReply = null;
   const route = loadTs("app/api/studio/[id]/route.ts", {
+    fetch: async () => new Response(new Uint8Array([0,0,0,8,102,116,121,112]), { status: 206, headers: { 'content-type': 'video/mp4' } }),
     "next/server": next,
     "@/lib/supabase/server": auth,
     "@/lib/studio/store": store,
     "@/lib/prisma": prisma,
     "@/lib/studio/ai": {},
+    "@/lib/audio/music-service": {},
     "@/lib/studio/media": {},
     "@/lib/studio/continuity": {},
+    "@/lib/studio/storyboard-asset": { verifyStoryboardAsset: async () => {} },
+    "@/lib/studio/scene-jobs": { listSceneJobs: async () => ({jobs:[],threads:[]}) },
     // The REAL applyFilmScript runs here: it is the function that preserves
     // reviewed characters, so mocking it would test nothing. Only the model
     // call is replaced.
@@ -81,15 +85,15 @@ class StudioError extends Error {
     },
   });
   const context = { params: Promise.resolve({ id: "project" }) };
-  const post = (body) => route.POST({ json: async () => body }, context);
+  const post = (body) => route.POST({ json: async () => ["detectCast", "createCharacter", "removeCharacter", "lockCharacters"].includes(body.action) && body.expectedRevision === undefined ? { ...body, expectedRevision: saved.revision } : body }, context);
   const workflow = (patch) => post({ action: "workflow", patch });
 
   // --- saving what a step owns -------------------------------------------
-  let response = await workflow({ step: "setup", language: "ur", assist: "custom", title: "Rain film" });
+  let response = await workflow({ step: "setup", language: "en", assist: "custom", title: "Rain film" });
   assert.equal(response.status, 200);
   let state = (await response.json()).state;
   assert.equal(state.step, "setup");
-  assert.equal(state.language, "ur");
+  assert.equal(state.language, "en");
   assert.equal(state.assist, "custom");
   assert.equal(state.title, "Rain film");
   assert.equal(state.revision, 1, "Each save advances the revision");
@@ -97,17 +101,46 @@ class StudioError extends Error {
   // A later step saves only its own field, leaving the rest untouched.
   state = (await (await workflow({ step: "script" })).json()).state;
   assert.equal(state.step, "script");
-  assert.equal(state.language, "ur", "An unrelated field is not reset");
+  assert.equal(state.language, "en", "An unrelated field is not reset");
   assert.equal(state.title, "Rain film");
 
-  // Style must not replace the independently established story world.
-  saved.world = "A modern Tokyo campus";
+  // visualStyle feeds the stored field the generation prompt already reads.
   state = (await (await workflow({ visualStyle: "Muted neon, handheld" })).json()).state;
-  assert.equal(state.world, "A modern Tokyo campus");
+  assert.equal(state.world, "", "A visual treatment must not replace the story setting");
   assert.equal(state.visualStyle, "Muted neon, handheld");
 
+  // New writes reject retired language values. Existing serialized workspaces
+  // remain readable until the owner explicitly converts production language.
+  assert.equal((await workflow({ language: "ur" })).status, 400);
+  const originalScript = "ایک نگہبان کو ایک پرانا ٹیپ ملتا ہے۔";
+  const legacyScene = {
+    id: "s1", title: "One", description: "Rain", visualAction: "Rain",
+    characterIds: [], dialogues: [{ id: "d1", character: "Ayesha", text: "میں واپس آئی ہوں۔" }],
+    takes: [{ id: "take1", kind: "video", status: "complete", url: "https://assets.example/take.mp4" }],
+  };
+  saved = { ...saved, language: "ur", sourceScript: originalScript, scenes: [legacyScene], timeline: ["s1"] };
+  state = (await (await workflow({ step: "script" })).json()).state;
+  assert.equal(state.language, "ur");
+  assert.equal(state.sourceScript, originalScript);
+  assert.deepEqual(state.scenes[0].dialogues, legacyScene.dialogues);
+  assert.equal(state.scenes[0].takes[0].url, legacyScene.takes[0].url);
+  assert.deepEqual(state.timeline, ["s1"]);
+  const legacyScriptRequest = await post({ action: "script" });
+  assert.equal(legacyScriptRequest.status, 409, "New script generation is disabled before a legacy project is explicitly converted");
+  assert.equal(saved.sourceScript, originalScript);
+  assert.deepEqual(saved.scenes[0].dialogues, legacyScene.dialogues);
+
+  // Explicit conversion marks takes for review but does not translate or
+  // replace any saved source text, dialogue, media, or timeline data.
+  state = (await (await workflow({ language: "en" })).json()).state;
+  assert.equal(state.language, "en");
+  assert.equal(state.sourceScript, originalScript);
+  assert.deepEqual(state.scenes[0].dialogues, legacyScene.dialogues);
+  assert.equal(state.scenes[0].takes[0].url, legacyScene.takes[0].url);
+  assert.deepEqual(state.timeline, ["s1"]);
+
   // --- language change invalidates authored scenes ------------------------
-  saved = { ...saved, scenes: [{ id: "s1", title: "One", description: "Rain", characterIds: [], dialogues: [], takes: [] }] };
+  saved = { ...saved, language: "ur", scenes: [{ id: "s1", title: "One", description: "Rain", characterIds: [], dialogues: [], takes: [] }] };
   state = (await (await workflow({ language: "en" })).json()).state;
   assert.equal(state.scenes[0].outdated, true, "Switching language flags existing scenes");
   // Saving the same language again must not re-flag anything.
@@ -260,6 +293,55 @@ class StudioError extends Error {
   assert.equal(state.scenes[0].description, "She steps into rain.");
   assert.equal(state.scenes[0].outdated, true, "Editing a scene marks it for regeneration");
 
+  // Plans are persisted separately from scene media and keep all dialogue.
+  const plan = [{ id: "shot1", sceneId: "s1", visualAction: "She enters", dialogueIds: ["d1", "d2"], characterIds: ["c1"], expectedSeconds: 5, camera: "Wide", wardrobe: {}, referenceIds: [], promptRecipe: "film-bible-6" }];
+  let planResponse = await post({ action: "plannedShots", sceneId: "s1", expectedRevision: saved.revision, shots: plan });
+  assert.equal(planResponse.status, 200);
+  const savedPlan = (await planResponse.json()).state.scenes[0].plannedShots;
+  assert.match(savedPlan[0].requirementsRevision, /^v1:[a-f0-9]{64}$/);
+  assert.equal(savedPlan[0].promptRecipe, "film-bible-6");
+  assert.equal((await post({ action: "plannedShots", sceneId: "s1", expectedRevision: saved.revision + 1, shots: plan })).status, 409);
+  assert.equal((await post({ action: "plannedShots", sceneId: "s1", expectedRevision: saved.revision, shots: [{ ...plan[0], dialogueIds: ["d1", "d1"] }] })).status, 400);
+  assert.equal((await post({ action: "plannedShots", sceneId: "s1", expectedRevision: saved.revision, shots: [plan[0], plan[0]] })).status, 400);
+  assert.equal((await post({ action: "plannedShots", sceneId: "s1", expectedRevision: saved.revision, shots: [{ ...plan[0], expectedSeconds: 0.25 }] })).status, 400);
+  assert.deepEqual(saved.scenes[0].dialogues.map(line => line.text), ["One.", "Two."]);
+  const reordered = [{ ...plan[0], id: "shot2", dialogueIds: ["d2"] }, { ...plan[0], dialogueIds: ["d1"] }];
+  const reorderedResponse = await post({ action: "plannedShots", sceneId: "s1", expectedRevision: saved.revision, shots: reordered });
+  assert.equal(reorderedResponse.status, 200);
+  assert.deepEqual((await reorderedResponse.json()).state.scenes[0].plannedShots.map(shot => shot.id), ["shot2", "shot1"]);
+  assert.deepEqual((await (await route.GET({}, context)).json()).state.scenes[0].plannedShots.map(shot => shot.id), ["shot2", "shot1"]);
+  user = { id: "someone-else" };
+  assert.equal((await post({ action: "plannedShots", sceneId: "s1", expectedRevision: saved.revision, shots: reordered })).status, 404);
+  user = { id: "owner" };
+  // Approval is for an existing completed version and current shot requirements.
+  const { storyboardRequirements } = loadTs('lib/studio/storyboard-approval.ts');
+  const approvalScene = { id:'approval-scene', title:'Empty room', description:'A door opens', visualAction:'A door opens', characterIds:[], dialogues:[], takes:[] };
+  const approvalShot = { id:'approval-shot', sceneId:approvalScene.id, visualAction:'A door opens', dialogueIds:[], characterIds:[], expectedSeconds:5, camera:'Wide', wardrobe:{}, referenceIds:[] };
+  approvalScene.plannedShots = [approvalShot]; saved.scenes.push(approvalScene);
+  const fingerprint = storyboardRequirements(saved, approvalScene, approvalShot).fingerprint;
+  saved.storyboards = [{ id:'board', sceneId:approvalScene.id, shotId:approvalShot.id, status:'complete', assetId:'asset', fingerprint, prompt:'A door opens', referenceIds:[], identityRevisions:[], recipeVersion:'shot-prompt-1', createdAt:'2026-01-01T00:00:00Z' }];
+  const approvalAction = (operation, revision = saved.revision) => post({ action:'storyboardSelection', operation, sceneId:approvalScene.id, shotId:approvalShot.id, storyboardId:'board', expectedRevision:revision });
+  assert.equal((await approvalAction('approve')).status, 400);
+  assert.equal((await approvalAction('select')).status, 200);
+  assert.equal((await approvalAction('approve')).status, 200);
+  assert.ok(saved.storyboards[0].approvedAt);
+  process.env.NEXT_PUBLIC_SUPABASE_URL = 'https://storage.example';
+  saved.storyboards[0].assetUrl = 'https://storage.example/image.png';
+  const { prepareApprovedStoryboardVideo } = loadTs('lib/studio/shot-request.ts', { './store': { loadStudio: async () => ({ state: saved }) }, './storyboard-asset': { verifyStoryboardAsset: async () => {} } });
+  const preparedVideo = await prepareApprovedStoryboardVideo({ userId:'owner', workspaceId:'project', sceneId:approvalScene.id, shotId:approvalShot.id, storyboardId:'board', expectedRevision:saved.revision });
+  saved.shotVideoTakes = [{ id:'video-take', sceneId:approvalScene.id, shotId:approvalShot.id, storyboardId:'board', status:'complete', assetId:'video-asset', assetUrl:'https://storage.example/storage/v1/object/public/generated-videos/studio/project/approval-scene/video-asset.mp4', fingerprint:preparedVideo.fingerprint, generationRoute:preparedVideo.request.generationRoute }];
+  const chooseVideo = (takeId, revision=saved.revision) => post({ action:'shotVideoSelection', sceneId:approvalScene.id, shotId:approvalShot.id, takeId, expectedRevision:revision });
+  assert.equal((await chooseVideo('video-take', saved.revision + 1)).status, 409);
+  assert.equal((await chooseVideo('missing')).status, 409);
+  user = { id:'other' }; assert.equal((await chooseVideo('video-take')).status, 404); user = { id:'owner' };
+  assert.equal((await chooseVideo('video-take')).status, 200);
+  assert.equal(saved.selectedShotVideos[JSON.stringify([approvalScene.id, approvalShot.id])], 'video-take');
+  assert.equal((await approvalAction('revoke', saved.revision + 1)).status, 409);
+  assert.equal((await approvalAction('revoke')).status, 200);
+  saved.scenes.find(item => item.id === approvalScene.id).plannedShots[0].camera = 'Close';
+  assert.equal((await approvalAction('approve')).status, 409);
+  saved.scenes = saved.scenes.filter(item => item.id !== approvalScene.id); delete saved.storyboards; delete saved.selectedStoryboards; delete saved.shotVideoTakes; delete saved.selectedShotVideos;
+
   // Cast may only reference characters that exist.
   assert.equal((await post({ action: "scenePatch", sceneId: "s1", patch: { characterIds: ["ghost"] } })).status, 400);
   assert.equal((await post({ action: "scenePatch", sceneId: "missing", patch: { title: "x" } })).status, 404);
@@ -291,23 +373,8 @@ class StudioError extends Error {
   }
   assert.equal(state.scenes[0].dialogues.length, 0, "An empty scene is a valid state");
 
-  // --- voices are Urdu only ----------------------------------------------
-  const beforeStandaloneAudio = structuredClone(saved);
-  for (const kind of ["voice", "music"]) {
-    assert.equal((await post({ action: "generate", sceneId: "s1", kind })).status, 400, "Standalone audio-generation actions are retired");
-    assert.deepEqual(saved, beforeStandaloneAudio, "Retired audio actions cannot reserve work or save changes");
-  }
-  const voice = { archetype: "hero_female", gender: "female", label: "Hero (female)" };
-  const rejected = await post({ action: "voice", characterId: "c1", voice });
-  assert.equal(rejected.status, 400, "English speech is not selectable");
-  assert.match((await rejected.json()).error, /only for Urdu/);
-
-  saved = { ...saved, language: "ur" };
-  state = (await (await post({ action: "voice", characterId: "c1", voice })).json()).state;
-  assert.deepEqual(state.characters[0].voice, voice);
-  state = (await (await post({ action: "voice", characterId: "c1", voice: null })).json()).state;
-  assert.equal(state.characters[0].voice, undefined, "A voice can be cleared");
-  assert.equal((await post({ action: "voice", characterId: "ghost", voice })).status, 404);
+  // The retired character voice-profile action is no longer accepted.
+  assert.equal((await post({ action: "voice", characterId: "c1", voice: null })).status, 400);
 
   // --- configurable clip length ------------------------------------------
   user = { id: "owner" };
@@ -324,10 +391,10 @@ class StudioError extends Error {
   assert.equal(twenty.frames, 481);
   assert.ok(Math.abs(twenty.actualSeconds - 20.04) < 0.01, "and what it really produces");
 
-  // A length that is not one of the four offered is refused.
+  // A length beyond the configured range is refused.
   let refused = await workflow({ clipSeconds: 45 });
   assert.equal(refused.status, 400);
-  assert.match((await refused.json()).error, /must be one of 5s, 10s, 15s, 20s/);
+  assert.match((await refused.json()).error, /Clip length is not enabled/);
 
   // Per-scene override, stored as requested, and clearable.
   state = (await (await post({ action: "scenePatch", sceneId: "s1", patch: { requestedSeconds: 10 } })).json()).state;
@@ -394,7 +461,8 @@ class StudioError extends Error {
   state = (await (await post({ action: "beats", sceneId: "s1", beats: null })).json()).state;
   assert.equal(state.scenes[0].beats, undefined);
 
-  // Urdu cannot cut inside a clip: one supplied track runs the whole take.
+  // Legacy workspaces remain editable; beats are not constrained by a retired
+  // supplied-speech pipeline.
   saved = { ...saved, language: "ur" };
   refused = await post({
     action: "beats",
@@ -404,11 +472,11 @@ class StudioError extends Error {
       { visualAction: "b", dialogueIds: [] },
     ],
   });
-  assert.equal(refused.status, 400);
-  assert.match((await refused.json()).error, /cannot cut inside/);
+  assert.equal(refused.status, 200);
+  assert.equal((await refused.json()).state.scenes[0].beats.length, 2);
 
   console.log(
-    "PASS: scene patching with cast validation, id-addressed dialogue editing, permutation-only reordering, empty scenes, Urdu-only voice assignment, snapped clip lengths with a named capability refusal, and shot sequences with complete line assignment.",
+    "PASS: English-only workflow writes, legacy workspace preservation and explicit conversion, scene patching, dialogue edits, native-compatible shots, and clip-length validation.",
   );
 
   // --- script regeneration must not lose or confuse identity -------------
@@ -433,6 +501,10 @@ class StudioError extends Error {
     timeline: [],
     edits: {},
   });
+  assert.equal((await post({ action: "character", characterId: locked.id, name: locked.name, appearance: "An unintended different appearance", locked: true, expectedRevision: saved.revision })).status, 409);
+  assert.equal((await post({ action: "character", characterId: locked.id, name: locked.name, appearance: locked.appearance, locked: true })).status, 400);
+  assert.equal((await post({ action: "character", characterId: locked.id, name: locked.name, appearance: locked.appearance, locked: true, expectedRevision: saved.revision + 1 })).status, 409);
+  assert.equal(saved.characters[0].appearance, locked.appearance);
   scriptReply = {
     title: "The Tape",
     premise: "p",
@@ -584,6 +656,41 @@ class StudioError extends Error {
   assert.ok(state.scenes.some(item => item.id === existingId));
   assert.deepEqual(state.clips, timelineBefore, "Script operations preserve unrelated timeline edits");
   console.log("PASS: progressive brief merging, scene-only wardrobe, stable scene add/reorder/archive/undo and preserved timeline edits.");
+
+  saved = normalizeStudioState({ revision: 4, title: "Planning", premise: "A quiet arrival", characters: [], scenes: [{ id: "plan-scene", title: "Arrival", description: "A train arrives", visualAction: "A train arrives", characterIds: [], dialogues: [], takes: [] }], messages: [], timeline: [], edits: {} });
+  assert.equal((await post({ action: "planMissingShots", expectedRevision: 3 })).status, 409);
+  user = { id: "intruder" };
+  assert.equal((await post({ action: "planMissingShots", expectedRevision: 4 })).status, 404);
+  user = { id: "owner" };
+  response = await post({ action: "planMissingShots", expectedRevision: 4 });
+  assert.equal(response.status, 200);
+  const persistedShot = saved.scenes[0].plannedShots[0];
+  assert.match(persistedShot.requirementsRevision, /^v1:/);
+  assert.equal(persistedShot.promptRecipe, "film-bible-6");
+  response = await post({ action: "planMissingShots", expectedRevision: saved.revision });
+  assert.equal(response.status, 200);
+  assert.equal(saved.scenes[0].plannedShots[0].id, persistedShot.id);
+  const visualBible = {version:1,medium:"Animation",artisticTreatment:"Watercolor",colorPalette:"blue",lighting:"soft",environment:"Forest",characterGuidance:"Consistent",wardrobeGuidance:"Coats"};
+  assert.equal((await post({action:"visualBible",visualBible,expectedRevision:saved.revision-1})).status,409);
+  const bibleSaved=await post({action:"visualBible",visualBible,expectedRevision:saved.revision});assert.equal(bibleSaved.status,200);assert.equal(saved.visualBible.colorPalette,"blue");
+  saved = normalizeStudioState({revision:4,title:"Brief",premise:"A short story",characters:[],scenes:[],messages:[],timeline:[],edits:{}});
+  const setupCharacters=[{id:"11111111-1111-4111-8111-111111111111",name:"Elara",appearance:"",narrativeRole:"Mapmaker",personality:"Brave",motivation:"Find home",background:"Village",relationships:"Kai is her brother",wardrobeDefault:"Blue coat"},{id:"22222222-2222-4222-8222-222222222222",name:"Kai",appearance:"",narrativeRole:"Brother",personality:"",motivation:"Protect Elara",background:"",relationships:"Elara is his sister",wardrobeDefault:""}];
+  assert.equal((await post({action:"workflow",expectedRevision:3,patch:{setupCharacters}})).status,409);
+  assert.equal((await post({action:"workflow",expectedRevision:4,patch:{setupCharacters,visualStyle:"Animation",creativeBrief:{setting:"Ancient forest",tone:"Warm"}}})).status,200);
+  assert.equal(saved.characters[0].relationships,"Kai is her brother");assert.equal(saved.characters[1].motivation,"Protect Elara");assert.equal(saved.creativeBrief.setting,"Ancient forest");assert.equal(saved.visualBible.environment,"Ancient forest");
+  assert.equal(saved.visualBibleSource,"setup");assert.equal((await post({action:"workflow",patch:{creativeBrief:{setting:"Snowy village"}}})).status,200);assert.equal(saved.visualBible.environment,"Snowy village");
+  assert.equal((await post({action:"workflow",patch:{creativeBrief:{setting:"Ancient forest"}}})).status,200);
+  scriptReply={title:"Quest",premise:"A quest",world:"Ancient forest",characters:[{name:"Elara",appearance:"Dark hair"},{name:"Kai",appearance:"Fair hair"}],scenes:[{title:"Arrival",visualAction:"Elara draws a map.",characters:["Elara","Kai"],dialogues:[{character:"Elara",text:"We must go."}]}]};
+  assert.equal((await post({action:"script"})).status,200);assert.equal(saved.characters.find(c=>c.name==="Elara").narrativeRole,"Mapmaker");assert.equal(saved.characters.find(c=>c.name==="Elara").relationships,"Kai is her brother");assert.equal(saved.characters.find(c=>c.name==="Kai").motivation,"Protect Elara");saved.scenes=[];
+  assert.equal((await post({action:"workflow",expectedRevision:saved.revision,patch:{setupCharacters:[setupCharacters[0],{...setupCharacters[1],name:"Elara"}]}})).status,400);
+  user = {id:"other"};assert.equal((await post({action:"workflow",expectedRevision:saved.revision,patch:{setupCharacters}})).status,404);user = {id:"owner"};
+  saved.scenes=[{id:"existing",title:"Saved",description:"Scene",characterIds:[setupCharacters[0].id],dialogues:[],takes:[]}];
+  assert.equal((await post({action:"workflow",expectedRevision:saved.revision,patch:{setupCharacters:[]}})).status,409);assert.equal(saved.characters.length,2);
+  assert.equal((await post({action:"workflow",expectedRevision:saved.revision,patch:{setupCharacters:[{...setupCharacters[0],appearance:saved.characters.find(c=>c.id===setupCharacters[0].id).appearance}]}})).status,200);assert.equal(saved.characters.length,1);assert.equal(saved.characters[0].relationships,"Kai is her brother");
+  saved=normalizeStudioState({revision:8,title:"Saved",premise:"A quest",roughIdea:"A quest",characters:[],scenes:[{id:"r",title:"Room",description:"A door opens",visualAction:"A door opens",characterIds:[],dialogues:[],takes:[],plannedShots:[{id:"p",sceneId:"r",visualAction:"Close-up of a key",dialogueIds:[],characterIds:[],expectedSeconds:5,camera:"",wardrobe:{},referenceIds:[]}]}],messages:[],timeline:[],edits:{}});
+  assert.equal((await post({action:"repairPreparation",expectedRevision:7})).status,409);assert.equal((await post({action:"repairPreparation",expectedRevision:8})).status,200);assert.equal(saved.scenes[0].plannedShots[0].camera,"Close-up");assert.equal(saved.premise,"A door opens");
+  saved.scenes[0].plannedShots[0].camera="";saved.storyboards=[{id:"b",sceneId:"r",shotId:"p",status:"complete",assetId:"a",fingerprint:"old",referenceIds:[],identityRevisions:[],prompt:"",recipeVersion:"v1",createdAt:"now"}];const revision=saved.revision;assert.equal((await post({action:"repairPreparation",expectedRevision:revision})).status,200);assert.equal(saved.scenes[0].plannedShots[0].camera,"");assert.equal(saved.storyboards.length,1);
+  console.log("PASS: owner-scoped revision-protected missing-shot planning persists without duplicate plans.");
 })().catch((error) => {
   console.error(error);
   process.exitCode = 1;

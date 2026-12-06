@@ -30,7 +30,7 @@ export function wordCount(text: string) {
 }
 
 /** Estimated spoken length. Never present this as a measurement. */
-export function estimateSpokenSeconds(text: string, language: FilmLanguage) {
+export function estimateSpokenSeconds(text: string, language: FilmLanguage = "en") {
   return wordCount(text) / WORDS_PER_SECOND[language];
 }
 
@@ -40,7 +40,9 @@ export function speechBudgetSeconds(clipSeconds: number) {
 }
 
 /** Roughly how many words fit, used to steer generated dialogue. */
-export function wordBudget(language: FilmLanguage, clipSeconds: number) {
+export function wordBudget(languageOrSeconds: FilmLanguage | number, seconds?: number) {
+  const language = typeof languageOrSeconds === "number" ? "en" : languageOrSeconds;
+  const clipSeconds = typeof languageOrSeconds === "number" ? languageOrSeconds : seconds!;
   return Math.max(4, Math.floor(speechBudgetSeconds(clipSeconds) * WORDS_PER_SECOND[language]));
 }
 
@@ -59,9 +61,11 @@ export type DialogueFit = {
  */
 export function dialogueFit(
   text: string,
-  language: FilmLanguage,
-  limitSeconds: number,
+  languageOrSeconds: FilmLanguage | number,
+  seconds?: number,
 ): DialogueFit {
+  const language = typeof languageOrSeconds === "number" ? "en" : languageOrSeconds;
+  const limitSeconds = typeof languageOrSeconds === "number" ? languageOrSeconds : seconds!;
   const estimatedSeconds = estimateSpokenSeconds(text, language);
   return {
     words: wordCount(text),
@@ -87,9 +91,11 @@ export type SceneSpeechFit = {
  */
 export function sceneSpeechFit(
   scene: Pick<StudioScene, "dialogues" | "narration">,
-  language: FilmLanguage,
-  clipSeconds: number,
+  languageOrSeconds: FilmLanguage | number,
+  seconds?: number,
 ): SceneSpeechFit {
+  const language = typeof languageOrSeconds === "number" ? "en" : languageOrSeconds;
+  const clipSeconds = typeof languageOrSeconds === "number" ? languageOrSeconds : seconds!;
   const spoken = spokenDialogue(scene);
   const estimatedSeconds = spoken.reduce(
     (total, line) => total + estimateSpokenSeconds(line.text, language),

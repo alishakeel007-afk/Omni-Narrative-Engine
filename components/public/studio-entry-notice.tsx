@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { FILM_LANGUAGES } from "@/lib/film/language";
 import { readStudioEntry, studioEntryFromPath, type StudioEntry } from "@/lib/studio/entry";
 
 /**
@@ -18,10 +17,9 @@ export function StudioEntryNotice({ nextPath }: { nextPath: string }) {
     setEntry(readStudioEntry(studioEntryFromPath(nextPath)));
   }, [nextPath]);
   if (!entry?.text) return null;
-  const language = FILM_LANGUAGES.find((item) => item.id === entry.setup?.language);
   const details = [
     entry.setup?.assist ? `${entry.setup.assist === "guided" ? "Guided" : "Custom"} mode` : null,
-    language?.label,
+    "English production",
     entry.setup?.clipSeconds ? `${entry.setup.clipSeconds}s clips` : null,
     entry.setup?.visualStyle,
   ].filter(Boolean) as string[];

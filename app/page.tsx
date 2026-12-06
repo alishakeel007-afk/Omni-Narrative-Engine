@@ -3,8 +3,7 @@
 // guest demo on the landing page is built on it.
 import "./studio.css";
 import HomeScreen from "@/screens/HomeScreen";
-import { clipCapability } from "@/lib/film/duration";
 
 export default function HomePage() {
-  return <HomeScreen capability={clipCapability()} />;
+  return <HomeScreen />;
 }

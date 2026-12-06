@@ -20,6 +20,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
     "next/server": { NextResponse: { json: (value, init) => Response.json(value, init) } },
     "@/lib/supabase/server": { createClient: async () => ({ auth: { getClaims: async () => ({ data: { claims: { sub: "owner" } } }) } }) },
     "@/lib/prisma": {},
+    "@/lib/supabase-storage": {assertGeneratedMediaStorage:async()=>({})},
     "@/lib/studio/store": { StudioError, loadStudio: async () => ({ project: { id: "workspace", userId: "owner" }, state: structuredClone(state) }),
       saveStudio: async (_loaded, next) => (state = { ...structuredClone(next), revision: state.revision + 1 }) },
     "@/lib/studio/media": { startChatImage: async (_id, input) => { submittedImage = input; return { id: "portrait", kind: "image", status: "queued" }; } },

@@ -1,6 +1,7 @@
-import type { FilmLanguage, StudioScene } from "@/types/studio";
+import type { StudioScene } from "@/types/studio";
 import { spokenDialogue } from "@/types/studio";
-import { sceneSpeechFit, speechBudgetSeconds, wordBudget } from "./dialogue";
+import { sceneSpeechFit, speechBudgetSeconds } from "./dialogue";
+import { unsupportedSceneTextProblem } from "./language";
 
 /** A scene may be cut into at most this many internal shots. */
 export const MAX_BEATS = 8;
@@ -40,7 +41,6 @@ export function beatProblem(scene: StudioScene): string | null {
   return null;
 }
 
-
 /**
  * Whether this scene can be generated as one clip of `clipSeconds`.
  *
@@ -49,20 +49,18 @@ export function beatProblem(scene: StudioScene): string | null {
  */
 export function clipProblem(input: {
   scene: StudioScene;
-  language: FilmLanguage;
   clipSeconds: number;
 }): string | null {
-  const { scene, language, clipSeconds } = input;
+  const { scene, clipSeconds } = input;
   if (!((scene.visualAction ?? scene.description) || "").trim()) return "Describe this scene's visual action before generating.";
-  if (scene.narration?.trim() && scene.dialogues.some(line => line.text.trim())) return "Use narration or character dialogue in this scene. Move the other speech to a separate scene so no lines are dropped.";
-  if (language === "en" && (scene.dialogues.some(line => /[\u0600-\u06ff]/u.test(line.text)) || /[\u0600-\u06ff]/u.test(scene.narration ?? "")))
-    return "This scene contains Urdu dialogue. Select Urdu in Setup or translate these spoken lines to English.";
+  const textProblem = unsupportedSceneTextProblem(scene);
+  if (textProblem) return textProblem;
   const beats = beatProblem(scene);
   if (beats) return beats;
-  const fit = sceneSpeechFit(scene, language, clipSeconds);
+  const fit = sceneSpeechFit(scene, clipSeconds);
   if (fit.overBudget)
     return `"${scene.title}" has about ${fit.estimatedSeconds.toFixed(1)}s of dialogue (estimated), more than the ${speechBudgetSeconds(
       clipSeconds,
-    ).toFixed(1)}s that fits a ${clipSeconds.toFixed(1)}s clip. Aim for about ${wordBudget(language, clipSeconds)} spoken words total across all speakers. Shorten a line, split the scene, or raise the clip length before generating video.`;
+    ).toFixed(1)}s that fits a ${clipSeconds.toFixed(1)}s clip. Shorten a line, split the scene, or raise the clip length.`;
   return null;
 }

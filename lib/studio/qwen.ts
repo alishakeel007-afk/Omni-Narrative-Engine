@@ -1,4 +1,5 @@
 import { getEnvValue } from "@/lib/env";
+import { validatePortraitImage } from "./portrait-image";
 import { referenceData, StudioError } from "./store";
 import { uploadToSupabaseStorage } from "@/lib/supabase-storage";
 import type { StudioImageRequest, StudioTake } from "@/types/studio";
@@ -84,7 +85,7 @@ export async function startQwenImage(
     createdAt: new Date().toISOString(),
   };
 }
-export async function pollQwenImage(workspaceId: string, take: StudioTake) {
+export async function pollQwenImage(workspaceId: string, take: StudioTake, options?: { validatePortrait?: boolean }) {
   const result = await worker(`/jobs/${encodeURIComponent(take.providerId)}`);
   if (!["queued", "rendering", "complete", "error"].includes(result.status))
     throw new StudioError("The Qwen worker returned an invalid status.", 502);
@@ -102,6 +103,7 @@ export async function pollQwenImage(workspaceId: string, take: StudioTake) {
   )
     throw new StudioError("The Qwen worker returned an invalid image.", 502);
   const bytes = Buffer.from(result.data, "base64");
+  if (options?.validatePortrait) await validatePortraitImage(bytes);
   if (
     !bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
   )

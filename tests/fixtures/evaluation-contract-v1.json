@@ -1,0 +1,12 @@
+{
+  "contractVersion": "1",
+  "request": { "contractVersion": "1", "evaluationId": "example", "kind": "identity", "characterId": "character-1", "shotId": "shot-1", "takeId": "take-1", "referenceRevision": "ref-1", "modelVersion": "test-only", "preprocessingVersion": "test-only", "references": [{ "assetId": "reference", "contentType": "image/png", "cropType": "face" }], "candidates": [{ "assetId": "candidate", "contentType": "image/png", "cropType": "face", "frameTimeMs": 1000 }] },
+  "responses": [
+    { "status": "match", "score": { "raw": 0.8, "semantics": "test_similarity", "range": [0, 1], "calibrated": null }, "error": null },
+    { "status": "mismatch", "score": { "raw": 0.3, "semantics": "test_similarity", "range": [0, 1], "calibrated": null }, "error": null },
+    { "status": "uncertain", "score": null, "error": null },
+    { "status": "not_applicable", "score": null, "error": null },
+    { "status": "unavailable", "score": null, "error": { "code": "MODEL_UNAVAILABLE", "message": "Not configured", "retryable": false } }
+  ],
+  "invalid": { "raw": 1.5, "semantics": "cosine_similarity", "range": [0, 1], "calibrated": null }
+}

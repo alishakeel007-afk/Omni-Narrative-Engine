@@ -1,0 +1,11 @@
+const assert = require('node:assert/strict');
+const { loadTs } = require('../scripts/test-studio.cjs');
+const { storyboardRequirements } = loadTs('lib/studio/storyboard-approval.ts');
+const scene={id:'s',title:'Room',description:'Ada enters',characterIds:[],dialogues:[{id:'d',character:'Ada',text:'Hello there.'}],takes:[]};
+const shot={id:'p',sceneId:'s',visualAction:'Ada enters',dialogueIds:['d'],characterIds:[],expectedSeconds:5,camera:'Wide',wardrobe:{},referenceIds:[]};scene.plannedShots=[shot];
+const state={revision:3,title:'Film',premise:'Arrival',world:'Room',characters:[],scenes:[scene],selectedStoryboards:{'["s","p"]':'board'}};
+const fingerprint=storyboardRequirements(state,scene,shot).fingerprint;
+state.storyboards=[{id:'board',sceneId:'s',shotId:'p',status:'complete',assetId:'image',assetUrl:'https://storage.example/image',fingerprint,approvedFingerprint:fingerprint,approvedAt:'now'}];
+let checked=0;
+const {prepareApprovedStoryboardVideo}=loadTs('lib/studio/shot-request.ts',{'./store':{loadStudio:async(user,id)=>{if(user!=='owner'||id!=='workspace')throw new Error('Unauthorized');return {state}},referenceData:async()=>({})},'./storyboard-asset':{verifyStoryboardAsset:async()=>{checked++}}});
+(async()=>{const input={userId:'owner',workspaceId:'workspace',sceneId:'s',shotId:'p',storyboardId:'board',expectedRevision:3};const result=await prepareApprovedStoryboardVideo(input);assert.equal(checked,1);assert.equal(result.request.imageUrl,state.storyboards[0].assetUrl);assert.match(result.request.prompt,/Hello there\./);assert.equal(result.provenance.requestedFrames,121);assert.deepEqual(result.provenance.conditioningAssetIds,['image']);await assert.rejects(()=>prepareApprovedStoryboardVideo({...input,userId:'other'}),/Unauthorized/);await assert.rejects(()=>prepareApprovedStoryboardVideo({...input,expectedRevision:2}),/changed/);state.storyboards[0].approvedAt=undefined;await assert.rejects(()=>prepareApprovedStoryboardVideo(input),/approve/);state.storyboards[0].approvedAt='now';shot.camera='Close';await assert.rejects(()=>prepareApprovedStoryboardVideo(input),/approve/);console.log('PASS: approved storyboard video preparation, ownership, revision and freshness.');})().catch(error=>{console.error(error);process.exitCode=1});

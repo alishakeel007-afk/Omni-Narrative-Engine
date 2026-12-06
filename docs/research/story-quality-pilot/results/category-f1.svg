@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="488" viewBox="0 0 760 488">
+    <rect width="100%" height="100%" fill="white"/>
+    <text x="380" y="32" text-anchor="middle" font-family="Arial" font-size="20" font-weight="bold">Cases and F1 by Issue Category</text>
+    <text x="30" y="86" font-family="Arial" font-size="13">none</text>
+        <rect x="210" y="68" width="0" height="24" fill="#59a14f"/>
+        <text x="460" y="86" font-family="Arial" font-size="13">n=15, F1=0.000</text><text x="30" y="124" font-family="Arial" font-size="13">missing-structured</text>
+        <rect x="210" y="106" width="240" height="24" fill="#59a14f"/>
+        <text x="460" y="124" font-family="Arial" font-size="13">n=6, F1=1.000</text><text x="30" y="162" font-family="Arial" font-size="13">invalid-character</text>
+        <rect x="210" y="144" width="240" height="24" fill="#59a14f"/>
+        <text x="460" y="162" font-family="Arial" font-size="13">n=5, F1=1.000</text><text x="30" y="200" font-family="Arial" font-size="13">duplicate-identifier</text>
+        <rect x="210" y="182" width="240" height="24" fill="#59a14f"/>
+        <text x="460" y="200" font-family="Arial" font-size="13">n=3, F1=1.000</text><text x="30" y="238" font-family="Arial" font-size="13">invalid-dependency</text>
+        <rect x="210" y="220" width="240" height="24" fill="#59a14f"/>
+        <text x="460" y="238" font-family="Arial" font-size="13">n=3, F1=1.000</text><text x="30" y="276" font-family="Arial" font-size="13">requirement</text>
+        <rect x="210" y="258" width="240" height="24" fill="#59a14f"/>
+        <text x="460" y="276" font-family="Arial" font-size="13">n=2, F1=1.000</text><text x="30" y="314" font-family="Arial" font-size="13">insufficient-evidence</text>
+        <rect x="210" y="296" width="0" height="24" fill="#59a14f"/>
+        <text x="460" y="314" font-family="Arial" font-size="13">n=2, F1=0.000</text><text x="30" y="352" font-family="Arial" font-size="13">object-continuity</text>
+        <rect x="210" y="334" width="240" height="24" fill="#59a14f"/>
+        <text x="460" y="352" font-family="Arial" font-size="13">n=1, F1=1.000</text><text x="30" y="390" font-family="Arial" font-size="13">character-continuity</text>
+        <rect x="210" y="372" width="240" height="24" fill="#59a14f"/>
+        <text x="460" y="390" font-family="Arial" font-size="13">n=1, F1=1.000</text><text x="30" y="428" font-family="Arial" font-size="13">dialogue</text>
+        <rect x="210" y="410" width="240" height="24" fill="#59a14f"/>
+        <text x="460" y="428" font-family="Arial" font-size="13">n=1, F1=1.000</text><text x="30" y="466" font-family="Arial" font-size="13">dialogue-duration</text>
+        <rect x="210" y="448" width="240" height="24" fill="#59a14f"/>
+        <text x="460" y="466" font-family="Arial" font-size="13">n=1, F1=1.000</text>
+  </svg>

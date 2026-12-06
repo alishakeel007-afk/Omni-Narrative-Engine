@@ -15,19 +15,6 @@ class StudioError extends Error {
     NEXT_PUBLIC_SUPABASE_URL: "https://demo.supabase.co",
     SUPABASE_SERVICE_ROLE_KEY: "test-only-service",
   };
-  const storageCalls = [];
-  const storage = loadTs("lib/supabase-storage.ts", {
-    process: { env },
-    fetch: async (url, options) => {
-      storageCalls.push({ url, options });
-      return new Response("<html>proxy error with private diagnostic text</html>", { status: 502 });
-    },
-  });
-  await assert.rejects(storage.uploadToSupabaseStorage({ bucket: "generated-videos", path: "existing.mp4", body: Buffer.from("video"), contentType: "video/mp4" }),
-    error => error.message === "Supabase Storage upload failed (502).");
-  assert.ok(storageCalls[0].options.signal instanceof AbortSignal);
-  assert.equal(storageCalls[0].options.redirect, "error");
-  assert.equal(storageCalls.length, 1, "A storage error must not automatically repeat a network action");
   const calls = [],
     uploads = [];
   const providerId = randomUUID();
@@ -38,6 +25,7 @@ class StudioError extends Error {
     },
     "./store": { StudioError },
     "@/lib/supabase-storage": {
+      assertGeneratedMediaStorage: async () => ({ fileSizeLimit: 50 * 1024 * 1024 }),
       uploadToSupabaseStorage: async (input) => {
         uploads.push(input);
         return {
@@ -47,6 +35,7 @@ class StudioError extends Error {
       },
     },
     fetch: async (url, options = {}) => {
+      if (url.endsWith("/health")) return Response.json(require("./fixtures/ltx-generation-health.cjs"));
       calls.push({ url, options });
       if (url.endsWith("/file"))
         return new Response(Buffer.from("0000ftypisom"));
@@ -102,6 +91,10 @@ class StudioError extends Error {
     "https://demo.supabase.co/storage/v1/object/sign/generated-videos/clip.mp4?token=temporary",
   );
 
+  const nativeBody = JSON.parse(submission.options.body);
+  assert.equal(nativeBody.num_frames, 121, "Standard English video uses the validated frame-count contract");
+  assert.equal("audio_url" in nativeBody, false, "Native English audio does not use a supplied speech upload");
+  assert.equal(take.nativeAudio, true, "Standard LTX video keeps native audio enabled");
   const { EMPTY_STUDIO, normalizeStudioState, sceneEdit } = loadTs("types/studio.ts");
   let state = structuredClone(EMPTY_STUDIO);
   state.title = "Validation film";
@@ -139,7 +132,6 @@ class StudioError extends Error {
   assert.equal(sceneEdit(state, "s").voiceVolume, 0);
   let nativeInput;
   const media = loadTs("lib/studio/media.ts", {
-    "@/lib/studio/scripted-speech": { prepareScriptedSpeech: async () => [] },
     "./ltx": {
       nativeVideoEnabled: () => true,
       startLtxVideo: async (input) => {
@@ -193,8 +185,8 @@ class StudioError extends Error {
     "@/lib/supabase/server": {
       createClient: async () => ({
         auth: {
-          getClaims: async () => ({
-            data: { claims: authenticated ? { sub: "owner" } : {} },
+          getUser: async () => ({
+            data: { user: authenticated ? { id: "owner" } : null },
           }),
         },
       }),

@@ -1,4 +1,4 @@
-import { readFileSync } from "fs";
+import { readFileSync } from "node:fs";
 import { join } from "path";
 
 type EnvMap = Record<string, string>;
@@ -23,14 +23,20 @@ function loadLooseEnvFile(filename: string): EnvMap {
   }
 }
 
+const localEnv = loadLooseEnvFile(".env.local");
 const looseEnv = {
   ...loadLooseEnvFile(".env.example"),
   ...loadLooseEnvFile(".env"),
-  ...loadLooseEnvFile(".env.local")
+  ...localEnv
 };
 
 export function getEnvValue(names: string[]): string {
   for (const name of names) {
+    // During local development an old shell credential must not silently mask
+    // a newly edited .env.local key. Production retains deployment precedence.
+    if (name === "GROQ_API_KEY" && process.env.NODE_ENV === "development" && localEnv.groq_api_key) {
+      return localEnv.groq_api_key;
+    }
     const runtimeValue = process.env[name];
 
     if (runtimeValue) {

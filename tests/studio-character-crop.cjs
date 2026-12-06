@@ -93,6 +93,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   const { EMPTY_STUDIO } = loadTs("types/studio.ts");
   let state = structuredClone(EMPTY_STUDIO), requests = [], rows = [], group = false;
   const store = { StudioError, loadStudio: async () => ({ project: { id: "workspace", userId: "owner" }, state: structuredClone(state) }),
+    loadReferenceWorkspace: async (_owner,id) => ({id,characters:structuredClone(state.characters)}),
     saveStudio: async (_loaded, next) => (state = structuredClone(next)),
     referenceData: async (_workspace, id, includeCrop) => { const image = JSON.parse(rows.find(row => row.id === id).content); return includeCrop ? image : { data: image.data, mimeType: image.mimeType }; } };
   const route = loadTs("app/api/studio/[id]/reference/route.ts", {
@@ -111,7 +112,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   });
   const context = { params: Promise.resolve({ id: "workspace" }) };
   const upload = async (fields = {}) => {
-    const form = new FormData(); form.set("file", new File([wide], "wide-photo.png", { type: "image/png" }));
+    const form = new FormData(); form.set("file", new File([wide], "wide-photo.png", { type: "image/png" })); form.set("expectedRevision", String(state.revision));
     for (const [key, value] of Object.entries(fields)) form.set(key, value);
     return route.POST(new Request("https://app.test/api/studio/workspace/reference", { method: "POST", body: form }), context);
   };

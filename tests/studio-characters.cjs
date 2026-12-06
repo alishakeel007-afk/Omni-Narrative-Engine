@@ -42,6 +42,7 @@ function character(overrides = {}) {
   let deleted = [];
   let analysis = { appearance: "Re-read from every view: dark suit, brass key." };
   let analyseCalls = [];
+  let storedReads = 0;
 
   const next = {
     NextResponse: {
@@ -56,6 +57,10 @@ function character(overrides = {}) {
     loadStudio: async (owner, id) => {
       if (owner !== "owner") throw new StudioError("Project not found.", 404);
       return { project: { id, userId: owner }, state: structuredClone(saved) };
+    },
+    loadReferenceWorkspace: async (owner, id) => {
+      if (owner !== "owner") throw new StudioError("Project not found.", 404);
+      return { id, characters: structuredClone(saved.characters) };
     },
     saveStudio: async (loaded, state) => {
       saved = { ...state, revision: loaded.state.revision + 1 };
@@ -88,6 +93,7 @@ function character(overrides = {}) {
     "@/lib/studio/store": store,
     "@/lib/prisma": prisma,
     "@/lib/env": env,
+    "@/lib/studio/portrait-asset": { readOwnedPortrait: async (_workspace, message) => { storedReads++; if (message.image?.url !== "https://storage.example/test.png") throw new StudioError("Portrait unavailable.", 503); return { bytes: PNG, mimeType: "image/png" }; } },
     "@/lib/studio/ai": {
       analyseCharacter: async (images, name) => {
         analyseCalls.push({ views: images.length, name });
@@ -99,8 +105,14 @@ function character(overrides = {}) {
   const context = { params: Promise.resolve({ id: "project" }) };
   const upload = (fields) => {
     const form = new FormData();
+    form.set("expectedRevision", String(saved.revision));
     for (const [key, value] of Object.entries(fields)) form.set(key, value);
-    return route.POST({ formData: async () => form }, context);
+    return route.POST(new Request("http://localhost/upload", { method: "POST", body: form }), context);
+  };
+  const uncheckedUpload = (revision) => {
+    const form = new FormData();
+    if (revision !== undefined) form.set("expectedRevision", revision);
+    return route.POST(new Request("http://localhost/upload", { method: "POST", body: form }), context);
   };
 
   const fresh = (characters, scenes = []) => {
@@ -124,6 +136,13 @@ function character(overrides = {}) {
 
   // --- a new character is created from a photo ----------------------------
   fresh([]);
+  assert.equal((await uncheckedUpload()).status, 400);
+  assert.equal((await uncheckedUpload("invalid")).status, 400);
+  assert.equal((await uncheckedUpload("1")).status, 409);
+  const corrupt = new File([Buffer.concat([PNG.subarray(0, 8), Buffer.alloc(64)])], "broken.png", { type: "image/png" });
+  assert.equal((await upload({ file: corrupt, name: "Broken" })).status, 400);
+  assert.equal(analyseCalls.length, 0, "invalid image must not reach the provider");
+  assert.equal(created.length, 0, "invalid image must not be stored");
   let response = await upload({ file: photo(), name: "Ayesha", view: "Primary" });
   assert.equal(response.status, 200);
   let state = (await response.json()).state;
@@ -169,6 +188,23 @@ function character(overrides = {}) {
   assert.equal(analyseCalls.length, 0, "portrait approval does not re-analyse the image");
   assert.equal(state.characters[0].appearance, "Dark suit.");
   assert.equal(state.characters[0].references.length, 2);
+  fresh([character({ referenceId: undefined, references: [] })]);
+  saved.messages.push({ id: "portrait-1", portraitCharacterId: "c1", image: { kind: "image", status: "complete", stored: true, url: "https://storage.example/test.png", id: "take-1" } });
+  response = await upload({ portraitMessageId: "portrait-1", characterId: "c1", skipAnalysis: "true", view: "Approved generated portrait" });
+  assert.equal(response.status, 200);
+  state = (await response.json()).state;
+  assert.equal(storedReads, 1, "server reads the existing stored image once");
+  assert.equal(state.characters[0].references.length, 1);
+  assert.equal(state.characters[0].referenceId, state.characters[0].references[0].id);
+  assert.equal(state.characters[0].locked, false, "approval does not silently lock identity");
+  assert.equal(analyseCalls.length, 0);
+  assert.equal((await upload({ portraitMessageId: "portrait-1", characterId: "other", skipAnalysis: "true" })).status, 404);
+  fresh([character({ referenceId: undefined, references: [] })]);
+  saved.messages.push({ id: "portrait-failed", portraitCharacterId: "c1", image: { kind: "image", status: "complete", stored: true, url: "https://storage.example/missing.png", id: "take-2" } });
+  response = await upload({ portraitMessageId: "portrait-failed", characterId: "c1", skipAnalysis: "true" });
+  assert.equal(response.status, 503);
+  assert.equal(created.length, 0, "failed stored-image reading cannot create a reference");
+  assert.equal(saved.messages[0].id, "portrait-failed", "failed approval preserves the generated portrait");
 
   // --- identity is the id, not the name -----------------------------------
   // Two characters legitimately share a display name. Addressing by id puts the
@@ -250,7 +286,8 @@ function character(overrides = {}) {
   const form = new FormData();
   form.set("file", photo());
   form.set("characterId", "c1");
-  response = await broken.POST({ formData: async () => form }, context);
+  form.set("expectedRevision", String(saved.revision));
+  response = await broken.POST(new Request("http://localhost/upload", { method: "POST", body: form }), context);
   assert.equal(response.status, 409);
   assert.deepEqual(deleted, ["ref-1"], "The stored reference is cleaned up");
 

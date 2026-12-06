@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="700" height="420" viewBox="0 0 700 420">
+    <rect width="100%" height="100%" fill="white"/>
+    <text x="350" y="32" text-anchor="middle" font-family="Arial" font-size="20" font-weight="bold">Synthetic Benchmark Metrics</text>
+    <text x="30" y="89" font-family="Arial" font-size="14">Accuracy</text>
+        <rect x="150" y="70" width="480" height="34" rx="5" fill="#eee"/>
+        <rect x="150" y="70" width="480" height="34" rx="5" fill="#4c78a8"/>
+        <text x="640" y="93" font-family="Arial" font-size="14">1.000</text><text x="30" y="147" font-family="Arial" font-size="14">Precision</text>
+        <rect x="150" y="128" width="480" height="34" rx="5" fill="#eee"/>
+        <rect x="150" y="128" width="480" height="34" rx="5" fill="#4c78a8"/>
+        <text x="640" y="151" font-family="Arial" font-size="14">1.000</text><text x="30" y="205" font-family="Arial" font-size="14">Recall</text>
+        <rect x="150" y="186" width="480" height="34" rx="5" fill="#eee"/>
+        <rect x="150" y="186" width="480" height="34" rx="5" fill="#4c78a8"/>
+        <text x="640" y="209" font-family="Arial" font-size="14">1.000</text><text x="30" y="263" font-family="Arial" font-size="14">F1</text>
+        <rect x="150" y="244" width="480" height="34" rx="5" fill="#eee"/>
+        <rect x="150" y="244" width="480" height="34" rx="5" fill="#4c78a8"/>
+        <text x="640" y="267" font-family="Arial" font-size="14">1.000</text><text x="30" y="321" font-family="Arial" font-size="14">Specificity</text>
+        <rect x="150" y="302" width="480" height="34" rx="5" fill="#eee"/>
+        <rect x="150" y="302" width="480" height="34" rx="5" fill="#4c78a8"/>
+        <text x="640" y="325" font-family="Arial" font-size="14">1.000</text>
+  </svg>

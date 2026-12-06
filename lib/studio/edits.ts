@@ -39,9 +39,11 @@ export const timelineClipSchema = z
   .object({
     id: z.string().min(1).max(100),
     sceneId: z.string().min(1).max(100),
+    shotId: z.string().min(1).max(300).optional(),
     sourceTakeId: z.string().min(1).max(100),
     sourceIn: z.number().min(0).max(600),
     sourceOut: z.number().min(0).max(600),
+    trimReview: z.string().max(350).optional(),
     clipVolume: z.number().min(0).max(1),
     dialogueVolume: z.number().min(0).max(1).optional(),
     musicVolume: z.number().min(0).max(1).optional(),

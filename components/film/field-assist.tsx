@@ -1,7 +1,5 @@
 "use client";
 
-import { ErrorNotice } from "@/components/ui/error-notice";
-
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { Loader2, X } from "lucide-react";
 import type { StudioState } from "@/types/studio";
@@ -18,13 +16,13 @@ export function FieldAssist({ projectId, state, field, label, value = "", sceneI
   const [result, setResult] = useState<AssistResult>();
   const [accepting, setAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState("");
-  const context = { title: state.title, premise: state.premise, sourceScript: state.sourceScript, world: state.world, visualStyle: state.visualStyle, creativeBrief: state.creativeBrief, setting: state.setting };
+  const context = { title: state.title, premise: state.premise, sourceScript: state.sourceScript, visualStyle: state.visualStyle, creativeBrief: state.creativeBrief };
   // Blur-saving this same answer can update scene metadata while help is in
   // flight. Cancel only when the actual decision or story context changes.
-  const scene = state.scenes.find(item => item.id === sceneId);
-  const depends = JSON.stringify([context, state.clipSeconds, state.language, scene?.requestedSeconds, scene?.dialogues, sceneId, characterId, dialogueId, value]);
+  const depends = JSON.stringify([context, sceneId, characterId, dialogueId, value]);
   useEffect(() => { assist.cancel(); setResult(undefined); }, [depends, assist.cancel]);
   const ask = async () => {
+    if (!window.confirm(`Ask Omni to ${label}? This sends an AI request that may incur a charge. Your current content remains editable.`)) return;
     setOpen(true); setAcceptError("");
     const response = await assist.ask({ field, language: state.language ?? "en", assist: state.assist ?? "guided", depends },
       { field, currentValue: value, sceneId, characterId, dialogueId, message: message.trim() || undefined, context }, { refresh: true });
@@ -48,8 +46,7 @@ export function FieldAssist({ projectId, state, field, label, value = "", sceneI
         <input id={`ask-${field}-${sceneId ?? characterId ?? "story"}-${dialogueId ?? ""}`} value={message} maxLength={2000} onChange={event => setMessage(event.target.value)} placeholder="For example: keep the mood hopeful" className="min-w-0 flex-1 rounded-lg border border-[var(--line)] px-3 py-2 text-sm" />
         <button type="submit" className="guest-pill" disabled={Boolean(assist.pendingKey)}>Ask</button>
       </form>
-      {assist.error ? <ErrorNotice message={assist.error}><button type="button" className="guest-pill" disabled={Boolean(assist.pendingKey)} onClick={() => void ask()}>Try again</button></ErrorNotice> : null}
-      {acceptError ? <ErrorNotice message={acceptError} /> : null}
+      {assist.error || acceptError ? <p role="alert" className="mt-3 text-sm">{assist.error || acceptError} <button type="button" className="underline" onClick={() => void ask()}>Try again</button></p> : null}
       <fieldset disabled={accepting}><AssistPanel result={result} pending={Boolean(assist.pendingKey)} guided={state.assist !== "custom"}
         onChoose={choice => void accept(choice.message)} onAccept={answer => void accept(answer)} onMore={() => void ask()} /></fieldset>
     </div> : null}
@@ -57,21 +54,22 @@ export function FieldAssist({ projectId, state, field, label, value = "", sceneI
 }
 
 /** Keeps the typed value in the help request even when a blur-save is in flight. */
-export function AssistedInput({ value = "", onSave, inputLabel, rows = 3, onDraftChange, describedBy, invalid, ...props }: Omit<ComponentProps<typeof FieldAssist>, "onAccept"> & {
+export function AssistedInput({ value = "", onSave, inputLabel, rows = 3, ...props }: Omit<ComponentProps<typeof FieldAssist>, "onAccept"> & {
   onSave: (value: string) => Promise<boolean>; inputLabel: string; rows?: number;
-  onDraftChange?: (value: string) => void; describedBy?: string; invalid?: boolean;
 }) {
   const [draft, setDraft] = useState(value);
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState("");
   const saveNumber = useRef(0);
-  const priorValue = useRef(value);
+  useEffect(() => setDraft(value), [value]);
   useEffect(() => {
-    const previous = priorValue.current;
-    priorValue.current = value;
-    // A delayed blur-save must not replace text typed while it was in flight.
-    setDraft(current => current === previous || current === value ? value : current);
-  }, [value]);
+    if (draft === value) return;
+    const warn = (event: Event) => event.preventDefault();
+    const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("studio:unsaved-check", warn);
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => { window.removeEventListener("studio:unsaved-check", warn); window.removeEventListener("beforeunload", beforeUnload); };
+  }, [draft, value]);
   const persist = async (next: string) => {
     if (next === value) return true;
     const request = ++saveNumber.current;
@@ -88,10 +86,10 @@ export function AssistedInput({ value = "", onSave, inputLabel, rows = 3, onDraf
     }
   };
   return <div><label className="block"><span className="text-xs font-medium">{inputLabel}</span>
-    <textarea aria-label={inputLabel} aria-describedby={describedBy} aria-invalid={invalid || undefined} className="decision-input mt-2" rows={rows} value={draft} onChange={event => { setDraft(event.target.value); onDraftChange?.(event.target.value); }}
+    <textarea aria-label={inputLabel} className="decision-input mt-2" rows={rows} value={draft} onChange={event => setDraft(event.target.value)}
       onBlur={() => void persist(draft)} /></label>
-    <p role="status" aria-live="polite" className="mt-1 min-h-4 text-xs text-[var(--muted)]">{saving ? "Saving…" : ""}</p>
-    {saveError ? <ErrorNotice message={saveError}><button type="button" className="guest-pill" disabled={saving} onClick={() => void persist(draft)}>Retry saving</button></ErrorNotice> : null}
-    <FieldAssist {...props} value={draft} onAccept={answer => { setDraft(answer); onDraftChange?.(answer); return persist(answer); }} />
+    {saving ? <p className="mt-1 text-xs text-[var(--muted)]">Saving…</p> : null}
+    {saveError ? <p className="mt-1 text-xs" role="alert">{saveError}</p> : null}
+    <FieldAssist {...props} value={draft} onAccept={answer => { setDraft(answer); return persist(answer); }} />
   </div>;
 }

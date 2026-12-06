@@ -30,6 +30,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   state.characters.push({ id: "other", name: "Other scene's character", appearance: "Red coat", locked: true, referenceId: "unused-photo" });
   assert.match(sceneReferenceProblem(state, state.scenes[0]), /scene image first/, "Written cast defaults to a composite first frame; unrelated photos do not require locking");
   const queue = loadTs("lib/studio/scene-jobs.ts", { "./store": store,
+    "./ltx": {nativeVideoEnabled:()=>true, assertLtxGenerationHealth:async()=>{}},
     "@/lib/prisma": { prisma: { filmSceneJob: { findUnique: async () => null, count: async () => 0 }, $transaction: async () => { throw new Error("queue transaction reached"); } } },
   });
   const enqueue = direct => queue.enqueueSceneJob("owner", "workspace", { requestId: "new-request", sceneId: "scene", kind: "video", text: "Generate the study", direct, plan: false });

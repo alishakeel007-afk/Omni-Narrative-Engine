@@ -10,9 +10,18 @@ export async function requireStudioUser() {
     // keys. getUser() makes a remote Auth request on every edit/poll, even when
     // the browser already holds a valid session. getClaims() still refreshes
     // expired sessions and securely falls back to Auth for legacy signing keys.
-    const { data, error } = await (await createClient()).auth.getClaims();
-    if (data?.claims.sub && !error) return { id: data.claims.sub };
-    failure = error;
+    const auth = (await createClient()).auth;
+    if (typeof auth.getClaims === "function") {
+      const { data, error } = await auth.getClaims();
+      if (data?.claims.sub && !error) return { id: data.claims.sub };
+      failure = error;
+    } else {
+      // Older clients can still verify a session with the Auth server. Never
+      // substitute getSession(), which does not independently verify identity.
+      const { data, error } = await auth.getUser();
+      if (data?.user && !error) return { id: data.user.id };
+      failure = error;
+    }
   } catch (error) {
     failure = error;
   }

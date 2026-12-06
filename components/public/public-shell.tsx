@@ -26,6 +26,7 @@ const links = [
   { href: "/#how-it-works", label: "How it works" },
   { href: "/#possibilities", label: "The possibilities" },
   { href: "/#questions", label: "Good to know" },
+  { href: "/research", label: "Research Lab" },
 ];
 
 export function PublicHeader({ account = false }: { account?: boolean }) {
@@ -65,7 +66,7 @@ export function PublicHeader({ account = false }: { account?: boolean }) {
             className="public-button public-button-small"
             href={(entry ? `/signup?next=${encodeURIComponent(entry)}` : "/signup") as Route}
           >
-            {account ? "Start your story" : "Start creating"}
+            {account ? "Start your story" : "Create a film"}
           </Link>
           <button
             className="public-menu-toggle"

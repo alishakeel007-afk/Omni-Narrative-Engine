@@ -158,8 +158,8 @@ const SUITES = [
   "tests/studio-workflow.cjs",
   "tests/studio-script.cjs",
   "tests/studio-script-fidelity.cjs",
-  "tests/studio-scripted-speech.cjs",
-  "tests/studio-narrated-intro.cjs",
+  // The merged production studio is English-only. The historical Urdu and
+  // narrated-intro adapters remain in source; worker contracts cover recovery.
   "tests/studio-assist.cjs",
   "tests/studio-cloudflare.cjs",
   "tests/studio-duration.cjs",
@@ -174,10 +174,14 @@ const SUITES = [
   "tests/studio-director.cjs",
   "tests/studio-ltx.cjs",
   "tests/studio-scene-retry.cjs",
+  "tests/scene-job-listing.cjs",
   "tests/studio-database-recovery.cjs",
   "tests/studio-reference.cjs",
   "tests/studio-reference-policy.cjs",
   "tests/studio-take-deletion.cjs",
+  "tests/studio-runtime.cjs",
+  "tests/image-bytes.cjs",
+  "tests/story-quality.cjs",
 ];
 
 // The project report uses the same inventory as this regression command.

@@ -4,42 +4,25 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
 
 (async () => {
   const types = loadTs("types/studio.ts");
-  const { filmProgress, SETUP_DECISIONS } = loadTs("lib/film/progress.ts");
+  const { filmProgress } = loadTs("lib/film/progress.ts");
   const { buildFilmPrompt } = loadTs("lib/film/prompt.ts");
   const { sceneSpeechFit } = loadTs("lib/film/dialogue.ts");
   const identity = loadTs("lib/studio/identity.ts");
   let state = types.normalizeStudioState({});
   assert.equal(filmProgress(state).percent, 0);
   state.premise = "Two partners bring their first shared story to life.";
-  let percent = filmProgress(state).percent;
-  assert.ok(percent > 0 && percent < 15, "An idea is one setup milestone");
-  for (const id of SETUP_DECISIONS.filter(id => id !== "idea")) {
-    state.completedDecisions = [...(state.completedDecisions ?? []), `setup:${id}`];
-    const next = filmProgress(state).percent;
-    assert.ok(next > percent, `${id} earns its own progress`); percent = next;
-  }
-  assert.equal(percent, 15);
+  assert.equal(filmProgress(state).percent, 15, "The compact Setup completes when its story input is saved");
+  state.completedDecisions = ["script:s:location"];
   state.characters = [{id:"a",name:"Ali",appearance:"Short dark hair and glasses.",locked:false}, {id:"b",name:"Bilal",appearance:"Curly hair and a beard.",locked:false}];
   state.scenes = [{id:"s",title:"The idea",description:"Ali and Bilal sit together at a desk with one laptop.",characterIds:["a","b"],dialogues:[],takes:[],direction:{}}];
-  percent = filmProgress(state).percent;
-  assert.ok(percent > 15 && percent < 30, "Building a script does not complete the entire 30% script stage");
-  state.completedDecisions.push("script:s:location");
-  assert.ok(filmProgress(state).percent > percent, "Leaving an optional decision open also completes that decision");
-  percent = filmProgress(state).percent;
   state.scenes[0].direction.wardrobe = {a:"red shirt",b:"blue jacket"};
-  assert.ok(filmProgress(state).percent > percent, "Saved per-person wardrobe advances progress");
-  percent = filmProgress(state).percent;
-  for (const phase of ["prepare", "submitting", "poll", "review", "publish"]) {
-    const next = filmProgress(state,[{id:"job",sceneId:"s",kind:"video",status:"running",phase}]).percent;
-    assert.ok(next > percent, `${phase} advances progress using a real worker milestone`);percent=next;
-  }
-  assert.ok(percent<100,"An active render never counts as a finished export");
+  assert.ok(filmProgress(state).percent < 100, "A script with no finished videos cannot count as exported");
   const route = loadTs("app/api/studio/[id]/route.ts", {
     "@/lib/supabase/server":{createClient:async()=>({auth:{getClaims:async()=>({data:{claims:{sub:"owner"}},error:null})}})},
     "@/lib/prisma":{prisma:{}},
     "@/lib/studio/store":{StudioError,loadStudio:async()=>({project:{id:"workspace",userId:"owner"},state:structuredClone(state)}),saveStudio:async(_loaded,next)=>{state=structuredClone(next);return state}},
   });
-  const post = body => route.POST(new Request("https://app.test/api/studio/workspace",{method:"POST",body:JSON.stringify(body)}),{params:Promise.resolve({id:"workspace"})});
+  const post = body => route.POST(new Request("https://app.test/api/studio/workspace",{method:"POST",body:JSON.stringify({expectedRevision:state.revision,...body})}),{params:Promise.resolve({id:"workspace"})});
   const dialogue = operation => post({action:"dialogue",sceneId:"s",operation});
   assert.equal((await dialogue({kind:"add",speakerIds:["a","b"],text:"Let us begin."})).status,200);
   let line = state.scenes[0].dialogues[0];

@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { requireStudioUser } from "@/lib/studio/auth";
+import sharp from "sharp";
 import { prisma } from "@/lib/prisma";
 import {
   loadStudio,
+  loadReferenceWorkspace,
   referenceData,
   saveStudio,
   StudioError,
@@ -11,6 +13,9 @@ import {
 import { analyseCharacter } from "@/lib/studio/ai";
 import { characterReferences } from "@/lib/studio/identity";
 import { generationLockMs } from "@/lib/film/duration";
+import { readBoundedMultipart } from "@/lib/studio/bounded-multipart";
+import { readOwnedPortrait } from "@/lib/studio/portrait-asset";
+import { databaseErrorDetails } from "@/lib/studio/database-error";
 export const runtime = "nodejs";
 export const maxDuration = 240;
 type Context = { params: Promise<{ id: string }> };
@@ -28,8 +33,12 @@ export async function POST(req: Request, context: Context) {
         "Wait for the current generation to finish before changing references.",
         409,
       );
-    const form = await req.formData();
-    const file = form.get("file");
+    const form = await readBoundedMultipart(req, 4 * 1024 * 1024 + 256 * 1024);
+    const expectedRevision = form.get("expectedRevision");
+    if (expectedRevision === null || !/^\d+$/.test(String(expectedRevision)) || !Number.isSafeInteger(Number(expectedRevision))) throw new StudioError("A valid workspace revision is required.", 400);
+    if (Number(expectedRevision) !== loaded.state.revision) throw new StudioError("This project changed. Reload before changing references.", 409);
+    let file = form.get("file");
+    const portraitMessageId = String(form.get("portraitMessageId") || "").trim();
     const requestedName = String(form.get("name") || "")
       .trim()
       .slice(0, 100);
@@ -69,6 +78,20 @@ export async function POST(req: Request, context: Context) {
       throw new StudioError(
         "A character supports six views. Remove an unused view before adding another.",
       );
+    if (portraitMessageId) {
+      if (file || !matching || !characterId || !skipAnalysis) throw new StudioError("Choose one existing character and one stored portrait.", 400);
+      const message = loaded.state.messages.find(item => item.id === portraitMessageId && item.portraitCharacterId === characterId);
+      if (!message) throw new StudioError("The portrait does not belong to this character.", 404);
+      const started = Date.now();
+      try {
+        const image = await readOwnedPortrait(loaded.project.id, message);
+        file = new File([new Uint8Array(image.bytes)], "approved-portrait", { type: image.mimeType });
+        console.info("[studio-portrait-approval]", JSON.stringify({ stage: "stored_image_read", outcome: "verified", durationMs: Date.now() - started }));
+      } catch (error) {
+        console.warn("[studio-portrait-approval]", JSON.stringify({ stage: "stored_image_read", outcome: "failed", durationMs: Date.now() - started, status: error instanceof StudioError ? error.status : 500 }));
+        throw error;
+      }
+    }
     if (
       !(file instanceof File) ||
       !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
@@ -92,6 +115,17 @@ export async function POST(req: Request, context: Context) {
             bytes.toString("ascii", 8, 12) === "WEBP";
     if (!valid)
       throw new StudioError("The uploaded file does not match its image type.");
+    // Magic bytes alone do not establish that the file is decodable. Validate
+    // before persisting it or sending it to the paid vision provider.
+    try {
+      const decoder = sharp(bytes, { limitInputPixels: 40_000_000, failOn: "error" });
+      const metadata = await decoder.metadata();
+      const expectedFormat = file.type === "image/jpeg" ? "jpeg" : file.type === "image/png" ? "png" : "webp";
+      if (metadata.format !== expectedFormat || !metadata.width || !metadata.height || (metadata.pages ?? 1) !== 1) throw new Error("Invalid image");
+      await decoder.stats();
+    } catch {
+      throw new StudioError("The character image is damaged or exceeds the supported image dimensions.");
+    }
     const image = { mimeType: file.type, data: bytes.toString("base64") };
     const previousImages = await Promise.all(
       refs.map((ref) => referenceData(loaded.project.id, ref.id, true)),
@@ -148,7 +182,9 @@ export async function POST(req: Request, context: Context) {
       tab: "plan",
       createdAt: new Date().toISOString(),
     });
-    return NextResponse.json({ state: await saveStudio(loaded, state) });
+    const saved = await saveStudio(loaded, state);
+    if (portraitMessageId) console.info("[studio-portrait-approval]", JSON.stringify({ stage: "reference_published", outcome: "saved" }));
+    return NextResponse.json({ state: saved });
   } catch (error) {
     if (createdId)
       await prisma.filmReference
@@ -166,28 +202,60 @@ export async function POST(req: Request, context: Context) {
   }
 }
 export async function GET(req: Request, context: Context) {
+  const correlationId = randomUUID();
+  const started = Date.now();
+  let operation = "session_verification";
+  let operationStarted = started;
+  const nextStage = (next: string) => {
+    console.info("[studio-reference]", JSON.stringify({ correlationId, operation, outcome: "ok", durationMs: Date.now() - operationStarted, totalMs: Date.now() - started }));
+    operation = next;
+    operationStarted = Date.now();
+  };
   try {
     const user = await requireStudioUser();
-    const loaded = await loadStudio(user.id, (await context.params).id);
+    nextStage("workspace_authorization_and_retrieval");
+    // Prisma's query duration includes pool acquisition; the adapter does not
+    // expose per-request acquisition timing separately.
+    const loaded = await loadReferenceWorkspace(user.id, (await context.params).id);
+    nextStage("reference_membership");
     const referenceId = new URL(req.url).searchParams.get("referenceId") || "";
     if (
-      !loaded.state.characters.some((character) =>
+      !loaded.characters.some((character) =>
         characterReferences(character).some((ref) => ref.id === referenceId),
       )
     )
       throw new StudioError("Reference not found.", 404);
-    const image = await referenceData(loaded.project.id, referenceId);
-    return new Response(Buffer.from(image.data, "base64"), {
+    nextStage("reference_record_retrieval");
+    const image = await referenceData(loaded.id, referenceId);
+    nextStage("image_validation");
+    if (typeof image.data !== "string" || typeof image.mimeType !== "string" || !/^image\/[a-z0-9.+-]+$/i.test(image.mimeType)) throw new StudioError("Reference image invalid.", 500);
+    const bytes = Buffer.from(image.data, "base64");
+    try {
+      // Metadata inspection does not decode pixels; avoid imposing a new size
+      // restriction on historical references which were already accepted.
+      const metadata = await sharp(bytes, { limitInputPixels: false, failOn: "error" }).metadata();
+      if (!metadata.width || !metadata.height || !metadata.format) throw new Error("Invalid image");
+    } catch { throw new StudioError("Reference image invalid.", 500); }
+    nextStage("response_construction");
+    const response = new Response(bytes, {
       headers: {
         "Content-Type": image.mimeType,
         "Cache-Control": "private, no-store",
         "X-Content-Type-Options": "nosniff",
+        "X-Request-Id": correlationId,
       },
     });
+    nextStage("complete");
+    return response;
   } catch (error) {
+    const invalidRecord = operation === "reference_record_retrieval" && error instanceof SyntaxError;
+    const databaseStage = !invalidRecord && (operation === "workspace_authorization_and_retrieval" || operation === "reference_record_retrieval");
+    const details = databaseStage && !(error instanceof StudioError) ? databaseErrorDetails(error) : undefined;
+    const category = invalidRecord ? "invalid_reference_format" : details?.category ?? (error instanceof StudioError ? error.status === 401 ? "unauthorized" : error.status === 404 ? "not_found" : operation === "image_validation" ? "invalid_image" : "invalid_data" : operation === "session_verification" ? "session_error" : "unexpected");
+    console.warn("[studio-reference]", JSON.stringify({ correlationId, operation, outcome: "failed", category, ...(details ? { code: details.code } : {}), durationMs: Date.now() - operationStarted, totalMs: Date.now() - started }));
     return NextResponse.json(
-      { error: error instanceof StudioError ? error.message : "Reference unavailable." },
-      { status: error instanceof StudioError ? error.status : 500 },
+      { error: "Reference unavailable." },
+      { status: error instanceof StudioError ? error.status : 500, headers: { "Cache-Control": "private, no-store", "X-Request-Id": correlationId } },
     );
   }
 }

@@ -12,25 +12,25 @@ export const FILM_STEPS: FilmStepMeta[] = [
     id: "setup",
     title: "Setup",
     description:
-      "Start from an idea or paste a script, then choose your language, visual style and how much help you want.",
+      "Group your story source, creative preferences, character setup and production settings in one place.",
   },
   {
     id: "script",
     title: "Script & Characters",
     description:
-      "Review scenes, characters and dialogue. Scene descriptions guide the visuals and are never spoken.",
+      "Review the story, quality report, characters, scenes and independent cinematic shots before production.",
   },
   {
     id: "generate",
-    title: "Generate Video",
+    title: "Production Studio",
     description:
-      "Create one video per scene, review and choose its take, then assemble your finished clips.",
+      "Generate and review independent shot storyboards and video takes, then assemble selected shots.",
   },
   {
     id: "edit",
     title: "Edit & Export",
     description:
-      "Trim, split and reorder clips, adjust the audio, then export a merged MP4.",
+      "Arrange selected shots and historical scene clips, make non-destructive edits, and export an MP4.",
   },
 ];
 

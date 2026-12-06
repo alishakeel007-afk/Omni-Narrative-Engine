@@ -5,7 +5,7 @@ import type {
   StudioTake,
   TimelineClip,
 } from "@/types/studio";
-import { continuityProblem, videoRevisionOverridden } from "@/lib/studio/identity";
+import { characterReferences, continuityProblem, takeRevisionProblem, videoRevisionOverridden } from "@/lib/studio/identity";
 import {
   clipSeconds as resolveClipSeconds,
   clipCapability,
@@ -23,7 +23,6 @@ import { clipProblem } from "./shots";
  * derivation of scenes into separate shot records, because that would turn one
  * source file into several and break exactly the thing the beats are for.
  *
- * English keeps native model audio; Urdu uses measured speech conditioning.
  */
 
 export const MAX_FILM_CLIPS = 24;
@@ -69,8 +68,13 @@ function castProblem(state: StudioState, scene: StudioScene) {
   );
   if (cast.length !== scene.characterIds.length)
     return "A character in this scene no longer exists. Fix the cast in Script & Characters.";
-  // Photo readiness is checked when choosing image conditioning. Text-only
-  // video remains available for the same cast using their written profiles.
+  const unready = cast.filter(
+    (character) => character.locked && !characterReferences(character).length,
+  );
+  if (unready.length)
+    return `${unready
+      .map((character) => character.name)
+      .join(", ")} ${unready.length > 1 ? "need" : "needs"} an approved reference before this scene can be generated.`;
   return null;
 }
 
@@ -85,17 +89,17 @@ export function sceneGeneration(
    * would under-report a project configured for longer clips.
    */
   capability: ClipCapability = clipCapability(),
+  allowExistingTakes = false,
 ): SceneGeneration {
-  const language = state.language ?? "en";
   const requestedSeconds = scene.requestedSeconds ?? state.clipSeconds ?? capability.defaultSeconds;
   const takes = scene.takes.filter(
     (take) => take.kind === "video" && take.status === "complete" && take.url,
   );
   const selected = takes.find((take) => take.id === scene.selectedVideoId);
-  const mine = jobs.filter((job) => job.sceneId === scene.id && job.kind !== "chat").slice().reverse();
+  const mine = jobs.filter((job) => job.sceneId === scene.id && job.kind !== "chat" && !job.storyboardShotId && !job.shotVideoShotId);
   const job =
     mine.find((item) => ACTIVE_JOB.includes(item.status)) ??
-    mine.find((item) => item.kind === "video") ??
+    mine.find((item) => item.status !== "complete") ??
     mine[0];
   const base = { scene, index, takes, job, requestedSeconds };
 
@@ -104,8 +108,7 @@ export function sceneGeneration(
 
   // A stopped job is reported before anything else: the user has to decide
   // whether to retry it, and a stale notice would hide that.
-  if (job && !["complete", "cancelled"].includes(job.status) &&
-    !(selected && videoRevisionOverridden(state, scene, selected) && !continuityProblem(state, scene, selected)))
+  if (job && !["complete", "cancelled"].includes(job.status) && !(job.status === "stale" && selected && videoRevisionOverridden(state, scene, selected)))
     return {
       ...base,
       status: "failed",
@@ -114,20 +117,21 @@ export function sceneGeneration(
       measuredSeconds: selected?.duration,
     };
 
-  const problem =
-    // Language first: if this project cannot be generated at all, saying so is
-    // more useful than listing what a scene is missing.
-    generationBlockedReason(language) ??
-    clipLengthProblem(scene.requestedSeconds ?? state.clipSeconds, capability) ??
-    castProblem(state, scene) ??
-    clipProblem({ scene, language, clipSeconds: resolveClipSeconds(requestedSeconds, capability) });
+  const canReuseExistingTake =
+    allowExistingTakes && selected?.status === "complete" && Boolean(selected.url);
+  const problem = canReuseExistingTake
+    ? null
+    : generationBlockedReason(state.language) ??
+      clipLengthProblem(scene.requestedSeconds ?? state.clipSeconds, capability) ??
+      castProblem(state, scene) ??
+      clipProblem({ scene, clipSeconds: resolveClipSeconds(requestedSeconds, capability) });
   if (problem) return { ...base, status: "blocked", problem, take: selected };
 
   if (!selected) return takes.length ? { ...base, status: "review", take: takes.at(-1),
     problem: "Review the finished take and choose Use take. Generating again creates a new paid take." } : { ...base, status: "pending" };
   // `stale` is set when the take's recorded requirements stopped matching the
   // scene, so an edit elsewhere never silently invalidates this one.
-  if (continuityProblem(state, scene, selected))
+  if (takeRevisionProblem(state, scene, selected) || continuityProblem(state, scene, selected))
     return {
       ...base,
       status: "stale",
@@ -163,9 +167,10 @@ export function filmGeneration(
   state: StudioState,
   jobs: SceneJob[],
   capability: ClipCapability = clipCapability(),
+  options: { allowExistingTakes?: boolean } = {},
 ): FilmGeneration {
   const scenes = state.scenes.map((scene, index) =>
-    sceneGeneration(state, scene, index, jobs, capability),
+    sceneGeneration(state, scene, index, jobs, capability, options.allowExistingTakes),
   );
   const counted = (status: SceneStatus) => scenes.filter((item) => item.status === status).length;
   const measuredSeconds = scenes.reduce((total, item) => total + (item.measuredSeconds ?? 0), 0);
@@ -221,8 +226,6 @@ export function assembleClips(state: StudioState): TimelineClip[] {
         sourceOut: take.duration,
         // The clip's own baked soundtrack. Not a dialogue-only control.
         clipVolume: take.nativeAudio ? 1 : 0,
-        ...(take.captionNarration && take.narration ? { texts: [{ text: take.narration.replace(/(.{1,42})(?:\s+|$)/g, "$1\n").trim(), x: 0.5, y: 0.82, size: 40, color: "#ffffff", start: 0, end: 0 }] } : {}),
-        ...(take.speechCaptions?.length ? { texts: take.speechCaptions.map(text => ({ ...text, text: text.text.replace(/(.{1,42})(?:\s+|$)/g, "$1\n").trim() })) } : {}),
       },
     ];
   });

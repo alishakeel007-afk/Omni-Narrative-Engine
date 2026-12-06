@@ -1,17 +1,131 @@
 import Link from "next/link";
-import { ArrowRight, BookOpen, MessageSquare } from "lucide-react";
+import {
+  ArrowRight,
+  BookOpen,
+  Clapperboard,
+  Film,
+  MessageSquare,
+  Scissors,
+} from "lucide-react";
+import {
+  CinematicVideo,
+  MotionToggle,
+  PublicMotion,
+} from "@/components/public/cinematic-video";
+import { PublicFooter, PublicHeader } from "@/components/public/public-shell";
+
+const stages = [
+  {
+    number: "01",
+    title: "Setup",
+    icon: MessageSquare,
+    description:
+      "Start with a story idea or paste your original script. Set the creative preferences, characters, and production choices that matter to you.",
+    detail: "Your original writing stays yours.",
+  },
+  {
+    number: "02",
+    title: "Script & Characters",
+    icon: BookOpen,
+    description:
+      "Review and refine the story, run structural checks, request an optional semantic assessment, and shape the Character Bible and scene plan.",
+    detail: "A scene can contain multiple independent cinematic shots.",
+  },
+  {
+    number: "03",
+    title: "Generate Video",
+    icon: Clapperboard,
+    description:
+      "Prepare and review shot-specific storyboards, approve your choices, then generate video takes. Compare takes and inspect quality evidence.",
+    detail: "Generation starts only when you choose a production action.",
+  },
+  {
+    number: "04",
+    title: "Edit & Export",
+    icon: Scissors,
+    description:
+      "Add selected shots to the timeline, trim and arrange clips, relink media when needed, then review and export your film.",
+    detail: "Timeline edits are non-destructive; original takes remain preserved.",
+  },
+];
 
 export default function GuidePage() {
-  return <main className="mx-auto max-w-3xl px-5 py-12">
-    <BookOpen size={24} aria-hidden /><h1 className="mt-4 text-3xl font-semibold tracking-tight">One story. One decision at a time.</h1>
-    <p className="mt-4 text-sm leading-7 text-[var(--muted)]">Start with a rough idea. Each of the four stages has small parts, with Back and Continue controls. Your answers save as you go, and the part menu lets you revisit a decision.</p>
-    <ol className="mt-8 space-y-6">{[
-      ["Setup", "Share your rough idea or existing script. Choose a title, visual feel, audience, mood and ending. Optional decisions can stay open."],
-      ["Script & Characters", "Arrange the story, review one character at a time, then work through each scene’s action and dialogue. Upload or generate a reference, review it, and lock the character before generating their scenes."],
-      ["Generate Video", "Create and approve the scene image first, then generate the video and select a take. If an image or video does not match, choose whether to keep or delete it before generating a replacement. Older saved takes stay collapsed. Once every scene is ready, assemble them."],
-      ["Edit & Export", "Watch the story, trim and arrange clips, add optional text, adjust sound, and export a merged MP4. Your original takes stay preserved unless you explicitly delete them."],
-    ].map(([title, copy], index) => <li key={title} className="flex gap-4"><span className="story-scene-index">{index + 1}</span><div><h2 className="font-semibold">{title}</h2><p className="mt-2 text-sm leading-7 text-[var(--muted)]">{copy}</p></div></li>)}</ol>
-    <div className="mt-9 rounded-2xl border border-[var(--line)] p-5"><h2 className="flex items-center gap-2 font-semibold"><MessageSquare size={17} aria-hidden /> Ask Omni when you need it</h2><p className="mt-3 text-sm leading-7 text-[var(--muted)]">The Ask Omni control beside a decision uses your rough story, saved script and the selected scene or character. Add a specific request if you like. Suggestions are proposals: choose one to apply it, or keep writing your own. Image and video generation start only from their generation buttons.</p></div>
-    <Link href="/dashboard?new=1" className="decision-next mt-8">Start a story <ArrowRight size={16} aria-hidden /></Link>
-  </main>;
+  return (
+    <PublicMotion>
+      <div className="public-site public-guide">
+        <a className="public-skip" href="#guide-content">
+          Skip to content
+        </a>
+        <PublicHeader />
+        <main id="guide-content">
+          <section className="public-guide-hero">
+            <div className="public-guide-hero-media">
+              <CinematicVideo film="emerald-world" priority />
+              <div className="public-guide-hero-shade" />
+              <div className="public-guide-hero-copy">
+                <span className="public-eyebrow light">HOW OMNI-NARRATIVE WORKS</span>
+                <h1>One story, from first idea to final cut.</h1>
+                <p>
+                  A guided filmmaking workspace that keeps your story and
+                  creative decisions at the center.
+                </p>
+              </div>
+              <MotionToggle compact />
+            </div>
+            <div className="public-guide-intro">
+              <span className="public-eyebrow">YOUR CREATIVE WORKFLOW</span>
+              <h2>Four connected stages. You stay in control.</h2>
+              <p>
+                Move between stages as your project develops. Your changes are
+                saved with the workspace, and generation is always an explicit
+                choice.
+              </p>
+            </div>
+          </section>
+
+          <ol className="public-guide-stages">
+            {stages.map(({ number, title, icon: Icon, description, detail }) => (
+              <li className="public-guide-stage" key={number}>
+                <span className="public-guide-stage-number">{number}</span>
+                <div className="public-guide-stage-icon" aria-hidden="true">
+                  <Icon size={20} />
+                </div>
+                <h2>{title}</h2>
+                <p>{description}</p>
+                <small>{detail}</small>
+              </li>
+            ))}
+          </ol>
+
+          <section className="public-guide-note">
+            <div>
+              <MessageSquare size={20} aria-hidden />
+              <h2>Ask Omni when you want a suggestion.</h2>
+            </div>
+            <p>
+              Ask Omni can use your saved story and the selected scene or
+              character to suggest a direction. Suggestions are optional:
+              review them, choose one to apply, or keep your own version.
+              Creating an image, video, or semantic story evaluation always
+              requires a separate action.
+            </p>
+          </section>
+
+          <section className="public-guide-cta">
+            <div className="public-guide-cta-icon" aria-hidden="true">
+              <Film size={22} />
+            </div>
+            <div>
+              <h2>Ready to make a story of your own?</h2>
+              <p>Begin with an idea, a scene, or a script you already love.</p>
+            </div>
+            <Link href="/#start-story" className="public-button public-button-lime">
+              Start your story <ArrowRight size={16} aria-hidden />
+            </Link>
+          </section>
+        </main>
+        <PublicFooter />
+      </div>
+    </PublicMotion>
+  );
 }

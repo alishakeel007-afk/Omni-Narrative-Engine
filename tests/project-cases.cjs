@@ -147,12 +147,12 @@ test("BL-03", "business", "Legacy narrator text consumes no spoken budget", "60 
   const actual = speech.sceneSpeechGuidance({ dialogues: [{ character: "Narrator", text: words(60) }, { character: "Aleeza", text: "Come inside" }] }, "en", 5);
   assert.equal(actual.words, 2); assert.equal(actual.lines, 1); return actual;
 });
-test("BL-04", "business", "Written profiles can generate directly without reference approval", "Unlocked character with written appearance; no uploaded photo", "No reference gate", () => {
-  const state = fresh(); assert.equal(reference.sceneReferenceProblem(state, state.scenes[0]), undefined); return { referenceGate: false };
+test("BL-04", "business", "Reference-based mode asks for a scene composition", "Unlocked character with written appearance; reference-based mode selected", "Scene image requested; explicit text mode is tested separately", () => {
+  const state = fresh(); const message = reference.sceneReferenceProblem(state, state.scenes[0]); assert.match(message, /scene image first/); return { message };
 });
 test("BL-05", "business", "A photo outside the scene cast imposes no approval gate", "Referenced character exists but is absent from this scene", "No reference gate", () => {
   const state = fresh(); state.characters.push({ id: "absent", name: "Other", appearance: "Red coat", locked: false, referenceId: "other-photo" });
-  assert.equal(reference.sceneReferenceProblem(state, state.scenes[0]), undefined); return { referenceGate: false };
+  const message = reference.sceneReferenceProblem(state, state.scenes[0]); assert.match(message, /scene image first/); assert.doesNotMatch(message, /Review and lock/); return { unrelatedPhotoGate: false };
 });
 test("BL-06", "business", "Uploaded reference must be locked before generation", "In-cast photo; character unlocked", "Actionable review-and-lock message", () => {
   const state = fresh(); state.characters[0].referenceId = "photo";
@@ -183,12 +183,12 @@ test("IT-02", "integration", "Another owner cannot read or edit a project", "Aut
   const statuses = [(await api.get()).status, (await api.post({ action: "workflow", patch: { title: "Changed" } })).status];
   assert.deepEqual(statuses, [404, 404]); assert.equal(api.saves, 0); return { statuses, saves: api.saves };
 });
-test("IT-03", "integration", "Saving another workflow step preserves existing settings", "Save title and Urdu language; then save script step only", "200; title/language retained; revision advances twice", async () => {
+test("IT-03", "integration", "Saving another workflow step preserves existing settings", "Save title and English language; then save script step only", "200; title/language retained; revision advances twice", async () => {
   const api = apiFixture(), revision = api.state.revision;
-  assert.equal((await api.post({ action: "workflow", patch: { title: "Rain film", language: "ur" } })).status, 200);
+  assert.equal((await api.post({ action: "workflow", patch: { title: "Rain film", language: "en" } })).status, 200);
   const response = await api.post({ action: "workflow", patch: { step: "script" } });
   const { state } = await response.json(); assert.equal(response.status, 200);
-  assert.equal(state.title, "Rain film"); assert.equal(state.language, "ur"); assert.equal(state.step, "script"); assert.equal(state.revision, revision + 2);
+  assert.equal(state.title, "Rain film"); assert.equal(state.language, "en"); assert.equal(state.step, "script"); assert.equal(state.revision, revision + 2);
   return { status: response.status, title: state.title, language: state.language, revisionDelta: 2 };
 });
 test("IT-04", "integration", "Invalid workflow input never mutates stored state", "Unsupported language, unknown revision field, invalid step, off-list 7s", "400 for all; no saves; state unchanged", async () => {

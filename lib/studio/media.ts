@@ -1,5 +1,7 @@
 import { getEnvValue } from "@/lib/env";
 import { createHash } from "node:crypto";
+import { characterAppearanceText } from "@/lib/film/character-details";
+import { sceneImageRequirements } from "./identity";
 import { referenceData, StudioError } from "./store";
 import { scenePrompt } from "./logic";
 import type {
@@ -7,7 +9,9 @@ import type {
   StudioState,
   StudioTake,
 } from "@/types/studio";
-import { uploadToSupabaseStorage } from "@/lib/supabase-storage";
+import { uploadTtsAudioToStorage } from "@/lib/audio/tts-storage";
+import { assertGeneratedMediaStorage, uploadToSupabaseStorage } from "@/lib/supabase-storage";
+import { fitMp4ToStorage } from "./video-storage";
 import {
   boundImagePrompt,
   characterReferences,
@@ -18,14 +22,17 @@ import {
 import { startQwenImage } from "./qwen";
 import { startCloudflareImage } from "./cloudflare";
 import { imageBackend } from "./image-backend";
-import { nativeVideoEnabled, startLtxVideo, type LtxVideoInput } from "./ltx";
-import { generationBlockedReason } from "@/lib/film/language";
+import { validatePortraitImage } from "./portrait-image";
+import { nativeVideoEnabled, readBounded, startLtxVideo } from "./ltx";
+import { resolveVideoGeneration } from "@/lib/film/character-generation";
+import {
+  generationBlockedReason,
+  unsupportedProductionTextProblem,
+} from "@/lib/film/language";
 import { clipLengthProblem, clipSeconds as resolveClipSeconds } from "@/lib/film/duration";
 import { buildFilmPrompt } from "@/lib/film/prompt";
+import { sceneReferenceProblem } from "@/lib/film/reference";
 import { clipProblem } from "@/lib/film/shots";
-import { referenceTakeProblem, sceneReferenceProblem } from "@/lib/film/reference";
-import { RENDER_CREATIVE_GUIDANCE } from "@/lib/film/creative-direction";
-import { prepareScriptedSpeech, type ScriptedSpeech } from "./scripted-speech";
 
 export async function magicHour(path: string, body?: object) {
   const key = getEnvValue(["MAGIC_HOUR_API_KEY"]);
@@ -79,10 +86,12 @@ export async function startChatImage(
   draftId: string,
   request: StudioImageRequest,
   name = "Director image",
+  recovery?: { jobId: string },
 ): Promise<StudioTake> {
-  request = { ...request, prompt: `${request.prompt}\n${RENDER_CREATIVE_GUIDANCE}` };
+  const textProblem = unsupportedProductionTextProblem([request.prompt]);
+  if (textProblem) throw new StudioError(textProblem, 422);
   const backend = imageBackend();
-  if (backend.cloudflare) return startCloudflareImage(draftId, request);
+  if (backend.cloudflare) return startCloudflareImage(draftId, request, recovery);
   if (backend.selfHosted && request.referenceIds.length)
     return startQwenImage(draftId, request);
   const ids = [...new Set(request.referenceIds)];
@@ -137,20 +146,11 @@ export async function startMedia(
   sceneId: string,
   kind: "image" | "video",
   direct: boolean,
-  options: {
-    /** Only reconstruct pre-update, unconfirmed submissions without changing their fingerprint. */
-    legacyNativeSpeech?: boolean;
-    preparedSpeech?: ScriptedSpeech[];
-    onSpeechPrepared?: (assets: ScriptedSpeech[]) => Promise<void>;
-    instructions?: string;
-    parentReferenceId?: string;
-    requestId?: string;
-    onLtxSubmission?: (input: LtxVideoInput) => Promise<void>;
-  } = {},
+  options: { instructions?: string; parentReferenceId?: string; requestId?: string } = {},
 ): Promise<StudioTake> {
+  const unavailable = generationBlockedReason(state.language);
+  if (unavailable) throw new StudioError(unavailable, 503);
   if (kind === "video") {
-    const unavailable = generationBlockedReason(state.language);
-    if (unavailable) throw new StudioError(unavailable, 503);
     const lengthProblem = clipLengthProblem(state.scenes.find(item => item.id === sceneId)?.requestedSeconds ?? state.clipSeconds);
     if (lengthProblem) throw new StudioError(lengthProblem);
     if (!nativeVideoEnabled() && (state.scenes.find(item => item.id === sceneId)?.requestedSeconds ?? state.clipSeconds ?? 5) > 5.05)
@@ -159,36 +159,28 @@ export async function startMedia(
   const {
     scene,
     cast,
-    prompt: imagePrompt,
+    prompt: basePrompt,
     continuityKey,
   } = scenePrompt(state, sceneId);
-  const basePrompt = kind === "image" ? imagePrompt : buildFilmPrompt({
-    state, scene, language: state.language ?? "en",
-    clipSeconds: resolveClipSeconds(scene.requestedSeconds ?? state.clipSeconds),
-    imageConditioned: !direct && scene.takes.some(take => take.id === scene.selectedImageId && take.kind === "image" && take.status === "complete" && !!take.url),
-  });
   const referenceLimit = imageBackend().referenceLimit;
-  if (kind === "image" && cast.filter(character => character.locked && characterReferences(character).length).length > referenceLimit)
+  if (cast.length > referenceLimit)
     throw new StudioError(
       `Split this shot into groups of ${referenceLimit} characters or fewer so every character receives a reference input.`,
     );
   const failed = [...scene.takes]
     .reverse()
     .find((take) => take.kind === kind && take.continuity?.status === "failed");
-  const corrections = [
-    failed?.continuity?.sceneCheck?.verdict === "mismatch" ? failed.continuity.sceneCheck.notes : "",
-    ...(failed?.continuity?.checks?.filter(check => check.verdict === "mismatch").map(check => check.notes) ?? []),
-  ].filter(Boolean).join("; ");
-  const opening = kind === "image" ? "Create ONE coherent opening reference frame for the scene below. Show its starting composition before the main movement begins, with the named cast, setting, lighting and key props. A still image cannot show a whole sequence: use one camera view, never a storyboard, collage, split screen or multiple copies of a character. " : "";
-  const prompt = `${opening}${basePrompt}${corrections ? `\nCorrect these observed defects from the last rejected take while preserving the approved reference views: ${corrections}` : ""}${options.instructions ? `\nDirector's complete take requirements:\n${options.instructions}` : ""}`;
+  const corrections = failed?.continuity?.checks
+    ?.filter((check) => check.verdict === "mismatch")
+    .map((check) => check.notes)
+    .join("; ");
+  const prompt = `${basePrompt}${corrections ? `\nCorrect these observed defects from the last rejected take while preserving the approved reference views: ${corrections}` : ""}${options.instructions ? `\nDirector's complete take requirements:\n${options.instructions}` : ""}`;
   if (scene.characterIds.length !== cast.length)
     throw new StudioError(
       "A scene character is missing. Update the cast first.",
     );
-  if ((kind === "image" || !direct) && cast.some(character => !character.locked && characterReferences(character).length))
-    throw new StudioError("Review and lock this scene's character references in Script & Characters before generating.");
   if (
-    (kind === "image" || !direct) && cast.some(
+    cast.some(
       (character) =>
         character.locked && !characterReferences(character).length,
     )
@@ -199,16 +191,15 @@ export async function startMedia(
   const anchoredCast = cast.filter(
     (character) => character.locked && characterReferences(character).length,
   );
+  const sceneCast = cast.map(character => ({ characterId: character.id, name: character.name, appearance: characterAppearanceText(character), wardrobe: scene.direction?.wardrobe?.[character.id] }));
+  if ((kind === "image" || !direct) && cast.some(character => !character.locked && characterReferences(character).length))
+    throw new StudioError("Review and lock this scene's character references before generating.");
   if (kind === "video" && !direct) {
     const problem = sceneReferenceProblem(state, scene);
     if (problem) throw new StudioError(problem);
   }
-  const sceneCast = cast.map(character => ({ characterId: character.id, name: character.name,
-    appearance: identityProfile(character).appearance, wardrobe: scene.direction?.wardrobe?.[character.id] || character.details?.clothing }));
-  const identity = (kind === "video" && direct ? [] : anchoredCast).map(character => {
-    const wardrobe = scene.direction?.wardrobe?.[character.id] || character.details?.clothing;
-    return { ...identityProfile(character), ...(wardrobe ? { sceneWardrobe: wardrobe } : {}) };
-  });
+  const identity = (kind === "video" && direct ? [] : anchoredCast).map(character => ({ ...identityProfile(character),
+    ...(scene.direction?.wardrobe?.[character.id] ? { sceneWardrobe: scene.direction.wardrobe[character.id] } : {}) }));
   let result;
   if (kind === "image") {
     return {
@@ -218,21 +209,20 @@ export async function startMedia(
           prompt,
           referenceIds: [
             ...conditioningReferences(
-              imageBackend().cloudflare ? identity.map(person => ({ ...person, referenceIds: person.referenceIds.slice(0, 1) })) : identity,
+              cast.length > 1 ? identity.map(person => ({ ...person, referenceIds: person.referenceIds.slice(0, 1) })) : identity,
               referenceLimit - (options.parentReferenceId ? 1 : 0),
             ),
             ...(options.parentReferenceId ? [options.parentReferenceId] : []),
           ],
           identity,
-          // A fresh request stays a fresh variation even after old takes were
-          // deleted. Retrying that request keeps its original seed.
           variation: options.requestId ? createHash("sha256").update(options.requestId).digest().readUInt32BE(0) : scene.takes.filter((take) => take.kind === kind).length,
         },
         scene.title,
       )),
       continuityKey,
       sceneCast,
-      ...(sceneCast.length ? { continuity: { status: "pending", method: "visual-review" } as const } : {}),
+      sourceImageRequirements: sceneImageRequirements(state, scene),
+      ...(sceneCast.length ? { continuity: { status: "pending" as const, method: "visual-review" as const } } : {}),
     };
   } else {
     const image = scene.takes.find(
@@ -240,23 +230,27 @@ export async function startMedia(
     );
     const lockedReferences = anchoredCast;
     if (nativeVideoEnabled()) {
+      if (!direct && cast.length && !image?.url) throw new StudioError("Choose a checked scene image first.");
       if (image && !direct) {
         if (!image.url) throw new StudioError("The selected scene image is unavailable.");
-        const problem = referenceTakeProblem(state, scene, image);
-        if (problem) throw new StudioError(problem);
+        const problem = continuityProblem(state, scene, image);
+        // An unavailable or uncertain visual check should not discard a
+        // legitimate render request. Keep a confirmed mismatch blocked, but
+        // allow the video to proceed and require review before selection/export.
+        const reviewPending = ["pending", "review", "error"].includes(
+          image.continuity?.status || "",
+        );
+        if (problem && !reviewPending) throw new StudioError(problem);
         if (image.continuityKey ? image.continuityKey !== continuityKey : image.prompt !== basePrompt || lockedReferences.length > 0)
           throw new StudioError("The selected image uses an older scene or character profile. Generate a new scene image first.");
       }
       // One source video, however many internal cuts it carries. The prompt is
       // chronological prose with explicit cut markers, and the length asked for
       // is whatever this deployment is configured and validated for.
-      const language = state.language ?? "en";
-      // English keeps LTX's complete native soundtrack. Urdu speech conditions
-      // the audio-to-video model before visuals are generated.
-      const unavailable = generationBlockedReason(language);
+      const unavailable = generationBlockedReason(state.language);
       if (unavailable) throw new StudioError(unavailable, 503);
       const seconds = resolveClipSeconds(scene.requestedSeconds ?? state.clipSeconds);
-      const problem = clipProblem({ scene, language, clipSeconds: seconds });
+      const problem = clipProblem({ scene, clipSeconds: seconds });
       if (problem) throw new StudioError(problem);
       const direction = [
         corrections
@@ -266,38 +260,32 @@ export async function startMedia(
       ]
         .filter(Boolean)
         .join("\n");
-      const speech = options.legacyNativeSpeech ? [] : language === "ur" ? await prepareScriptedSpeech(state, scene, options.preparedSpeech, options.onSpeechPrepared) : [];
-      const conditioned = language === "ur" && speech.length > 0;
-      const captionLines = scene.dialogues.filter(line => line.text.trim());
+      const filmPrompt = buildFilmPrompt({
+        state,
+        scene,
+        clipSeconds: seconds,
+        instructions: direction || undefined,
+      });
+      const textProblem = unsupportedProductionTextProblem([filmPrompt]);
+      if (textProblem) throw new StudioError(textProblem, 422);
       return startLtxVideo({
-        ...(speech.length ? { speech } : {}),
-        ...(conditioned ? { speechMode: "condition" as const } : {}),
-        ...(language === "en" && scene.captionNarration && captionLines.length ? { captions: captionLines.map((line, index) => ({ text: line.text, x: .5, y: .82, size: 40, color: "#ffffff", start: index * seconds / captionLines.length, end: (index + 1) * seconds / captionLines.length })) } : {}),
-        captionNarration: !!scene.captionNarration,
-        ...(scene.narration ? { narration: scene.narration, captionNarration: !!scene.captionNarration } : {}),
-        prompt: buildFilmPrompt({
-          imageConditioned: !direct && !!image?.url,
-          state,
-          scene,
-          language,
-          clipSeconds: seconds,
-          instructions: direction || undefined,
-          suppliedSpeech: conditioned,
-        }),
+        generationRoute: resolveVideoGeneration(state.characters, scene.characterIds),
+        prompt: filmPrompt,
         imageUrl: !direct ? image?.url : undefined,
-        sceneCast,
         conditioningMode: direct || !image?.url ? "text" : "scene-image",
+        sceneCast,
         identity,
         continuityKey,
         requestId: options.requestId,
         seconds: scene.requestedSeconds ?? state.clipSeconds ?? 5,
-      }, options.onLtxSubmission);
+      });
     }
-    if (scene.narration?.trim() || scene.dialogues.some(line => line.text.trim()))
-      throw new StudioError("Scripted speech requires the Modal video worker. Configure it before generating spoken scenes.", 503);
     if (!direct && image) {
       const problem = continuityProblem(state, scene, image);
-      if (problem) throw new StudioError(problem);
+      const reviewPending = ["pending", "review", "error"].includes(
+        image.continuity?.status || "",
+      );
+      if (problem && !reviewPending) throw new StudioError(problem);
       if (
         image.continuityKey
           ? image.continuityKey !== continuityKey
@@ -353,9 +341,7 @@ export async function startMedia(
     prompt,
     continuityKey,
     identity,
-    sceneCast,
-    conditioningMode: direct ? "text" : "scene-image",
-    ...(identity.length || sceneCast.length
+    ...(identity.length
       ? { continuity: { status: "pending", method: "visual-review" } as const }
       : {}),
     createdAt: new Date().toISOString(),
@@ -365,6 +351,7 @@ export async function archiveTake(
   projectId: string,
   sceneId: string,
   take: StudioTake,
+  options?: { validatePortrait?: boolean },
 ) {
   if (!take.url) return;
   const url = new URL(take.url);
@@ -376,12 +363,13 @@ export async function archiveTake(
   });
   if (!response.ok)
     throw new StudioError("Could not download the completed take.");
-  const bytes = await response.arrayBuffer();
-  if (bytes.byteLength > 50 * 1024 * 1024)
-    throw new StudioError("The take is too large to archive automatically.");
   const isVideo = take.kind === "video";
+  const bytes = await readBounded(response, (isVideo ? 100 : 50) * 1024 * 1024);
+  const portraitFormat = !isVideo && options?.validatePortrait ? await validatePortraitImage(bytes) : undefined;
+  const storage = isVideo ? await assertGeneratedMediaStorage("video").catch(() => { throw new StudioError("The completed video could not be archived because storage could not be verified. Retry the saved job; do not start another generation.", 503); }) : undefined;
+  const output = storage ? await fitMp4ToStorage(bytes, storage.fileSizeLimit!) : bytes;
   const contentType =
-    response.headers.get("content-type") ||
+    (portraitFormat ? `image/${portraitFormat}` : response.headers.get("content-type")) ||
     (isVideo ? "video/mp4" : "image/png");
   const extension = isVideo
     ? "mp4"
@@ -395,11 +383,60 @@ export async function archiveTake(
       ? process.env.SUPABASE_VIDEO_BUCKET || "generated-videos"
       : process.env.SUPABASE_IMAGE_BUCKET || "generated-images",
     path: `studio/${projectId}/${sceneId}/${take.id}.${extension}`,
-    body: bytes,
+    body: new Uint8Array(output),
     contentType,
     upsert: true,
   });
   take.url = result.publicUrl;
   take.stored = true;
   delete take.error;
+}
+export async function generateVoices(
+  state: StudioState,
+  projectId: string,
+  sceneId: string,
+) {
+  const scene = state.scenes.find((item) => item.id === sceneId);
+  if (!scene) throw new StudioError("Scene not found.", 404);
+  const key = getEnvValue(["DEEPGRAM_TTS_API_KEY", "DEEPGRAM_API_KEY"]);
+  if (!key)
+    throw new StudioError(
+      "Configure DEEPGRAM_TTS_API_KEY to generate dialogue.",
+      503,
+    );
+  if (!scene.dialogues.length)
+    throw new StudioError(
+      "Add dialogue to the scene before generating voices.",
+    );
+  const lines = [...scene.dialogues];
+  for (let index = 0; index < lines.length; index++) {
+    if (lines[index].audioUrl) continue;
+    const response = await fetch(
+      `https://api.deepgram.com/v1/speak?model=${encodeURIComponent(getEnvValue(["DEEPGRAM_TTS_MODEL"]) || "aura-2-thalia-en")}`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Token ${key}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ text: lines[index].text }),
+        signal: AbortSignal.timeout(30000),
+      },
+    );
+    if (!response.ok)
+      throw new StudioError(
+        `Dialogue generation failed (${response.status}).`,
+        502,
+      );
+    lines[index] = {
+      ...lines[index],
+      audioUrl: await uploadTtsAudioToStorage({
+        audioBuffer: await response.arrayBuffer(),
+        contentType: response.headers.get("content-type") || "audio/mpeg",
+        projectId,
+        dialogueId: `${sceneId}-${index}`,
+      }),
+    };
+  }
+  return lines;
 }

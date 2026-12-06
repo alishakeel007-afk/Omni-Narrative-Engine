@@ -3,19 +3,28 @@ import { prisma } from "@/lib/prisma";
 import { loadStudio, saveStudio, StudioError } from "./store";
 import {
   characterReferences,
+  continuityProblem,
   sceneRequirements,
   sceneImageRequirements,
 } from "./identity";
-import { normalizeStudioState, type StudioState, type StudioTake } from "@/types/studio";
+import type { StudioState, StudioTake, ShotCorrectionProvenance } from "@/types/studio";
 import { clipFrames, clipLengthProblem, generationLockMs, VALIDATED_MAX_FRAMES } from "@/lib/film/duration";
 import { generationBlockedReason } from "@/lib/film/language";
 import { clipProblem } from "@/lib/film/shots";
 import { clipSeconds } from "@/lib/film/duration";
-import { canResumeLtxSubmission, ltxRequest, nativeVideoEnabled, type LtxVideoInput } from "./ltx";
+import { nativeVideoEnabled, assertLtxGenerationHealth } from "./ltx";
+import { resolveVideoGeneration } from "@/lib/film/character-generation";
+import { prepareApprovedStoryboardVideo, prepareFluxShot } from "./shot-request";
+import { storyboardRequirements } from "./storyboard-approval";
+import { plannedShotRequirements } from "@/lib/film/planned-shots";
+import { correctionSuggestions } from "@/lib/film/quality-report";
+import { shotVideoCurrent } from "./shot-video-state";
+import { hasRetainedStoryboard } from "./storyboard-spool";
 import { sceneReferenceProblem } from "@/lib/film/reference";
 
 export const json = (value: unknown) => JSON.parse(JSON.stringify(value));
 export const activeJobs = ["queued", "waiting", "running"];
+function hasRecoverableTake(value: unknown) { const take = value as Partial<StudioTake> | null; return Boolean(take && typeof take.providerId === "string" && take.providerId.trim() && typeof take.provider === "string"); }
 export type JobInput = {
   instructions?: string;
   requestId: string;
@@ -36,12 +45,15 @@ export type JobInput = {
    * and risk restating the dialogue the structured prompt already carries.
    */
   plan?: boolean;
+  storyboard?: { shotId: string; expectedRevision: number };
+  shotVideo?: { shotId: string; storyboardId: string; expectedRevision: number; providerSeconds?: number };
+  correction?: { takeId: string; evaluationId: string; characterId: string };
 };
 export type JobSnapshot = {
-  speechVersion?: 1 | 2;
-  preparedSpeech?: import("./scripted-speech").ScriptedSpeech[];
   instructions?: string;
-  ltxSubmission?: LtxVideoInput;
+  correction?: ShotCorrectionProvenance;
+  shotVideo?: { takeId: string; shotId: string; storyboardId: string; fingerprint: string; request: Awaited<ReturnType<typeof prepareApprovedStoryboardVideo>>["request"]; provenance: Awaited<ReturnType<typeof prepareApprovedStoryboardVideo>>["provenance"] };
+  storyboard?: { versionId: string; shotId: string; fingerprint: string; request: Awaited<ReturnType<typeof prepareFluxShot>>["request"]; provenance: Awaited<ReturnType<typeof prepareFluxShot>>["provenance"] };
   state: StudioState;
   requirements: string;
   key: string;
@@ -110,52 +122,44 @@ export function requestedKind(text: string): "chat" | "image" | "video" {
     ? "image"
     : "video";
 }
-export async function listSceneJobs(userId: string, workspaceId: string, options: { loaded?: Awaited<ReturnType<typeof loadStudio>>; includeThreads?: boolean } = {}) {
-  if (options.loaded?.project.id !== workspaceId || options.loaded.project.userId !== userId)
-    await loadStudio(userId, workspaceId);
-  const [jobs, threads] = await Promise.all([
-    prisma.filmSceneJob.findMany({
-      where: { workspaceId, userId },
-      orderBy: { createdAt: "asc" },
-      take: 300,
-      select: {
-        id: true,
-        sceneId: true,
-        threadId: true,
-        kind: true,
-        status: true,
-        phase: true,
-        text: true,
-        error: true,
-        result: true,
-        dependsOnId: true,
-        cancelRequested: true,
-        createdAt: true,
-      },
-    }),
-    options.includeThreads === false ? Promise.resolve([]) : prisma.filmSceneThread.findMany({
-      where: { workspaceId },
-      orderBy: { createdAt: "asc" },
-    }),
-  ]);
-  // Only uncertain submissions need their private snapshots for recovery.
-  // Completed jobs can contain a whole project snapshot each; never pull all
-  // of those across the database connection on a progress poll.
-  const uncertainIds = jobs.filter(job => job.phase === "submitting" && ["failed", "blocked", "needs_attention"].includes(job.status)).map(job => job.id);
-  const uncertain = uncertainIds.length ? await prisma.filmSceneJob.findMany({
-    where: { id: { in: uncertainIds }, workspaceId, userId },
-    select: { id: true, kind: true, phase: true, snapshot: true },
-  }) : [];
-  return {
-    jobs: jobs.map(job => ({
-      id: job.id, sceneId: job.sceneId, threadId: job.threadId, kind: job.kind,
-      status: job.status, phase: job.phase, text: job.text, error: job.error,
-      result: job.result, dependsOnId: job.dependsOnId, cancelRequested: job.cancelRequested, createdAt: job.createdAt,
-      retryable: ["failed", "blocked", "needs_attention"].includes(job.status) &&
-        (job.phase !== "submitting" || uncertain.some(saved => saved.id === job.id && canResumeLtxSubmission(saved))),
-    })),
-    threads,
+export async function listSceneJobs(userId: string, workspaceId: string, loaded?: Awaited<ReturnType<typeof loadStudio>>, options: { includeThreads?: boolean } = {}) {
+  if (loaded) {
+    if (loaded.project.id !== workspaceId || loaded.project.userId !== userId) throw new StudioError("Project not found.", 404);
+  } else await loadStudio(userId, workspaceId);
+  type Listed = {
+    id: string; sceneId: string; threadId: string; kind: string; status: string; phase: string; text: string;
+    error: string | null; result: unknown; dependsOnId: string | null; cancelRequested: boolean; createdAt: Date;
+    storyboardShotId: string | null; shotVideoShotId: string | null; correctionRequest: boolean;
+    hasProviderTake: boolean; savedProviderTake: boolean; retainedRequest: import("@/types/studio").StudioImageRequest | null;
   };
+  const [rows, threads] = await Promise.all([
+    // Extract only queue metadata in PostgreSQL. Each immutable snapshot can
+    // contain an entire film; progress polling must never download 300 films.
+    prisma.$queryRaw<Listed[]>`
+      SELECT "id", "sceneId", "threadId", "kind", "status", "phase", "text",
+        "error", "result", "dependsOnId", "cancelRequested", "createdAt",
+        "snapshot" #>> '{storyboard,shotId}' AS "storyboardShotId",
+        "snapshot" #>> '{shotVideo,shotId}' AS "shotVideoShotId",
+        coalesce("snapshot" ? 'correction', false) AS "correctionRequest",
+        coalesce(jsonb_typeof("providerTake" -> 'providerId') = 'string'
+          AND length(btrim("providerTake" ->> 'providerId')) > 0
+          AND jsonb_typeof("providerTake" -> 'provider') = 'string', false) AS "hasProviderTake",
+        coalesce("providerTake" <> 'null'::jsonb, false) AS "savedProviderTake",
+        CASE WHEN "status" IN ('failed', 'needs_attention')
+          THEN "snapshot" #> '{storyboard,request}' ELSE NULL END AS "retainedRequest"
+      FROM "FilmSceneJob" WHERE "workspaceId" = ${workspaceId} AND "userId" = ${userId}
+      ORDER BY CASE WHEN "status" IN ('queued', 'waiting', 'running') THEN 0 ELSE 1 END,
+        "createdAt" DESC, "id" DESC LIMIT 300
+    `,
+    options.includeThreads === false ? Promise.resolve([]) : prisma.filmSceneThread.findMany({ where: { workspaceId }, orderBy: { createdAt: "asc" } }),
+  ]);
+  const jobs = await Promise.all(rows.map(async ({ retainedRequest, savedProviderTake, ...job }) => ({
+    ...job,
+    hasRetainedOutput: !!retainedRequest && await hasRetainedStoryboard(workspaceId, job.id, retainedRequest),
+    hasInvalidProviderTake: savedProviderTake && !job.hasProviderTake,
+  })));
+  jobs.sort((left, right) => new Date(left.createdAt).getTime() - new Date(right.createdAt).getTime() || left.id.localeCompare(right.id));
+  return { jobs, threads };
 }
 export async function enqueueSceneJob(
   userId: string,
@@ -169,7 +173,13 @@ export async function enqueueSceneJob(
     },
   });
   if (existing) {
-    if (existing.userId !== userId || existing.text !== input.text)
+    const original = existing.snapshot as unknown as JobSnapshot;
+    if ((original.instructions ?? "") !== (input.instructions ?? "") || (input.kind && existing.kind !== input.kind) || (input.sceneId && existing.sceneId !== input.sceneId) || (original.plan === false) !== (input.plan === false))
+      throw new StudioError("This submission key belongs to another request.", 409);
+    const target = (existing.snapshot as unknown as JobSnapshot).storyboard;
+    const videoTarget = (existing.snapshot as unknown as JobSnapshot).shotVideo;
+    const oldCorrection = (existing.snapshot as unknown as JobSnapshot).correction;
+    if (existing.userId !== userId || existing.text !== input.text || (target?.shotId ?? null) !== (input.storyboard?.shotId ?? null) || (videoTarget?.shotId ?? null) !== (input.shotVideo?.shotId ?? null) || (videoTarget?.storyboardId ?? null) !== (input.shotVideo?.storyboardId ?? null) || (input.shotVideo?.providerSeconds !== undefined && videoTarget?.request?.seconds !== input.shotVideo.providerSeconds) || (oldCorrection?.originalTakeId ?? null) !== (input.correction?.takeId ?? null) || (oldCorrection?.evaluationId ?? null) !== (input.correction?.evaluationId ?? null) || (oldCorrection?.characterId ?? null) !== (input.correction?.characterId ?? null) || ((input.storyboard || input.shotVideo) && existing.sceneId !== input.sceneId))
       throw new StudioError(
         "This submission key belongs to another request.",
         409,
@@ -204,6 +214,37 @@ export async function enqueueSceneJob(
     input.text,
     thread?.sceneId || parentJob?.sceneId || input.sceneId,
   );
+  let storyboard: JobSnapshot["storyboard"];
+  let shotVideo: JobSnapshot["shotVideo"];
+  let correction: ShotCorrectionProvenance | undefined;
+  if (input.correction) {
+    const take = loaded.state.shotVideoTakes?.find(item => item.id === input.correction!.takeId && item.sceneId === scene.id && item.shotId === (input.shotVideo?.shotId ?? input.storyboard?.shotId));
+    const evaluation = loaded.state.shotEvaluations?.find(item => item.id === input.correction!.evaluationId && item.takeId === take?.id);
+    const suggestion = take && evaluation && correctionSuggestions(evaluation, take).find(item => item.characterId === input.correction!.characterId);
+    if ((!input.storyboard && !input.shotVideo) || !take || !evaluation || !suggestion || !shotVideoCurrent(loaded.state, take)) throw new StudioError("This correction is unavailable or stale. Review the current take and evaluation.", 409);
+    correction = { originalTakeId: take.id, evaluationId: evaluation.id, characterId: suggestion.characterId, identityInstruction: suggestion.identityInstruction, wardrobeInstruction: suggestion.wardrobeInstruction, route: input.storyboard ? "storyboard" : "video", requestId: input.requestId };
+  }
+  if (input.shotVideo) {
+    if (input.storyboard || input.kind !== "video" || !input.sceneId || input.sceneId !== scene.id || input.threadId || input.parentJobId || input.parentTakeId) throw new StudioError("A shot video requires its scene and approved storyboard.");
+    if (input.shotVideo.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before generating a shot video.", 409);
+    try {
+      const prepared = await prepareApprovedStoryboardVideo({ userId, workspaceId, sceneId: scene.id, shotId: input.shotVideo.shotId, storyboardId: input.shotVideo.storyboardId, expectedRevision: input.shotVideo.expectedRevision, providerSeconds: input.shotVideo.providerSeconds, correction });
+      const shot = scene.plannedShots?.find(item => item.id === input.shotVideo!.shotId);
+      if (!shot || prepared.provenance.requirementsSnapshot !== plannedShotRequirements(loaded.state, scene, shot)) throw new StudioError("The shot changed while preparing the request.", 409);
+      shotVideo = { takeId: input.requestId, shotId: shot.id, storyboardId: input.shotVideo.storyboardId, fingerprint: prepared.fingerprint, request: prepared.request, provenance: prepared.provenance };
+    } catch (error) { if (error instanceof StudioError) throw error; throw new StudioError(error instanceof Error ? error.message : "Shot video could not be prepared.", 400); }
+  }
+  if (input.storyboard) {
+    if (input.kind !== "image" || !input.sceneId || input.sceneId !== scene.id) throw new StudioError("A storyboard needs its scene and image target.");
+    if (input.storyboard.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before generating a storyboard.", 409);
+    const shot = scene.plannedShots?.find(item => item.id === input.storyboard!.shotId);
+    if (!shot) throw new StudioError("Shot not found.", 404);
+    const prepared = await prepareFluxShot({ userId, workspaceId, sceneId: scene.id, shotId: shot.id, correction });
+    if (prepared.provenance.requirementsSnapshot !== plannedShotRequirements(loaded.state, scene, shot)) throw new StudioError("The shot changed while preparing the request. Reload and retry.", 409);
+    const requirements = storyboardRequirements(loaded.state, scene, shot);
+    if (requirements.limitations.length) throw new StudioError(requirements.limitations.join(" "));
+    storyboard = { versionId: input.requestId, shotId: shot.id, fingerprint: requirements.fingerprint, request: prepared.request, provenance: prepared.provenance };
+  }
   if (
     (thread && thread.sceneId !== scene.id) ||
     (parentJob && parentJob.sceneId !== scene.id)
@@ -229,55 +270,55 @@ export async function enqueueSceneJob(
     parent?.kind ||
     (parentJob?.kind as "image" | "video" | undefined) ||
     requestedKind(input.text);
-  // Refused before a job row exists, so an unavailable language or clip length
-  // never reaches the worker and never shows up as a queued job that will fail.
+  // Refused before a job row exists, so legacy-language projects never queue
+  // new AI work through a path they cannot safely use.
+  const unavailable = generationBlockedReason(loaded.state.language);
+  if (unavailable) throw new StudioError(unavailable, 503);
+  const direct = input.direct ?? !(scene.characterIds.length || scene.selectedImageId || parent?.kind === "image" || parentJob?.kind === "image");
   if (kind !== "chat") {
     if (loaded.state.takeDeletions?.some(item => item.sceneId === scene.id && item.kind === kind && item.pending))
       throw new StudioError("Finish deleting the old take using Retry deletion before generating a replacement.", 409);
-    const unavailable = generationBlockedReason(loaded.state.language);
-    if (unavailable) throw new StudioError(unavailable, 503);
-    if (kind === "video") {
-      const problem = clipProblem({ scene, language: loaded.state.language ?? "en", clipSeconds: clipSeconds(scene.requestedSeconds ?? loaded.state.clipSeconds) });
+    if (kind === "video" && !shotVideo) {
+      const problem = clipProblem({ scene, clipSeconds: clipSeconds(scene.requestedSeconds ?? loaded.state.clipSeconds) });
       if (problem) throw new StudioError(problem);
     }
     const lengthProblem = clipLengthProblem(
-      scene.requestedSeconds ?? loaded.state.clipSeconds,
+      shotVideo?.request.seconds ?? scene.requestedSeconds ?? loaded.state.clipSeconds,
     );
     if (lengthProblem)
       throw new StudioError(
         `${scene.title}: ${lengthProblem} Change the clip length in Setup, or for this scene, before generating.`,
       );
-    const urduSpeech = kind === "video" && loaded.state.language === "ur" && (scene.narration?.trim() || scene.dialogues.some(line => line.text.trim()));
-    if (kind === "video" && (urduSpeech || clipFrames(scene.requestedSeconds ?? loaded.state.clipSeconds) > VALIDATED_MAX_FRAMES)) {
+    if (kind === "video" && !nativeVideoEnabled() && clipFrames(shotVideo?.request.seconds ?? scene.requestedSeconds ?? loaded.state.clipSeconds) > VALIDATED_MAX_FRAMES) {
       if (!nativeVideoEnabled()) throw new StudioError("Longer clips require the validated Modal worker.");
-      const health = await (await ltxRequest("/health")).json();
-      if (urduSpeech && (!health.audio_conditioned_speech || !health.audio_models_cached))
-        throw new StudioError("Urdu lip-sync requires the audio-conditioned worker and its cached model weights. Prepare and deploy the audio models before generating.", 503);
-      if (health.frame_rate !== 24 || health.frame_step !== 8 || (urduSpeech ? health.max_audio_frames : health.max_video_frames) < clipFrames(scene.requestedSeconds ?? loaded.state.clipSeconds))
-        throw new StudioError("The video worker does not support this clip length yet. Keep the request saved and choose an available length before generating.");
     }
   }
-  const direct = input.direct ?? !(scene.characterIds.length || scene.selectedImageId || parent?.kind === "image" || kind === "video" && parentJob?.kind === "image");
   const requirements = sceneRequirements(loaded.state, scene);
-  const cast = loaded.state.characters.filter((character) =>
-    scene.characterIds.includes(character.id),
-  );
-  if (kind !== "chat" && (kind === "image" || !direct) && cast.some(character => !character.locked && characterReferences(character).length))
+  // Independent shots condition only their explicitly visible cast. A named
+  // off-screen speaker must not require an image reference for this shot.
+  const shotCast = storyboard || shotVideo ? scene.plannedShots?.find(shot => shot.id === (storyboard?.shotId ?? shotVideo?.shotId))?.characterIds : undefined;
+  const castIds = shotCast ?? scene.characterIds;
+  const cast = loaded.state.characters.filter((character) => castIds.includes(character.id));
+  if (kind !== "chat" && (kind === "image" || !direct || storyboard || shotVideo) && cast.some(character => !character.locked && characterReferences(character).length))
     throw new StudioError("Review and lock this scene's character references in Script & Characters before generating.");
   if (
     kind !== "chat" &&
-    (cast.length !== scene.characterIds.length ||
+    (cast.length !== castIds.length ||
       cast.some(
         (character) =>
-          (kind === "image" || !direct) && character.locked && !characterReferences(character).length,
+          (kind === "image" || !direct || storyboard || shotVideo) && character.locked && !characterReferences(character).length,
       ))
   )
     throw new StudioError(
       "A locked character is missing its approved reference image. Add one or unlock that character to generate from its written description.",
     );
-  if (kind === "video" && !direct) {
-    const referenceProblem = sceneReferenceProblem(loaded.state, scene);
-    if (referenceProblem) throw new StudioError(referenceProblem);
+  if (kind === "video" && !shotVideo && !direct) {
+    const problem = sceneReferenceProblem(loaded.state, scene);
+    if (problem) throw new StudioError(problem);
+  }
+  if (kind === "video" && nativeVideoEnabled()) {
+    const visibleIds = shotVideo ? scene.plannedShots!.find(shot => shot.id === shotVideo.shotId)!.characterIds : scene.characterIds;
+    await assertLtxGenerationHealth(resolveVideoGeneration(loaded.state.characters, visibleIds), clipFrames(shotVideo?.request.seconds ?? scene.requestedSeconds ?? loaded.state.clipSeconds));
   }
   const key = createHash("sha256").update(requirements).digest("hex");
   if (
@@ -287,13 +328,32 @@ export async function enqueueSceneJob(
     throw new StudioError(
       "The parent take uses older requirements. Create a take from the current scene before refining it.",
     );
+  const transactionStarted = Date.now(); let transactionStage = "transaction_acquisition"; let stageStarted = transactionStarted;
+  const transactionMark = (next: string) => { const elapsed = Date.now() - stageStarted; if (elapsed >= 2000) console.warn("Scene enqueue transaction stage slow.", JSON.stringify({ stage: transactionStage, durationMs: elapsed })); transactionStage = next; stageStarted = Date.now(); };
   try {
     return await prisma.$transaction(async (tx) => {
-      // Share this short lock with take deletion: a render cannot capture a
-      // reference while another request is reserving its removal.
+      // Share the workspace lock with deletion before capturing or retrying media.
       const current = await tx.$queryRaw<{ revision: number }[]>`SELECT "revision" FROM "FilmWorkspace" WHERE "id" = ${workspaceId} AND "userId" = ${userId} FOR UPDATE`;
       if (!current.length || current[0].revision !== loaded.state.revision)
         throw new StudioError("This project changed before generation was queued. Review the current scene and try again.", 409);
+      transactionMark("advisory_lock");
+      if (storyboard || shotVideo) {
+        // Serialize all individual and batch submissions for this shot and media kind.
+        const target = storyboard ? `storyboard:${storyboard.shotId}` : `video:${shotVideo!.shotId}`;
+        const lockKey = `${workspaceId}:${scene.id}:${target}`;
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text`;
+        transactionMark("queue_inspection");
+        const replay = await tx.filmSceneJob.findUnique({ where: { workspaceId_requestId: { workspaceId, requestId: input.requestId } } });
+        if (replay) {
+          const old = replay.snapshot as unknown as JobSnapshot | null;
+          if ((old?.instructions ?? "") !== (input.instructions ?? "") || (old?.plan === false) !== (input.plan === false)) throw new StudioError("This submission key belongs to another request.", 409);
+          if (replay.userId !== userId || replay.text !== input.text || replay.sceneId !== scene.id || (old?.storyboard?.shotId ?? null) !== (storyboard?.shotId ?? null) || (old?.shotVideo?.shotId ?? null) !== (shotVideo?.shotId ?? null) || (old?.shotVideo?.storyboardId ?? null) !== (shotVideo?.storyboardId ?? null) || (old?.shotVideo?.request?.seconds ?? null) !== (shotVideo?.request?.seconds ?? null) || (old?.correction?.originalTakeId ?? null) !== (input.correction?.takeId ?? null) || (old?.correction?.evaluationId ?? null) !== (input.correction?.evaluationId ?? null) || (old?.correction?.characterId ?? null) !== (input.correction?.characterId ?? null)) throw new StudioError("This submission key belongs to another request.", 409);
+          return replay;
+        }
+        const active = await tx.filmSceneJob.findMany({ where: { workspaceId, sceneId: scene.id, status: { in: activeJobs } }, select: { snapshot: true } });
+        if (active.some(job => { const existing = job.snapshot as unknown as JobSnapshot | null; return storyboard ? existing?.storyboard?.shotId === storyboard.shotId : existing?.shotVideo?.shotId === shotVideo!.shotId; })) throw new StudioError("Generation is already active for this shot.", 409);
+      }
+      transactionMark("revision_write");
       const revision = await tx.filmSceneRevision.upsert({
         where: {
           workspaceId_sceneId_key: { workspaceId, sceneId: scene.id, key },
@@ -317,7 +377,9 @@ export async function enqueueSceneJob(
           },
         });
       // Serialize only this thread's ordering; unrelated scene submissions proceed.
+      transactionMark("thread_row_lock");
       await tx.$queryRaw`SELECT "id" FROM "FilmSceneThread" WHERE "id" = ${thread.id} FOR UPDATE`;
+      transactionMark("history_inspection");
       const history = await tx.filmSceneJob.findMany({
         where: { threadId: thread.id },
         orderBy: { sequence: "asc" },
@@ -348,12 +410,14 @@ export async function enqueueSceneJob(
           ]
         : [];
       const snapshot: JobSnapshot = {
-        ...(kind === "video" ? { speechVersion: 2 } : {}),
-        ...(input.instructions?.trim() ? { instructions: input.instructions.trim() } : {}),
         state: loaded.state,
+        ...(correction ? { correction } : {}),
+        ...(storyboard ? { storyboard } : {}),
+        ...(shotVideo ? { shotVideo } : {}),
         requirements,
         key,
         direct,
+        ...(input.instructions ? { instructions: input.instructions } : {}),
         ...(input.plan === false ? { plan: false } : {}),
         parent:
           previous?.take ||
@@ -367,8 +431,43 @@ export async function enqueueSceneJob(
           })),
         ],
       };
-      const sequence = (last?.sequence || 0) + 1;
-      return tx.filmSceneJob.create({
+      let sequence = (last?.sequence || 0) + 1;
+      const selectedImage = scene.takes.find(
+        (take) =>
+          take.id === scene.selectedImageId && take.status === "complete",
+      );
+      if (
+        kind === "video" &&
+        !shotVideo &&
+        cast.length &&
+        !snapshot.parent &&
+        !parentJob &&
+        (!selectedImage ||
+          continuityProblem(loaded.state, scene, selectedImage))
+      ) {
+        // Character videos acquire a checked scene image as an explicit job
+        // dependency; its completion never auto-selects it in the project.
+        snapshot.direct = false;
+        const reference = await tx.filmSceneJob.create({
+          data: {
+            workspaceId,
+            userId,
+            sceneId: scene.id,
+            threadId: thread.id,
+            sceneRevisionId: revision.id,
+            requestId: `${input.requestId}:reference`,
+            kind: "image",
+            sequence: sequence++,
+            text: `Create the character-consistent reference frame for this video request: ${input.text}`,
+            snapshot: json(snapshot),
+            dependsOnId,
+            status: dependsOnId ? "waiting" : "queued",
+          },
+        });
+        dependsOnId = reference.id;
+      }
+      transactionMark("job_write");
+      const created = await tx.filmSceneJob.create({
         data: {
           workspaceId,
           userId,
@@ -384,15 +483,17 @@ export async function enqueueSceneJob(
           status: dependsOnId ? "waiting" : "queued",
         },
       });
+      transactionMark("transaction_completion"); return created;
     }, { timeout: 30000, maxWait: 10000 });
   } catch (error) {
+    console.warn("Scene enqueue transaction failed.", JSON.stringify({ stage: transactionStage, stageDurationMs: Date.now() - stageStarted, durationMs: Date.now() - transactionStarted, code: typeof (error as { code?: unknown }).code === "string" && /^[A-Z0-9_]{1,20}$/.test((error as { code: string }).code) ? (error as { code: string }).code : "unknown" }));
     if ((error as { code?: string }).code === "P2002") {
       const replay = await prisma.filmSceneJob.findUnique({
         where: {
           workspaceId_requestId: { workspaceId, requestId: input.requestId },
         },
       });
-      if (replay?.userId === userId && replay.text === input.text)
+      if (replay?.userId === userId && replay.text === input.text && ((replay.snapshot as unknown as JobSnapshot).storyboard?.shotId ?? null) === (input.storyboard?.shotId ?? null) && ((replay.snapshot as unknown as JobSnapshot).shotVideo?.shotId ?? null) === (input.shotVideo?.shotId ?? null) && ((replay.snapshot as unknown as JobSnapshot).shotVideo?.storyboardId ?? null) === (input.shotVideo?.storyboardId ?? null) && ((replay.snapshot as unknown as JobSnapshot).shotVideo?.request?.seconds ?? null) === (shotVideo?.request?.seconds ?? null) && ((replay.snapshot as unknown as JobSnapshot).correction?.originalTakeId ?? null) === (input.correction?.takeId ?? null) && ((replay.snapshot as unknown as JobSnapshot).correction?.evaluationId ?? null) === (input.correction?.evaluationId ?? null) && ((replay.snapshot as unknown as JobSnapshot).correction?.characterId ?? null) === (input.correction?.characterId ?? null) && (!(input.storyboard || input.shotVideo) || replay.sceneId === input.sceneId))
         return replay;
     }
     throw error;
@@ -404,11 +505,17 @@ export async function changeSceneJob(
   id: string,
   operation: "cancel" | "retry",
 ) {
-  await loadStudio(userId, workspaceId);
+  const loaded = await loadStudio(userId, workspaceId);
   const job = await prisma.filmSceneJob.findFirst({
     where: { id, workspaceId, userId },
   });
   if (!job) throw new StudioError("Job not found.", 404);
+  const saved = job.snapshot as unknown as JobSnapshot | null;
+  if (operation === "retry" && loaded.state.takeDeletions?.some(receipt =>
+    receipt.takeId === (job.providerTake as Partial<StudioTake> | null)?.id ||
+    receipt.takeId === saved?.parent?.id ||
+    receipt.takeId === saved?.state?.scenes.find(scene => scene.id === job.sceneId)?.selectedImageId))
+    throw new StudioError("This job uses deleted media. Start a new request from the current scene instead.", 409);
   if (operation === "cancel") {
     await prisma.filmSceneJob.updateMany({
       where: { id, userId, status: { in: activeJobs } },
@@ -449,33 +556,26 @@ export async function changeSceneJob(
         });
     }
   } else {
-    const resumable = canResumeLtxSubmission(job);
-    if (
-      !["failed", "blocked", ...(resumable ? ["needs_attention"] : [])].includes(job.status) ||
-      (job.phase === "submitting" && !resumable)
-    )
-      throw new StudioError(
-        "This job cannot be automatically retried. An unconfirmed submission needs a provider-account check before making another render.",
-      );
-    await prisma.$transaction(async tx => {
-      const current = await tx.$queryRaw<{ state: unknown }[]>`SELECT "state" FROM "FilmWorkspace" WHERE "id" = ${workspaceId} AND "userId" = ${userId} FOR UPDATE`;
-      if (!current.length) throw new StudioError("Project not found.", 404);
-      const state = normalizeStudioState(current[0].state);
-      const snapshot = job.snapshot as unknown as JobSnapshot;
-      const oldScene = snapshot.state.scenes.find(scene => scene.id === job.sceneId);
-      const required = [(job.providerTake as unknown as StudioTake | null)?.id, snapshot.parent?.id, oldScene?.selectedImageId];
-      if (state.takeDeletions?.some(item => required.includes(item.takeId)))
-        throw new StudioError("This generation uses deleted media and cannot be retried. Choose a remaining reference before starting another take.", 409);
-      await tx.filmSceneJob.updateMany({
-        where: { id, userId, status: job.status },
-        data: {
-          status: job.dependsOnId ? "waiting" : "queued",
-          phase: job.providerTake ? "poll" : resumable ? "submitting" : "prepare",
-          cancelRequested: false,
-          error: null,
-        },
-      });
-    });
+    if (job.providerTake && !hasRecoverableTake(job.providerTake)) throw new StudioError("The saved provider response is incomplete. Review the provider account before recovering this job.", 409);
+    const savedSnapshot = job.snapshot as unknown as JobSnapshot | null;
+    const retained = Boolean(savedSnapshot?.storyboard && await hasRetainedStoryboard(workspaceId, job.id, savedSnapshot.storyboard.request));
+    const resumable = job.status === "needs_attention" && (hasRecoverableTake(job.providerTake) || retained);
+    if ((!["failed", "blocked"].includes(job.status) && !resumable) || (job.phase === "submitting" && !hasRecoverableTake(job.providerTake) && !retained))
+      throw new StudioError("This job cannot be automatically retried. An unconfirmed submission needs a provider-account check before making another render.");
+    const snapshot = job.snapshot as unknown as JobSnapshot | null;
+    const target = snapshot?.storyboard ? `storyboard:${snapshot.storyboard.shotId}` : snapshot?.shotVideo ? `video:${snapshot.shotVideo.shotId}` : null;
+    const retry = async (tx: typeof prisma) => {
+      if (target) {
+        const lockKey = `${workspaceId}:${job.sceneId}:${target}`;
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text`;
+        const active = await tx.filmSceneJob.findMany({ where: { workspaceId, sceneId: job.sceneId, status: { in: activeJobs }, id: { not: job.id } }, select: { snapshot: true } });
+        if (active.some(item => { const other = item.snapshot as unknown as JobSnapshot | null; return snapshot?.storyboard ? other?.storyboard?.shotId === snapshot.storyboard.shotId : other?.shotVideo?.shotId === snapshot?.shotVideo?.shotId; })) throw new StudioError("Generation is already active for this shot.", 409);
+      }
+      const updated = await tx.filmSceneJob.updateMany({ where: { id, workspaceId, userId, status: job.status }, data: { status: job.dependsOnId ? "waiting" : "queued", phase: retained ? "retained" : job.providerTake ? "poll" : "prepare", cancelRequested: false, error: null } });
+      if (!updated.count) throw new StudioError("This job changed. Refresh its status before retrying.", 409);
+    };
+    if (target) await prisma.$transaction(async tx => retry(tx as typeof prisma), { timeout: 30000, maxWait: 10000 });
+    else await retry(prisma);
   }
 }
 // Each attempt reloads the latest state and appends/replaces only this result.
@@ -487,7 +587,6 @@ export async function publishSceneTake(
 ) {
   for (let attempt = 0; attempt < 10; attempt++) {
     const loaded = await loadStudio(userId, workspaceId);
-    if (loaded.state.takeDeletions?.some(item => item.takeId === take.id)) return true;
     if (
       loaded.state.operation &&
       Date.now() - Date.parse(loaded.state.operation.startedAt) <
@@ -495,6 +594,8 @@ export async function publishSceneTake(
     )
       return false;
     const state = structuredClone(loaded.state);
+    // A recovered provider response must never resurrect an explicitly deleted take.
+    if (state.takeDeletions?.some(receipt => receipt.takeId === take.id)) return true;
     const scene = state.scenes.find((scene) => scene.id === sceneId);
     if (!scene) return false;
     take.stale = take.kind === "image" && take.sourceImageRequirements
@@ -505,7 +606,8 @@ export async function publishSceneTake(
     else scene.takes[index] = { ...take,
       ...(scene.takes[index].savedForLater ? { savedForLater: true } : {}),
       ...(scene.takes[index].reviewOverride ? { reviewOverride: scene.takes[index].reviewOverride } : {}),
-      ...(scene.takes[index].revisionOverride ? { revisionOverride: scene.takes[index].revisionOverride } : {}) };
+      ...(scene.takes[index].revisionOverride ? { revisionOverride: scene.takes[index].revisionOverride } : {}),
+    };
     try {
       await saveStudio(loaded, state);
       return true;

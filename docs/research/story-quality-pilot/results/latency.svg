@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="360" viewBox="0 0 760 360">
+    <rect width="100%" height="100%" fill="white"/>
+    <text x="380" y="32" text-anchor="middle" font-family="Arial" font-size="20" font-weight="bold">Deterministic Validator Latency by Case</text>
+    <rect x="120" y="55" width="620" height="4" fill="#e45756"/>
+        <text x="112" y="59" text-anchor="end" font-family="Arial" font-size="8">sqb-001</text><rect x="120" y="62" width="63" height="4" fill="#e45756"/>
+        <text x="112" y="66" text-anchor="end" font-family="Arial" font-size="8">sqb-002</text><rect x="120" y="69" width="66" height="4" fill="#e45756"/>
+        <text x="112" y="73" text-anchor="end" font-family="Arial" font-size="8">sqb-003</text><rect x="120" y="76" width="55" height="4" fill="#e45756"/>
+        <text x="112" y="80" text-anchor="end" font-family="Arial" font-size="8">sqb-004</text><rect x="120" y="83" width="56" height="4" fill="#e45756"/>
+        <text x="112" y="87" text-anchor="end" font-family="Arial" font-size="8">sqb-005</text><rect x="120" y="90" width="13" height="4" fill="#e45756"/>
+        <text x="112" y="94" text-anchor="end" font-family="Arial" font-size="8">sqb-006</text><rect x="120" y="97" width="12" height="4" fill="#e45756"/>
+        <text x="112" y="101" text-anchor="end" font-family="Arial" font-size="8">sqb-007</text><rect x="120" y="104" width="9" height="4" fill="#e45756"/>
+        <text x="112" y="108" text-anchor="end" font-family="Arial" font-size="8">sqb-008</text><rect x="120" y="111" width="13" height="4" fill="#e45756"/>
+        <text x="112" y="115" text-anchor="end" font-family="Arial" font-size="8">sqb-009</text><rect x="120" y="118" width="11" height="4" fill="#e45756"/>
+        <text x="112" y="122" text-anchor="end" font-family="Arial" font-size="8">sqb-010</text><rect x="120" y="125" width="12" height="4" fill="#e45756"/>
+        <text x="112" y="129" text-anchor="end" font-family="Arial" font-size="8">sqb-011</text><rect x="120" y="132" width="30" height="4" fill="#e45756"/>
+        <text x="112" y="136" text-anchor="end" font-family="Arial" font-size="8">sqb-012</text><rect x="120" y="139" width="26" height="4" fill="#e45756"/>
+        <text x="112" y="143" text-anchor="end" font-family="Arial" font-size="8">sqb-013</text><rect x="120" y="146" width="22" height="4" fill="#e45756"/>
+        <text x="112" y="150" text-anchor="end" font-family="Arial" font-size="8">sqb-014</text><rect x="120" y="153" width="9" height="4" fill="#e45756"/>
+        <text x="112" y="157" text-anchor="end" font-family="Arial" font-size="8">sqb-015</text><rect x="120" y="160" width="13" height="4" fill="#e45756"/>
+        <text x="112" y="164" text-anchor="end" font-family="Arial" font-size="8">sqb-016</text><rect x="120" y="167" width="6" height="4" fill="#e45756"/>
+        <text x="112" y="171" text-anchor="end" font-family="Arial" font-size="8">sqb-017</text><rect x="120" y="174" width="7" height="4" fill="#e45756"/>
+        <text x="112" y="178" text-anchor="end" font-family="Arial" font-size="8">sqb-018</text><rect x="120" y="181" width="6" height="4" fill="#e45756"/>
+        <text x="112" y="185" text-anchor="end" font-family="Arial" font-size="8">sqb-019</text><rect x="120" y="188" width="6" height="4" fill="#e45756"/>
+        <text x="112" y="192" text-anchor="end" font-family="Arial" font-size="8">sqb-020</text><rect x="120" y="195" width="16" height="4" fill="#e45756"/>
+        <text x="112" y="199" text-anchor="end" font-family="Arial" font-size="8">sqb-021</text><rect x="120" y="202" width="10" height="4" fill="#e45756"/>
+        <text x="112" y="206" text-anchor="end" font-family="Arial" font-size="8">sqb-022</text><rect x="120" y="209" width="12" height="4" fill="#e45756"/>
+        <text x="112" y="213" text-anchor="end" font-family="Arial" font-size="8">sqb-023</text><rect x="120" y="216" width="8" height="4" fill="#e45756"/>
+        <text x="112" y="220" text-anchor="end" font-family="Arial" font-size="8">sqb-024</text><rect x="120" y="223" width="14" height="4" fill="#e45756"/>
+        <text x="112" y="227" text-anchor="end" font-family="Arial" font-size="8">sqb-025</text><rect x="120" y="230" width="12" height="4" fill="#e45756"/>
+        <text x="112" y="234" text-anchor="end" font-family="Arial" font-size="8">sqb-026</text><rect x="120" y="237" width="7" height="4" fill="#e45756"/>
+        <text x="112" y="241" text-anchor="end" font-family="Arial" font-size="8">sqb-027</text><rect x="120" y="244" width="12" height="4" fill="#e45756"/>
+        <text x="112" y="248" text-anchor="end" font-family="Arial" font-size="8">sqb-028</text><rect x="120" y="251" width="12" height="4" fill="#e45756"/>
+        <text x="112" y="255" text-anchor="end" font-family="Arial" font-size="8">sqb-029</text><rect x="120" y="258" width="11" height="4" fill="#e45756"/>
+        <text x="112" y="262" text-anchor="end" font-family="Arial" font-size="8">sqb-030</text><rect x="120" y="265" width="16" height="4" fill="#e45756"/>
+        <text x="112" y="269" text-anchor="end" font-family="Arial" font-size="8">sqb-031</text><rect x="120" y="272" width="7" height="4" fill="#e45756"/>
+        <text x="112" y="276" text-anchor="end" font-family="Arial" font-size="8">sqb-032</text><rect x="120" y="279" width="13" height="4" fill="#e45756"/>
+        <text x="112" y="283" text-anchor="end" font-family="Arial" font-size="8">sqb-033</text><rect x="120" y="286" width="14" height="4" fill="#e45756"/>
+        <text x="112" y="290" text-anchor="end" font-family="Arial" font-size="8">sqb-034</text><rect x="120" y="293" width="28" height="4" fill="#e45756"/>
+        <text x="112" y="297" text-anchor="end" font-family="Arial" font-size="8">sqb-035</text><rect x="120" y="300" width="17" height="4" fill="#e45756"/>
+        <text x="112" y="304" text-anchor="end" font-family="Arial" font-size="8">sqb-036</text><rect x="120" y="307" width="40" height="4" fill="#e45756"/>
+        <text x="112" y="311" text-anchor="end" font-family="Arial" font-size="8">sqb-037</text><rect x="120" y="314" width="29" height="4" fill="#e45756"/>
+        <text x="112" y="318" text-anchor="end" font-family="Arial" font-size="8">sqb-038</text><rect x="120" y="321" width="45" height="4" fill="#e45756"/>
+        <text x="112" y="325" text-anchor="end" font-family="Arial" font-size="8">sqb-039</text><rect x="120" y="328" width="40" height="4" fill="#e45756"/>
+        <text x="112" y="332" text-anchor="end" font-family="Arial" font-size="8">sqb-040</text>
+    <text x="380" y="345" text-anchor="middle" font-family="Arial" font-size="12">Mean=0.186 ms; median=0.068 ms; p95=0.328 ms</text>
+  </svg>

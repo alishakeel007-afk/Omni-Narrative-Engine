@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { createStudio, loadStudio, saveStudio, StudioError } from "./store";
 import { directorReply } from "./ai";
 import type { FilmAssist, FilmLanguage, StudioState, StudioTab } from "@/types/studio";
+import { generationBlockedReason } from "@/lib/film/language";
 import { applyFilmScript, generateFilmScript } from "@/lib/film/ai";
 import { generationLockMs } from "@/lib/film/duration";
 
@@ -61,6 +62,8 @@ export async function guestTurn(
     newCookie = `${project.id}:${token}`;
     loaded = await loadStudio(`guest:${token}`, project.id);
   }
+  const unavailable = generationBlockedReason(loaded.state.language);
+  if (unavailable) throw new StudioError(unavailable, 400);
   const state = structuredClone(loaded.state);
   // Replaying a completed request returns its saved response and uses no turn.
   if (state.messages.some((message) => message.requestId === input.requestId))

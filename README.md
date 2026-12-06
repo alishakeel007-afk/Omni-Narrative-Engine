@@ -1,246 +1,59 @@
 # Omni-Narrative Engine
 
-A Next.js storytelling studio with four steps: Setup, Script & Characters,
-Generate Video, and Edit & Export. The homepage includes a guest story demo.
-Saved projects are available at `/dashboard` and `/film/[id]` (`/story/[id]`
-also opens the project flow).
+The `final-final` branch combines `main-with-new-ui-landing-ltx` and `new-work`.
+See [the integration decisions and verification](docs/FINAL_BRANCH_INTEGRATION.md)
+before configuring providers or applying database migrations. Run
+`npm run test:combined` for the combined offline regression inventory.
 
-## Local setup
+OmniNarrative is an English-language filmmaking studio: start with an idea or script, prepare scenes and shots, review characters and storyboards, generate independent video takes, then edit and export a film. Character references help condition generation; they do not guarantee likeness. Quality review and correction remain advisory and user-directed.
 
-Requirements: Node.js/npm, Supabase PostgreSQL and Storage, and configured model
-providers. Use `.env.example` as a configuration reference and keep private
-values in `.env.local`.
+The application uses Next.js/React/TypeScript, Prisma with PostgreSQL, Supabase authentication and storage, a durable scene worker, external text/image/video providers and an optional partner identity inference service. The video worker provides LTX generation and MP4 assembly. The Research Lab presents synthetic benchmarks and explicitly reviewed public research artifacts; it does not run experiments.
 
-```powershell
-npm ci
-npm run prisma:generate
-npm run prisma:deploy
-npm run dev
-```
+## Setup and operation
 
-`npm run dev` starts Next.js and the scene queue worker. Both processes are needed
-for queued generation and archival. For production, build with `npm run build`,
-run `npm start`, and run `npm run studio:worker` as a separate persistent process.
+Use Node.js 22 or newer (the worker build targets Node 22; this workspace was checked on Node 24), npm, PostgreSQL and a configured Supabase project. Install dependencies with `npm ci` and generate the Prisma client with `npm run prisma:generate`. Copy `.env.example` to `.env.local` and fill only the required values for the services being used. Never commit credentials. In PowerShell, use `npm.cmd` if script execution policy blocks `npm.ps1`.
 
-Database connections use `DATABASE_URL`. Supabase connections verify TLS against
-`certs/prod-ca-2021.crt`; `SUPABASE_DB_CA_PATH` can specify a different trusted CA.
-Keep this certificate in deployments. Its official source is
-[Supabase's certificate distribution](https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt).
+`npm run dev` starts Next.js and the scene worker together. `npm run dev:web` starts only the web application. For production, run `npm run build`, then `npm start` and run `npm run studio:worker` as a separate supervised long-running process. The worker requires the same environment and database access as the application. Ensure the video service is separately deployed and configured before expecting LTX generation or MP4 assembly; do not start or deploy a provider without authorization.
 
-If the scene worker loses its database connection, all queue lanes share a
-5–60 second retry backoff and repeated errors are rate-limited. DNS errors,
-authentication failures, missing schema and TLS failures have separate messages;
-saved jobs are preserved. A restored connection resumes polling automatically.
-Run `npm run studio:worker:check` for a read-only connection/table check using the
-same PostgreSQL adapter and trusted certificate as the application. Restart
-`npm run dev` after changing environment settings or worker code. `ENOTFOUND`
-from hostname lookup requires checking the network/DNS and configured host;
-running migrations does not repair DNS failures.
+On a memory-constrained local machine, build once when jobs are idle and memory is available, then use `npm run start:local` to run the precompiled web app and scene worker together. Normal development remains available; `npm run dev:lean` optionally disables development Webpack caching and reduces compiler concurrency at the cost of slower compilation. See [local runtime and preservation instructions](docs/LOCAL_RUNTIME.md) before switching modes. Separate production workers must explicitly receive `NODE_ENV=production`.
 
-Studio API requests, browser session checks and page navigation use Supabase `getClaims()` to verify
-signed access tokens with cached public keys. Projects using ES256/RSA keys do
-not need an Auth user lookup on every edit or poll. Expired sessions still need
-refreshing; a cold signing-key cache also needs network access. Temporary Auth
-or database connectivity failures are reported as service outages, keeping the
-editor open, rather than asking an already signed-in user to sign in again.
+`DATABASE_URL` is the application pooler connection and `DIRECT_URL` is used by Prisma migrations. URL-encode special characters in passwords, require TLS and follow your provider's current pooler instructions. Check migration state with `npx prisma migrate status`; apply reviewed migrations with `npx prisma migrate deploy` only to the intended, authorized database. Never use migration commands against production without approval. Development and worker processes use Next environment loading; inherited environment variables can take precedence over files. The app respects the configured connection timeout and also sets a query timeout. Intermittent Supabase failures previously observed remain unexplained; see [the handover](docs/PROJECT_HANDOVER.md) for diagnostics and recovery details.
 
-## Video worker
+Supabase requires `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and a server-only `SUPABASE_SERVICE_ROLE_KEY` for storage operations. Confirm bucket permissions and authorized media access in the target environment. Text generation uses configured Gemini/Groq credentials; Cloudflare image generation requires its account and token; video and export depend on the selected LTX/provider endpoint and credentials. Optional wardrobe and identity evaluators are separately configured and may incur charges. See [.env.example](.env.example) and [identity model integration](docs/research/IDENTITY_MODEL_INTEGRATION.md) for the actual variables and limits. Do not place server credentials in `NEXT_PUBLIC_` variables.
 
-The native LTX 2.5 service runs on Modal. Local Python tooling uses `.venv-modal`;
-model weights and worker artifacts reside in persistent Modal volumes.
+FFmpeg and ffprobe must be available on the application server's PATH for representative-frame extraction; the export/video service has its own FFmpeg and runtime requirements. The application and worker need writable temporary storage. Long-running jobs require a durable worker process; an ephemeral web-only deployment is insufficient. Enforce ingress request-size, timeout and authenticated abuse limits; app-level multipart limits do not replace ingress protection or distributed rate limits. Do not automatically retry ambiguous provider submissions: a `needs_attention` job requires checking the provider before another paid request.
 
-```powershell
-python -m venv .venv-modal
-.\.venv-modal\Scripts\python.exe -m pip install -r workers/video/requirements.txt
-```
+## Workflow and research
 
-Configure the Modal secrets `my-huggingface-secret` (`HF_TOKEN`) and
-`ltx25-api-secret` (`STUDIO_LTX_TOKEN`), then prepare and deploy:
+1. **Setup:** enter an idea or preserve a pasted script; creative settings are optional.
+2. **Script & Characters:** review scenes, dialogue, shots, references and optional story-quality findings.
+3. **Generate Video:** generate and approve storyboards, request shot videos and explicitly select takes. Face and clothing checks are separate; unavailable evidence is not a mismatch.
+4. **Edit & Export:** assemble selected media, trim, arrange, caption and export MP4. Existing timeline clips do not silently switch takes.
 
-```powershell
-.\.venv-modal\Scripts\python.exe -X utf8 -m modal run workers/video/app.py --download
-.\.venv-modal\Scripts\python.exe -X utf8 -m modal deploy workers/video/app.py
-```
+The public Research Lab is at `/research`; its [guide](docs/research/RESEARCH_LAB.md) explains the validated artifact format. Its available benchmark is developer-authored synthetic data, not real-world accuracy. The trained partner checkpoint, calibrated thresholds, human ratings and live comparative research remain pending. Story-level review does not establish video-to-script alignment.
 
-The server configuration includes:
+For a safe presentation and release checks, see [demonstration runbook](docs/DEMONSTRATION_RUNBOOK.md), [final testing checklist](docs/FINAL_TESTING_CHECKLIST.md), [implementation audit](docs/FINAL_IMPLEMENTATION_AUDIT.md) and [implementation closure](docs/IMPLEMENTATION_CLOSURE.md). These distinguish mocked results from live verification and paid operations.
 
-```ini
-STUDIO_VIDEO_BACKEND=modal-ltx
-STUDIO_LTX_URL=https://YOUR-DEPLOYED-WORKER.modal.run
-STUDIO_LTX_TOKEN=your-private-worker-token
-STUDIO_CLIP_SECONDS=5,10,15,20
-STUDIO_CLIP_MAX_SECONDS=20
-```
+### Storyboard recovery storage
 
-Restart the web server and scene worker after changing their configuration.
-Worker `/health` reports supported frame counts without starting the GPU.
-The native worker supports up to 481 frames at 24 fps for the enabled lengths;
-the app checks longer requests against its reported capability. Actual output
-duration is measured. English keeps LTX's native dialogue, music, ambience and
-effects; no separate English TTS or music provider runs. Urdu uses ElevenLabs
-Eleven v3 (`ELEVENLABS_API_KEY` and `ELEVENLABS_URDU_*_VOICE_ID` mappings), measures
-and schedules speech on CPU, then supplies the complete track to A2Vid before
-visual generation for lip synchronization. Health must report
-`audio_conditioned_speech: true` and `audio_models_cached: true`. Overruns are
-refused before GPU work. Both flows use the pinned Dev transformer with the
-published `nadeem` character LoRA; the official distilled LoRA is added only
-for second-stage spatial refinement. The worker refuses jobs when that character
-adapter is not published. One approved earlier distilled-only
-five-second test produced coherent visuals and preserved the supplied
-Urdu speech, but mouth articulation was limited and speaker metadata appeared
-as text. A subsequent prompt cleanup is tested/deployed but not yet live-reviewed.
-Reliable phoneme alignment and multi-speaker mouth assignment are not verified;
-see PROJECT_HANDOFF.md for the sample, measurements and remaining limits.
+Independent Cloudflare storyboard jobs retain validated PNG output and its job-bound metadata before uploading it. The default server-side spool is `.studio-recovery` under the application working directory; `STUDIO_STORYBOARD_SPOOL_DIR` can select a persistent volume and `STUDIO_STORYBOARD_SPOOL_MAX_BYTES` sets the approximate capacity (default 512 MiB). Keep this directory private to the application account; on Windows configure directory ACLs explicitly, since Unix mode bits alone do not enforce Windows access controls. It contains generated images and prompts and must not be served as static files or committed.
 
-Render retries preserve accepted provider IDs and stable request IDs to avoid
-duplicate submissions. Unknown interrupted submissions require provider review.
-Take deletion coordinates application storage and native worker artifact cleanup.
-Do not delete model volumes when cleaning render artifacts.
+Recovery requires the web application and worker to see the same persistent spool path. Ephemeral filesystems lose retained output on replacement; separate hosts or containers require shared durable storage. The capacity guard is serialized within one worker process, not coordinated across multiple workers on a shared volume. Use a single worker or enforce a volume quota externally. Pending files are never automatically deleted; already published files become eligible for cleanup seven days after publication, up to 100 per successful storyboard publication. Monitor disk use and retain pending files until recovery is resolved. Files created before this mechanism cannot be reconstructed from job metadata. A crash before the provider bytes are retained remains an ambiguous paid request.
 
-## Character and reference workflow
+When a retained output exists, open Production Activity, select the affected job and choose **Resume or retry selected**. The worker checks the existing storage object against retained bytes and retries storage only; it does not re-run inference. If a previous job has no retained output or provider identifier, check the provider first and explicitly authorize a separate request only if acceptable. Never delete pending spool files to clear an error. Changes to worker code take effect after an appropriate safe worker restart; check for active jobs first.
 
-Characters can have optional gender, age, nationality, ethnicity/community,
-religion and clothing preferences, including custom values. Saved choices take
-priority over creative defaults; names and uploaded faces do not establish
-religion or nationality. Omni fills blank unreferenced appearance profiles when
-directing, while preserving authored descriptions and reference identities.
+New Cloudflare character-portrait requests also use this private recovery spool, keyed to the workspace and request. If storage or publication fails after output was retained, use **Check and recover retained output** in character preparation. This checks and archives the existing image only; it does not submit another inference request. Earlier portrait requests made before retention was added may have no recovery file. Other image backends do not gain this retention mechanism. The web process and recovery operation must have access to the same spool volume, and a crash before retention remains ambiguous.
 
-Scenes with cast default to an approved image showing every named character.
-Every scene can explicitly use text-only video, including projects with character photos.
-Text-only video uses written profiles and does not preserve uploaded likeness.
-To carry photo likeness into video, generate a scene image and select it after
-a successful check or explicit **Skip check and use this image** approval. That
-approval retains the original review result and is bound to the current image
-and requirements. Changed setting, style, tone, scene action or character inputs
-invalidate older images; changing clip length alone does not.
+### Character reference batches and the visual bible
 
-Finished videos also track their scene and story requirements. After an edit,
-preview the older video and choose **Use this version anyway** to keep it for
-assembly and export, or generate a replacement. Keeping a video preserves its
-original generation record and review results. The choice expires if its media
-or requirements change again; failed scene/character checks still need resolving.
-Numbered workflow indicators fill in order from 1 through 4 using overall saved
-progress, while each stage retains its own completion checks.
+In Script & Characters, select characters (or leave the selection empty for all eligible) and confirm the displayed portrait request count. Requests run sequentially in the open browser. The batch stops on an uncertain result; leaving the page stops any requests not yet submitted. A request ID is kept in the browser session for status checking. Review the project and provider history before explicitly allowing a new request, which may incur another charge. Select completed portraits to review and approve them, or lock selected characters with existing references. These actions use the existing upload and revision-protected character APIs; they are not a durable background queue.
 
-Setup includes an optional story setting: country, city/region or fictional
-place, surroundings and cultural direction. **Let Omni choose** follows existing
-story locations and leaves missing places open, with no default country. A device
-region is offered only as a suggestion the writer can choose; it is not physical
-location detection. Scene-specific locations take priority over the project
-setting. Setting preferences reach field suggestions, automatic direction,
-scene images, text-to-video and image-to-video.
+Advanced Directing contains an optional versioned Film Visual Bible. Defaults are derived locally from existing story and style fields. New shot plans use the `film-bible-3` recipe for both storyboard and video prompts; `shot-prompt-1` and `film-bible-2` plans keep their original recipes and approval behavior. Editing the bible can make outputs generated with its current recipe stale when their requirements change. Supplementary storyboard conditioning is not added: the four reference slots remain prioritized for character identity, and relevance of an unrelated previous image cannot be established automatically.
 
-Character photos supply identity, not backgrounds, poses or lighting. Scene
-images and videos share the saved world, visual style, creative brief and scene
-direction. Reference analysis excludes photo environments from new character
-profiles. Visual reviews also receive the saved style, setting and mood.
+### Groq story-review configuration
 
-For a spoken script with matching text, choose **I have a script** and
-**My characters read my exact script** in Setup. Choose turn-taking or speaking
-together. **Speak and show my exact lines** uses off-screen narration instead.
-The selected scene count is respected: three lines can stay in one 15-second
-scene with Ali and Imran both visible. Omni plans visuals while the app retains
-the authored wording; choosing Urdu translates English lines into Urdu script for
-review. Urdu audio drives the model and supplies measured caption timing. English
-dialogue goes into the native prompt; its editable caption timing is estimated.
-Urdu captions use an Arabic-script font with RTL shaping. Review every take;
-there is no automatic transcription check or guaranteed phoneme-level lip-sync.
+The semantic story evaluator reads `GROQ_API_KEY` (or `GROQ_FALLBACK_API`) and `GROQ_MODEL`. Environment variables inherited by a process take precedence over files; local file values are cached in each running process. A key change therefore requires verifying the actual application process configuration and, if needed, restarting only after checking that worker jobs are idle. A read-only `GET /openai/v1/models` can confirm authentication and whether a model appears for an account, but does not verify inference quota, permissions or successful evaluation. Semantic evaluation can incur provider charges and is never automatically retried after a rate limit or ambiguous submission.
 
-Automatic direction must return every existing scene once. Its context includes
-authored camera cuts, narration and scene lengths. Video prompts put the actual
-action and speech first, retain the main action when shots are present, avoid
-repeated general instructions and respect explicit no-music directions. Generate
-includes **Review scene plan** for inspecting the saved instructions.
+For the Groq key specifically, development-mode application code prefers a nonempty `GROQ_API_KEY` in `.env.local` over an inherited value. Other settings and production deployments retain normal inherited-environment precedence. After editing the key, wait until jobs are idle, stop the existing development launcher with Ctrl+C, then start `npm.cmd run dev` in the project directory. If multiple studio launchers are running, stop each idle instance before starting one. Open a story, choose Script & Characters, Story Quality Review, then Deep Story Review to explicitly request a potentially billable assessment. A successful model-list check alone does not establish inference access or available quota.
 
-The Python worker checks prompts against its actual Gemma token window before
-starting inference, preventing silent truncation. Deploy changes to
-`workers/video/inference.py` with the Modal deployment command above; restarting
-the local Next.js/scene worker does not update the deployed Python worker.
-
-Before extracting appearance, a vision pass locates the person in an upright,
-reduced-size preview. The backend crops the original-resolution image around the
-visible person, with a small margin for hair, hands and clothes, and sends only
-that crop to feature extraction. Original uploads stay unchanged for previews
-and generation. Crop coordinates are cached with each new reference and reused
-when its source bytes match. Multiple-person, uncertain and unreadable photos
-return an actionable message instead of guessing a target. This removes excess
-background with a rectangular crop; it does not perform silhouette segmentation.
-
-Regional reference notes apply only to relevant authored places. Notes for
-explicit Pakistani settings
-draw on [Pakistan's official cultural overview](https://mofa.gov.pk/mazar-e-sharif-culture),
-[UNESCO's Lahore heritage reference](https://whc.unesco.org/en/list/171/),
-[UNESCO's Makli/Thatta reference](https://whc.unesco.org/en/list/143/) and
-[Gilgit-Baltistan's tourism department](https://www.visitgilgitbaltistan.gov.pk/categories/posts/3/8).
-
-## Checks
-
-Run the complete local test report (Chrome, Node dependencies and the Python
-worker environment must be installed). `npm test` runs the same report:
-
-```powershell
-npm run test:project
-Start-Process ".run-screenshots/test-report/index.html"
-```
-
-The report contains numbered cases with inputs, expected and observed results,
-individual Python results, regression logs, browser screenshots and CSV export.
-Use **Print / save PDF** for presentation evidence. Generated results stay local
-under the ignored `.run-screenshots` directory. Re-running replaces the report.
-To use a different Python interpreter, set `STUDIO_TEST_PYTHON` to its path.
-
-Run individual presentation categories:
-
-```powershell
-npm run test:unit
-npm run test:integration
-npm run test:business
-```
-
-| Category | Numbered cases | What is exercised |
-| --- | --- | --- |
-| Unit | UT-01–UT-12 | Frame grid and bounds, configuration, English/Urdu speech estimates, optional character details and identity keys |
-| Integration | IT-01–IT-10 | Real API handlers with fixture auth/storage: access control, validation, workflow saves, scene duration overrides, dialogue edits and explicit reference approval |
-| Business logic | BL-01–BL-08 | Shared dialogue budgets, duration suggestions, direct generation, cast-scoped reference gates and approval invalidation |
-
-Business logic describes the rules being checked; it can also be tested at unit
-or integration level. These categories organize presentation evidence rather
-than implying separate technical testing levels. Existing regression suites add
-retry/idempotency, deletion/cleanup, editing, prompts and provider contract checks.
-Four browser fixture suites check real React controls, immediate pending states,
-near-action errors, mobile layout, dialogue guidance and 20s hero playback.
-
-For a presentation, show the feature, its case ID/input/expected result, run the
-category command, then open the generated report and matching log/screenshot.
-The report counts cases/suites, **not code coverage or percentage implemented**.
-The automated integrations mock external services and do not prove real account
-login, database durability, GPU output quality or working Urdu generation. Keep
-live deployment smoke tests and generated-media quality review as separate
-evidence; the report command submits no paid renders.
-
-Existing individual regression commands:
-
-```powershell
-npm run test:studio
-npm run test:studio:character-details:browser
-npm run test:studio:reference:browser
-npm run test:studio:dialogue:browser
-npm run test:studio:controls:browser
-npm run test:worker
-npx tsc --noEmit --incremental false
-```
-
-Browser checks require Chrome. The isolated suites use fixtures and mocked
-providers; separate live browser checks and Modal diagnostics can require accounts
-or paid services. The CPU export smoke check is `workers/video/check_export.py`.
-
-## Assets and generated files
-
-`public/films/ltx-hero-20s.mp4` is the project's generated 20-second LTX hero with
-native audio; `public/posters/ltx-hero-20s.jpg` is its matching first frame.
-Keep public media and the font license at `public/fonts/Manrope-OFL.txt`.
-
-`.next`, `.next-dev`, `.studio-worker`, `node_modules` and `.venv-modal` are local
-build/runtime directories. Diagnostic screenshots, downloaded documentation and
-scratch render copies are not required source files and are ignored by Git.
-Generated reports and screenshots can be deleted; `npm test` recreates them.
+Structural story-quality policy v2 evaluates dialogue against individual planned shots. Previously stored research artifacts and assessments use their original policy; they are historical and should not be compared as if rerun under v2.

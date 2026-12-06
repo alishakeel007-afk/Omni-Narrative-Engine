@@ -72,6 +72,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   assert.equal(reviewedState.messages.at(-1).id, "concurrent", "Visual review merges into the latest state");
   assert.equal(reviewedState.operation, undefined);
   const queueApi = loadTs("lib/studio/scene-jobs.ts", {
+    "./ltx": {nativeVideoEnabled:()=>true, assertLtxGenerationHealth:async()=>{}},
     "@/lib/prisma": { prisma: { filmSceneJob: { findUnique: async () => null, count: async () => 0 }, $transaction: async () => { throw new Error("queue transaction reached"); } } },
     "./store": { StudioError, loadStudio: async () => ({ project: { id: "workspace", userId: "owner" }, state: structuredClone(state) }) },
   });
@@ -81,7 +82,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   await assert.rejects(() => queueApi.enqueueSceneJob("owner", "workspace", { requestId: "request", sceneId: "s", kind: "video", text: "Generate the study", plan: false, direct: true }), /queue transaction reached/, "Text-only remains an explicit choice");
   state.scenes[0].selectedImageId = selectedId;
   state.scenes[0].dialogues = [{ id: "too-long", character: "Writer", text: Array(50).fill("word").join(" ") }];
-  await assert.rejects(() => queueApi.enqueueSceneJob("owner", "workspace", { requestId: "long-dialogue", sceneId: "s", kind: "video", text: "Generate the study", plan: false }), /spoken words total across all speakers/, "Over-budget dialogue is rejected before any queue transaction or paid render");
+  await assert.rejects(() => queueApi.enqueueSceneJob("owner", "workspace", { requestId: "long-dialogue", sceneId: "s", kind: "video", text: "Generate the study", plan: false }), /dialogue \(estimated\)/, "Over-budget dialogue is rejected before any queue transaction or paid render");
   state.scenes[0].dialogues = [];
   state.takeDeletions = [{ takeId: "old", sceneId: "s", kind: "video", pending: { id: "old" } }];
   await assert.rejects(() => queueApi.enqueueSceneJob("owner", "workspace", { requestId: "cleanup-pending", sceneId: "s", kind: "video", text: "Generate the study", plan: false }), /Retry deletion/, "Cleanup must finish before another paid replacement can be queued");

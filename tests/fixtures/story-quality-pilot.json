@@ -1,0 +1,102 @@
+{
+  "datasetId": "story-quality-pilot-seeds-v1",
+  "synthetic": true,
+  "cases": [
+    {
+      "caseId": "sq-001",
+      "genre": "science-fiction",
+      "premise": "A night-shift radio operator receives a distress call from a moon colony after its clock stops.",
+      "constraints": ["One location per scene", "The clock's failure must have a visible cause", "Resolve the rescue decision"],
+      "characters": ["Inez", "Tomas"],
+      "scenes": [
+        { "id": "sq-001-s1", "title": "The silent channel", "action": "Inez hears a repeated distress signal at the observatory console.", "dialogue": "That timestamp is from tomorrow." },
+        { "id": "sq-001-s2", "title": "The stopped clock", "action": "Tomas traces the signal to a clock whose power cable has been pulled loose.", "dialogue": "The colony is sending on the emergency backup." },
+        { "id": "sq-001-s3", "title": "A narrow window", "action": "Inez routes the signal through the backup relay before the next transmission window closes.", "dialogue": "They have our answer." }
+      ]
+    },
+    {
+      "caseId": "sq-002",
+      "genre": "mystery",
+      "premise": "A museum conservator discovers that a painting's new shadow reveals who moved it.",
+      "constraints": ["The clue must be visible before the reveal", "Do not identify the culprit by an unsupported confession"],
+      "characters": ["Nadiya", "Pavel"],
+      "scenes": [
+        { "id": "sq-002-s1", "title": "The shifted frame", "action": "Nadiya notices a fresh rectangle of dust beside the painting.", "dialogue": "Someone turned it after closing." },
+        { "id": "sq-002-s2", "title": "The afternoon light", "action": "Pavel compares the new shadow with the gallery's time-stamped light photographs.", "dialogue": "At four, the shadow fell the other way." },
+        { "id": "sq-002-s3", "title": "The key ring", "action": "Nadiya finds matching pigment on the key ring logged out by the evening curator.", "dialogue": "Let's ask them before we accuse anyone." }
+      ]
+    },
+    {
+      "caseId": "sq-003",
+      "genre": "contemporary-drama",
+      "premise": "Two siblings must decide whether to keep their late parent's neighborhood repair shop open.",
+      "constraints": ["Both siblings have credible reasons", "The resolution follows from a choice they make together"],
+      "characters": ["Mara", "Eli"],
+      "scenes": [
+        { "id": "sq-003-s1", "title": "The last invoice", "action": "Mara totals the overdue bills while Eli repairs a customer's old kettle.", "dialogue": "We cannot pay rent with memories." },
+        { "id": "sq-003-s2", "title": "The waiting line", "action": "Neighbors bring repairable tools and offer to organize a weekend workshop.", "dialogue": "People still need this place." },
+        { "id": "sq-003-s3", "title": "A shared ledger", "action": "The siblings agree to try a six-week community repair schedule and review the accounts together.", "dialogue": "Six weeks, then we decide with the numbers." }
+      ]
+    },
+    {
+      "caseId": "sq-004",
+      "genre": "fantasy",
+      "premise": "A mapmaker borrows a village's shadows to chart a path through a fog that hides the river.",
+      "constraints": ["The shadow rule must be stated before it is used", "Show the cost of borrowing the shadows"],
+      "characters": ["Sefa", "Anwen"],
+      "scenes": [
+        { "id": "sq-004-s1", "title": "The old rule", "action": "Anwen explains that a borrowed shadow points toward its owner's home until sunset.", "dialogue": "Return it before the last light." },
+        { "id": "sq-004-s2", "title": "The fog bank", "action": "Sefa follows the gathered shadows toward the river, leaving the villagers briefly without shade.", "dialogue": "The path is moving." },
+        { "id": "sq-004-s3", "title": "The map's edge", "action": "Sefa marks the safe crossing and returns each shadow before sunset.", "dialogue": "The map belongs to all of us now." }
+      ]
+    },
+    {
+      "caseId": "sq-005",
+      "genre": "comedy",
+      "premise": "A meticulous cook tries to hide a recipe mistake during a town soup competition.",
+      "constraints": ["The mistake remains the same throughout", "The ending should arise from the cook's attempted cover-up"],
+      "characters": ["Owen", "Bea"],
+      "scenes": [
+        { "id": "sq-005-s1", "title": "The missing salt", "action": "Owen realizes he added sugar instead of salt to the competition pot.", "dialogue": "Nobody taste it until I fix the label." },
+        { "id": "sq-005-s2", "title": "The disguise", "action": "Owen renames the soup 'dessert broth' and decorates it with cinnamon.", "dialogue": "It was always meant to be sweet." },
+        { "id": "sq-005-s3", "title": "The judges arrive", "action": "Bea tells the judges the truth, and they award the odd soup a special improvisation prize.", "dialogue": "Next year, we read the jars first." }
+      ]
+    },
+    {
+      "caseId": "sq-006",
+      "genre": "thriller",
+      "premise": "A greenhouse caretaker hears the irrigation system running after the building's water supply is shut off.",
+      "constraints": ["Use sound and observable actions as evidence", "Keep the threat unresolved until the final scene"],
+      "characters": ["Rafi", "June"],
+      "scenes": [
+        { "id": "sq-006-s1", "title": "The dry gauge", "action": "Rafi checks the sealed water meter while a sprinkler ticks behind the glass.", "dialogue": "That line has been dry since noon." },
+        { "id": "sq-006-s2", "title": "The valve room", "action": "June finds the main valve locked and wet footprints leading toward the greenhouse.", "dialogue": "Those prints came from inside." },
+        { "id": "sq-006-s3", "title": "The empty aisle", "action": "Rafi follows the ticking to a sprinkler turning above a freshly disturbed patch of soil.", "dialogue": "June, the soil is warm." }
+      ]
+    },
+    {
+      "caseId": "sq-007",
+      "genre": "historical-fiction",
+      "premise": "During a coastal blackout, a young telegraph apprentice must relay a storm warning using a hand-cranked signal lamp.",
+      "constraints": ["Do not rely on modern technology", "Make the apprentice's decision change the outcome"],
+      "characters": ["Ada", "Mr. Bell"],
+      "scenes": [
+        { "id": "sq-007-s1", "title": "The dark station", "action": "Ada finds the telegraph lines silent as the storm bell begins to ring.", "dialogue": "The harbor cannot hear the warning." },
+        { "id": "sq-007-s2", "title": "The signal code", "action": "Mr. Bell shows Ada the station's hand-cranked lamp and its coastal code.", "dialogue": "Three long flashes mean the outer reef." },
+        { "id": "sq-007-s3", "title": "Across the water", "action": "Ada signals the warning from the headland, and a fishing boat turns toward the sheltered inlet.", "dialogue": "They saw us." }
+      ]
+    },
+    {
+      "caseId": "sq-008",
+      "genre": "slice-of-life",
+      "premise": "A bus driver and a shy regular passenger try to return a lost sketchbook before the final route ends.",
+      "constraints": ["The owner must be identified from clues in the book", "The passenger takes an active part"],
+      "characters": ["Kim", "Luis"],
+      "scenes": [
+        { "id": "sq-008-s1", "title": "The empty seat", "action": "Kim finds a sketchbook under the back seat as Luis boards for his usual stop.", "dialogue": "Someone left a whole afternoon here." },
+        { "id": "sq-008-s2", "title": "The corner shop", "action": "Luis recognizes a drawing of the shop's mural and asks its owner who painted it.", "dialogue": "I can ask. I know the artist." },
+        { "id": "sq-008-s3", "title": "The final stop", "action": "Kim and Luis meet the sketchbook's owner at the mural before the bus returns to the depot.", "dialogue": "You found the pages I thought I had lost." }
+      ]
+    }
+  ]
+}

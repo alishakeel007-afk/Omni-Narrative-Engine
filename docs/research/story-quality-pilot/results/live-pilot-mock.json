@@ -1,0 +1,1359 @@
+{
+  "experimentId": "story-quality-live-pilot-v1",
+  "mode": "mock",
+  "liveRequestsEnabled": false,
+  "authorization": "not authorized",
+  "createdAt": "2026-11-30T01:45:18.503Z",
+  "note": "No live provider request was made unless both --live and the explicit environment authorization were supplied.",
+  "prompts": [
+    {
+      "promptId": "live-001",
+      "genre": "science-fiction",
+      "mode": "mock",
+      "originalPrompt": "A night-shift radio operator receives a distress call from a moon colony after its clock stops.",
+      "originalRequirements": {
+        "sceneCount": 3,
+        "characterCount": 2,
+        "ending": "Resolve the rescue decision",
+        "constraints": [
+          "The clock failure needs a visible cause",
+          "Keep the rescue choice grounded"
+        ]
+      },
+      "baseline": {
+        "title": "The Silent Clock",
+        "premise": "A night-shift radio operator receives a distress call from a moon colony after its clock stops.",
+        "world": "A moon colony station",
+        "roughIdea": "A night-shift radio operator receives a distress call from a moon colony after its clock stops.",
+        "clipSeconds": 20,
+        "originalRequirements": {
+          "sourceScript": "A night-shift radio operator receives a distress call from a moon colony after its clock stops.",
+          "storyPlan": {
+            "sceneCount": 3,
+            "characterCount": 2,
+            "ending": "Resolve the rescue decision",
+            "constraints": [
+              "The clock failure needs a visible cause",
+              "Keep the rescue choice grounded"
+            ]
+          },
+          "creativeBrief": {}
+        },
+        "derivedStoryContext": null,
+        "characters": [
+          {
+            "id": "9be84b49-3d55-44dc-b1a5-d5d934f9c2d3",
+            "name": "Inez",
+            "appearance": "A focused radio operator with short dark hair.",
+            "motivation": "",
+            "relationships": ""
+          },
+          {
+            "id": "9956db28-69fb-4c8d-8dcd-3670ec7d4cf1",
+            "name": "Tomas",
+            "appearance": "A careful station mechanic in a gray suit.",
+            "motivation": "",
+            "relationships": ""
+          }
+        ],
+        "scenes": [
+          {
+            "id": "769de790-a615-467d-b0af-0cc6348a9f9e",
+            "title": "The Silent Channel",
+            "visualAction": "Inez hears a distress call after the station clock stops.",
+            "description": "Inez hears a distress call after the station clock stops.",
+            "characterIds": [
+              "9be84b49-3d55-44dc-b1a5-d5d934f9c2d3"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-1-line-1",
+                "character": "Inez",
+                "text": "That timestamp is tomorrow."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "d8af717c-2314-4183-bf45-e4fcc1646852",
+            "title": "The Broken Clock",
+            "visualAction": "Tomas finds the clock cable pulled loose.",
+            "description": "Tomas finds the clock cable pulled loose.",
+            "characterIds": [
+              "9956db28-69fb-4c8d-8dcd-3670ec7d4cf1"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-2-line-1",
+                "character": "Tomas",
+                "text": "The emergency backup is active."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "6fc29390-a810-4f27-933f-761034f3580d",
+            "title": "A Narrow Window",
+            "visualAction": "Inez sends the rescue answer before the final window closes.",
+            "description": "Inez sends the rescue answer before the final window closes.",
+            "characterIds": [
+              "9be84b49-3d55-44dc-b1a5-d5d934f9c2d3"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-3-line-1",
+                "character": "Inez",
+                "text": "We have sent the route."
+              }
+            ],
+            "narrativeEvents": []
+          }
+        ]
+      },
+      "revised": {
+        "title": "The Silent Clock",
+        "premise": "A night-shift radio operator receives a distress call from a moon colony after its clock stops.",
+        "world": "A moon colony station",
+        "roughIdea": "A night-shift radio operator receives a distress call from a moon colony after its clock stops.",
+        "clipSeconds": 20,
+        "originalRequirements": {
+          "sourceScript": "A night-shift radio operator receives a distress call from a moon colony after its clock stops.",
+          "storyPlan": {
+            "sceneCount": 3,
+            "characterCount": 2,
+            "ending": "Resolve the rescue decision",
+            "constraints": [
+              "The clock failure needs a visible cause",
+              "Keep the rescue choice grounded"
+            ]
+          },
+          "creativeBrief": {}
+        },
+        "derivedStoryContext": null,
+        "characters": [
+          {
+            "id": "9be84b49-3d55-44dc-b1a5-d5d934f9c2d3",
+            "name": "Inez",
+            "appearance": "A focused radio operator with short dark hair.",
+            "motivation": "",
+            "relationships": ""
+          },
+          {
+            "id": "9956db28-69fb-4c8d-8dcd-3670ec7d4cf1",
+            "name": "Tomas",
+            "appearance": "A careful station mechanic in a gray suit.",
+            "motivation": "",
+            "relationships": ""
+          }
+        ],
+        "scenes": [
+          {
+            "id": "769de790-a615-467d-b0af-0cc6348a9f9e",
+            "title": "The Silent Channel",
+            "visualAction": "Inez hears a distress call after the station clock stops.",
+            "description": "Inez hears a distress call after the station clock stops.",
+            "characterIds": [
+              "9be84b49-3d55-44dc-b1a5-d5d934f9c2d3"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-1-line-1",
+                "character": "Inez",
+                "text": "That timestamp is tomorrow."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "d8af717c-2314-4183-bf45-e4fcc1646852",
+            "title": "The Broken Clock",
+            "visualAction": "Tomas finds the clock cable pulled loose.",
+            "description": "Tomas finds the clock cable pulled loose.",
+            "characterIds": [
+              "9956db28-69fb-4c8d-8dcd-3670ec7d4cf1"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-2-line-1",
+                "character": "Tomas",
+                "text": "The emergency backup is active."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "6fc29390-a810-4f27-933f-761034f3580d",
+            "title": "A Narrow Window",
+            "visualAction": "Inez sends the rescue answer before the final window closes. The outcome now explicitly resolves the prompt's central choice.",
+            "description": "Inez sends the rescue answer before the final window closes. The outcome now explicitly resolves the prompt's central choice.",
+            "characterIds": [
+              "9be84b49-3d55-44dc-b1a5-d5d934f9c2d3"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-3-line-1",
+                "character": "Inez",
+                "text": "We have sent the route."
+              }
+            ],
+            "narrativeEvents": []
+          }
+        ]
+      },
+      "revision": {
+        "id": "4b7965aa-f677-445c-b7c7-40b208aecd52",
+        "createdAt": "2026-11-30T01:45:16.575Z",
+        "findingIds": [
+          "558b0dac-6fed-4a8e-9ef1-54c80dd3c31d"
+        ],
+        "sceneIds": [
+          "6fc29390-a810-4f27-933f-761034f3580d"
+        ],
+        "mockOnly": true
+      },
+      "modelIdentifiers": {
+        "gemini": "mock/gemini",
+        "groq": "mock/groq-story-evaluator",
+        "rubricVersion": "story-quality-rubric-v1",
+        "policyVersion": "story-quality-policy-v1"
+      },
+      "baselineScore": 82,
+      "revisedScore": 82,
+      "baselineStructuralFindings": [],
+      "revisedStructuralFindings": [],
+      "baselineSemanticFindings": [
+        {
+          "id": "0fb85417-fa08-4b27-b238-a4f9dd2b39e5",
+          "source": "semantic",
+          "severity": "medium",
+          "code": "semantic.promptRelevance",
+          "criterionId": "promptRelevance",
+          "message": "Make the original idea visible in the outcome.",
+          "sceneIds": [
+            "6fc29390-a810-4f27-933f-761034f3580d"
+          ],
+          "evidence": "Inez sends the rescue answer before the final window closes.",
+          "suggestion": "Connect the final action explicitly to the prompt."
+        }
+      ],
+      "revisedSemanticFindings": [],
+      "selectedCorrections": [
+        {
+          "id": "558b0dac-6fed-4a8e-9ef1-54c80dd3c31d",
+          "sourceFindingIds": [
+            "0fb85417-fa08-4b27-b238-a4f9dd2b39e5"
+          ],
+          "sourceCodes": [
+            "semantic.promptRelevance"
+          ],
+          "category": "relevance",
+          "issue": "Make the original idea visible in the outcome.",
+          "evidence": "Inez sends the rescue answer before the final window closes.",
+          "sceneIds": [
+            "6fc29390-a810-4f27-933f-761034f3580d"
+          ],
+          "dependentSceneIds": [],
+          "proposedCorrection": "Connect the final action explicitly to the prompt.",
+          "constraints": [
+            "Keep every scene and character identifier unchanged.",
+            "Do not change characters, locked identities, references, cast assignments, wardrobe, or relationships.",
+            "Do not change any scene outside the explicitly authorized scene IDs.",
+            "Preserve the original user-authored source script and original requirements.",
+            "Do not alter generated images, video takes, storyboard assets, timeline clips, trims, captions, audio, or edit history."
+          ]
+        }
+      ],
+      "requestCounts": {
+        "gemini": 0,
+        "groq": 2,
+        "geminiRefinement": 0
+      },
+      "processingDurationMs": 514.357,
+      "semanticDurationMs": {
+        "baseline": 30.309600000000046,
+        "revised": 0
+      },
+      "unavailableOrFailed": []
+    },
+    {
+      "promptId": "live-002",
+      "genre": "mystery",
+      "mode": "mock",
+      "originalPrompt": "A museum conservator discovers that a painting's new shadow reveals who moved it.",
+      "originalRequirements": {
+        "sceneCount": 3,
+        "characterCount": 2,
+        "ending": "Reveal the clue before identifying the culprit",
+        "constraints": [
+          "Do not identify the culprit by unsupported confession"
+        ]
+      },
+      "baseline": {
+        "title": "The Moving Shadow",
+        "premise": "A museum conservator discovers that a painting's new shadow reveals who moved it.",
+        "world": "A quiet museum",
+        "roughIdea": "A museum conservator discovers that a painting's new shadow reveals who moved it.",
+        "clipSeconds": 20,
+        "originalRequirements": {
+          "sourceScript": "A museum conservator discovers that a painting's new shadow reveals who moved it.",
+          "storyPlan": {
+            "sceneCount": 3,
+            "characterCount": 2,
+            "ending": "Reveal the clue before identifying the culprit",
+            "constraints": [
+              "Do not identify the culprit by unsupported confession"
+            ]
+          },
+          "creativeBrief": {}
+        },
+        "derivedStoryContext": null,
+        "characters": [
+          {
+            "id": "e82cb7da-07e4-469b-8e0f-3c3654a8af44",
+            "name": "Nadiya",
+            "appearance": "A museum conservator in a green coat.",
+            "motivation": "",
+            "relationships": ""
+          },
+          {
+            "id": "0f3d0e48-5ee0-473b-b3f9-51d51d8a7a46",
+            "name": "Pavel",
+            "appearance": "A gallery photographer.",
+            "motivation": "",
+            "relationships": ""
+          }
+        ],
+        "scenes": [
+          {
+            "id": "bdc93006-0c00-4f32-b4de-08fcb458fd76",
+            "title": "The Shifted Frame",
+            "visualAction": "Nadiya sees fresh dust beside the painting.",
+            "description": "Nadiya sees fresh dust beside the painting.",
+            "characterIds": [
+              "e82cb7da-07e4-469b-8e0f-3c3654a8af44"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-1-line-1",
+                "character": "Nadiya",
+                "text": "Someone moved it after closing."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "345090ab-4c59-4fa9-a9c7-3f93bba863aa",
+            "title": "The Afternoon Light",
+            "visualAction": "Pavel compares the shadow against light photographs.",
+            "description": "Pavel compares the shadow against light photographs.",
+            "characterIds": [
+              "0f3d0e48-5ee0-473b-b3f9-51d51d8a7a46"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-2-line-1",
+                "character": "Pavel",
+                "text": "The shadow changed at four."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "4e3a4ca7-eb35-4322-b136-269285381c77",
+            "title": "The Key Ring",
+            "visualAction": "Nadiya finds matching pigment on a logged-out key ring.",
+            "description": "Nadiya finds matching pigment on a logged-out key ring.",
+            "characterIds": [
+              "e82cb7da-07e4-469b-8e0f-3c3654a8af44"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-3-line-1",
+                "character": "Nadiya",
+                "text": "We need to ask before accusing anyone."
+              }
+            ],
+            "narrativeEvents": []
+          }
+        ]
+      },
+      "revised": {
+        "title": "The Moving Shadow",
+        "premise": "A museum conservator discovers that a painting's new shadow reveals who moved it.",
+        "world": "A quiet museum",
+        "roughIdea": "A museum conservator discovers that a painting's new shadow reveals who moved it.",
+        "clipSeconds": 20,
+        "originalRequirements": {
+          "sourceScript": "A museum conservator discovers that a painting's new shadow reveals who moved it.",
+          "storyPlan": {
+            "sceneCount": 3,
+            "characterCount": 2,
+            "ending": "Reveal the clue before identifying the culprit",
+            "constraints": [
+              "Do not identify the culprit by unsupported confession"
+            ]
+          },
+          "creativeBrief": {}
+        },
+        "derivedStoryContext": null,
+        "characters": [
+          {
+            "id": "e82cb7da-07e4-469b-8e0f-3c3654a8af44",
+            "name": "Nadiya",
+            "appearance": "A museum conservator in a green coat.",
+            "motivation": "",
+            "relationships": ""
+          },
+          {
+            "id": "0f3d0e48-5ee0-473b-b3f9-51d51d8a7a46",
+            "name": "Pavel",
+            "appearance": "A gallery photographer.",
+            "motivation": "",
+            "relationships": ""
+          }
+        ],
+        "scenes": [
+          {
+            "id": "bdc93006-0c00-4f32-b4de-08fcb458fd76",
+            "title": "The Shifted Frame",
+            "visualAction": "Nadiya sees fresh dust beside the painting.",
+            "description": "Nadiya sees fresh dust beside the painting.",
+            "characterIds": [
+              "e82cb7da-07e4-469b-8e0f-3c3654a8af44"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-1-line-1",
+                "character": "Nadiya",
+                "text": "Someone moved it after closing."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "345090ab-4c59-4fa9-a9c7-3f93bba863aa",
+            "title": "The Afternoon Light",
+            "visualAction": "Pavel compares the shadow against light photographs.",
+            "description": "Pavel compares the shadow against light photographs.",
+            "characterIds": [
+              "0f3d0e48-5ee0-473b-b3f9-51d51d8a7a46"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-2-line-1",
+                "character": "Pavel",
+                "text": "The shadow changed at four."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "4e3a4ca7-eb35-4322-b136-269285381c77",
+            "title": "The Key Ring",
+            "visualAction": "Nadiya finds matching pigment on a logged-out key ring. The outcome now explicitly resolves the prompt's central choice.",
+            "description": "Nadiya finds matching pigment on a logged-out key ring. The outcome now explicitly resolves the prompt's central choice.",
+            "characterIds": [
+              "e82cb7da-07e4-469b-8e0f-3c3654a8af44"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-3-line-1",
+                "character": "Nadiya",
+                "text": "We need to ask before accusing anyone."
+              }
+            ],
+            "narrativeEvents": []
+          }
+        ]
+      },
+      "revision": {
+        "id": "4c6aa58b-1c18-430b-910e-142c2117ada3",
+        "createdAt": "2026-11-30T01:45:17.025Z",
+        "findingIds": [
+          "496cf1c7-8b3e-43e7-95ba-9cde41f83c3c"
+        ],
+        "sceneIds": [
+          "4e3a4ca7-eb35-4322-b136-269285381c77"
+        ],
+        "mockOnly": true
+      },
+      "modelIdentifiers": {
+        "gemini": "mock/gemini",
+        "groq": "mock/groq-story-evaluator",
+        "rubricVersion": "story-quality-rubric-v1",
+        "policyVersion": "story-quality-policy-v1"
+      },
+      "baselineScore": 82,
+      "revisedScore": 82,
+      "baselineStructuralFindings": [],
+      "revisedStructuralFindings": [],
+      "baselineSemanticFindings": [
+        {
+          "id": "557d9f0f-8d77-4efc-a227-e2a6c9faee41",
+          "source": "semantic",
+          "severity": "medium",
+          "code": "semantic.promptRelevance",
+          "criterionId": "promptRelevance",
+          "message": "Make the original idea visible in the outcome.",
+          "sceneIds": [
+            "4e3a4ca7-eb35-4322-b136-269285381c77"
+          ],
+          "evidence": "Nadiya finds matching pigment on a logged-out key ring.",
+          "suggestion": "Connect the final action explicitly to the prompt."
+        }
+      ],
+      "revisedSemanticFindings": [],
+      "selectedCorrections": [
+        {
+          "id": "496cf1c7-8b3e-43e7-95ba-9cde41f83c3c",
+          "sourceFindingIds": [
+            "557d9f0f-8d77-4efc-a227-e2a6c9faee41"
+          ],
+          "sourceCodes": [
+            "semantic.promptRelevance"
+          ],
+          "category": "relevance",
+          "issue": "Make the original idea visible in the outcome.",
+          "evidence": "Nadiya finds matching pigment on a logged-out key ring.",
+          "sceneIds": [
+            "4e3a4ca7-eb35-4322-b136-269285381c77"
+          ],
+          "dependentSceneIds": [],
+          "proposedCorrection": "Connect the final action explicitly to the prompt.",
+          "constraints": [
+            "Keep every scene and character identifier unchanged.",
+            "Do not change characters, locked identities, references, cast assignments, wardrobe, or relationships.",
+            "Do not change any scene outside the explicitly authorized scene IDs.",
+            "Preserve the original user-authored source script and original requirements.",
+            "Do not alter generated images, video takes, storyboard assets, timeline clips, trims, captions, audio, or edit history."
+          ]
+        }
+      ],
+      "requestCounts": {
+        "gemini": 0,
+        "groq": 2,
+        "geminiRefinement": 0
+      },
+      "processingDurationMs": 516.983,
+      "semanticDurationMs": {
+        "baseline": 18.476799999999912,
+        "revised": 0
+      },
+      "unavailableOrFailed": []
+    },
+    {
+      "promptId": "live-003",
+      "genre": "contemporary-drama",
+      "mode": "mock",
+      "originalPrompt": "Two siblings decide whether to keep their late parent's neighborhood repair shop open.",
+      "originalRequirements": {
+        "sceneCount": 3,
+        "characterCount": 2,
+        "ending": "Make the resolution follow from a shared choice",
+        "constraints": [
+          "Give both siblings credible reasons"
+        ]
+      },
+      "baseline": {
+        "title": "The Shared Ledger",
+        "premise": "Two siblings decide whether to keep their late parent's neighborhood repair shop open.",
+        "world": "A neighborhood repair shop",
+        "roughIdea": "Two siblings decide whether to keep their late parent's neighborhood repair shop open.",
+        "clipSeconds": 20,
+        "originalRequirements": {
+          "sourceScript": "Two siblings decide whether to keep their late parent's neighborhood repair shop open.",
+          "storyPlan": {
+            "sceneCount": 3,
+            "characterCount": 2,
+            "ending": "Make the resolution follow from a shared choice",
+            "constraints": [
+              "Give both siblings credible reasons"
+            ]
+          },
+          "creativeBrief": {}
+        },
+        "derivedStoryContext": null,
+        "characters": [
+          {
+            "id": "e924a5fa-9c2b-4fdd-8bb6-a2cd9723ae82",
+            "name": "Mara",
+            "appearance": "A practical repair worker in a navy apron.",
+            "motivation": "",
+            "relationships": ""
+          },
+          {
+            "id": "ca98e6f9-db73-4eaa-811b-fab0949739b2",
+            "name": "Eli",
+            "appearance": "A thoughtful mechanic with wire-rimmed glasses.",
+            "motivation": "",
+            "relationships": ""
+          }
+        ],
+        "scenes": [
+          {
+            "id": "eb0ca9d8-3d68-4009-ad2c-2e458286fa44",
+            "title": "The Last Invoice",
+            "visualAction": "Mara totals the overdue bills while Eli repairs a kettle.",
+            "description": "Mara totals the overdue bills while Eli repairs a kettle.",
+            "characterIds": [
+              "e924a5fa-9c2b-4fdd-8bb6-a2cd9723ae82",
+              "ca98e6f9-db73-4eaa-811b-fab0949739b2"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-1-line-1",
+                "character": "Mara",
+                "text": "We cannot pay rent with memories."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "41ee40e5-4e45-46d1-b08a-cf32a65c0bfe",
+            "title": "The Waiting Line",
+            "visualAction": "Neighbors offer to organize a community repair workshop.",
+            "description": "Neighbors offer to organize a community repair workshop.",
+            "characterIds": [
+              "e924a5fa-9c2b-4fdd-8bb6-a2cd9723ae82",
+              "ca98e6f9-db73-4eaa-811b-fab0949739b2"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-2-line-1",
+                "character": "Eli",
+                "text": "People still need this place."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "fbe3c99d-a5a4-4d95-a900-f8951bd51fb6",
+            "title": "A Shared Ledger",
+            "visualAction": "The siblings approve a six-week trial and review the accounts together.",
+            "description": "The siblings approve a six-week trial and review the accounts together.",
+            "characterIds": [
+              "e924a5fa-9c2b-4fdd-8bb6-a2cd9723ae82",
+              "ca98e6f9-db73-4eaa-811b-fab0949739b2"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-3-line-1",
+                "character": "Mara",
+                "text": "Six weeks, then the numbers decide."
+              }
+            ],
+            "narrativeEvents": []
+          }
+        ]
+      },
+      "revised": {
+        "title": "The Shared Ledger",
+        "premise": "Two siblings decide whether to keep their late parent's neighborhood repair shop open.",
+        "world": "A neighborhood repair shop",
+        "roughIdea": "Two siblings decide whether to keep their late parent's neighborhood repair shop open.",
+        "clipSeconds": 20,
+        "originalRequirements": {
+          "sourceScript": "Two siblings decide whether to keep their late parent's neighborhood repair shop open.",
+          "storyPlan": {
+            "sceneCount": 3,
+            "characterCount": 2,
+            "ending": "Make the resolution follow from a shared choice",
+            "constraints": [
+              "Give both siblings credible reasons"
+            ]
+          },
+          "creativeBrief": {}
+        },
+        "derivedStoryContext": null,
+        "characters": [
+          {
+            "id": "e924a5fa-9c2b-4fdd-8bb6-a2cd9723ae82",
+            "name": "Mara",
+            "appearance": "A practical repair worker in a navy apron.",
+            "motivation": "",
+            "relationships": ""
+          },
+          {
+            "id": "ca98e6f9-db73-4eaa-811b-fab0949739b2",
+            "name": "Eli",
+            "appearance": "A thoughtful mechanic with wire-rimmed glasses.",
+            "motivation": "",
+            "relationships": ""
+          }
+        ],
+        "scenes": [
+          {
+            "id": "eb0ca9d8-3d68-4009-ad2c-2e458286fa44",
+            "title": "The Last Invoice",
+            "visualAction": "Mara totals the overdue bills while Eli repairs a kettle.",
+            "description": "Mara totals the overdue bills while Eli repairs a kettle.",
+            "characterIds": [
+              "e924a5fa-9c2b-4fdd-8bb6-a2cd9723ae82",
+              "ca98e6f9-db73-4eaa-811b-fab0949739b2"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-1-line-1",
+                "character": "Mara",
+                "text": "We cannot pay rent with memories."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "41ee40e5-4e45-46d1-b08a-cf32a65c0bfe",
+            "title": "The Waiting Line",
+            "visualAction": "Neighbors offer to organize a community repair workshop.",
+            "description": "Neighbors offer to organize a community repair workshop.",
+            "characterIds": [
+              "e924a5fa-9c2b-4fdd-8bb6-a2cd9723ae82",
+              "ca98e6f9-db73-4eaa-811b-fab0949739b2"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-2-line-1",
+                "character": "Eli",
+                "text": "People still need this place."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "fbe3c99d-a5a4-4d95-a900-f8951bd51fb6",
+            "title": "A Shared Ledger",
+            "visualAction": "The siblings approve a six-week trial and review the accounts together. The outcome now explicitly resolves the prompt's central choice.",
+            "description": "The siblings approve a six-week trial and review the accounts together. The outcome now explicitly resolves the prompt's central choice.",
+            "characterIds": [
+              "e924a5fa-9c2b-4fdd-8bb6-a2cd9723ae82",
+              "ca98e6f9-db73-4eaa-811b-fab0949739b2"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-3-line-1",
+                "character": "Mara",
+                "text": "Six weeks, then the numbers decide."
+              }
+            ],
+            "narrativeEvents": []
+          }
+        ]
+      },
+      "revision": {
+        "id": "fb855e7e-681e-451f-a3b8-e72e8195d63e",
+        "createdAt": "2026-11-30T01:45:17.639Z",
+        "findingIds": [
+          "578d6419-c5a4-4ab8-abc2-229cc5d26721"
+        ],
+        "sceneIds": [
+          "fbe3c99d-a5a4-4d95-a900-f8951bd51fb6"
+        ],
+        "mockOnly": true
+      },
+      "modelIdentifiers": {
+        "gemini": "mock/gemini",
+        "groq": "mock/groq-story-evaluator",
+        "rubricVersion": "story-quality-rubric-v1",
+        "policyVersion": "story-quality-policy-v1"
+      },
+      "baselineScore": 82,
+      "revisedScore": 82,
+      "baselineStructuralFindings": [],
+      "revisedStructuralFindings": [],
+      "baselineSemanticFindings": [
+        {
+          "id": "9f3e80ea-b8de-493d-87a1-9dad3bbfcc50",
+          "source": "semantic",
+          "severity": "medium",
+          "code": "semantic.promptRelevance",
+          "criterionId": "promptRelevance",
+          "message": "Make the original idea visible in the outcome.",
+          "sceneIds": [
+            "fbe3c99d-a5a4-4d95-a900-f8951bd51fb6"
+          ],
+          "evidence": "The siblings approve a six-week trial and review the accounts together.",
+          "suggestion": "Connect the final action explicitly to the prompt."
+        }
+      ],
+      "revisedSemanticFindings": [],
+      "selectedCorrections": [
+        {
+          "id": "578d6419-c5a4-4ab8-abc2-229cc5d26721",
+          "sourceFindingIds": [
+            "9f3e80ea-b8de-493d-87a1-9dad3bbfcc50"
+          ],
+          "sourceCodes": [
+            "semantic.promptRelevance"
+          ],
+          "category": "relevance",
+          "issue": "Make the original idea visible in the outcome.",
+          "evidence": "The siblings approve a six-week trial and review the accounts together.",
+          "sceneIds": [
+            "fbe3c99d-a5a4-4d95-a900-f8951bd51fb6"
+          ],
+          "dependentSceneIds": [],
+          "proposedCorrection": "Connect the final action explicitly to the prompt.",
+          "constraints": [
+            "Keep every scene and character identifier unchanged.",
+            "Do not change characters, locked identities, references, cast assignments, wardrobe, or relationships.",
+            "Do not change any scene outside the explicitly authorized scene IDs.",
+            "Preserve the original user-authored source script and original requirements.",
+            "Do not alter generated images, video takes, storyboard assets, timeline clips, trims, captions, audio, or edit history."
+          ]
+        }
+      ],
+      "requestCounts": {
+        "gemini": 0,
+        "groq": 2,
+        "geminiRefinement": 0
+      },
+      "processingDurationMs": 535.839,
+      "semanticDurationMs": {
+        "baseline": 12.155999999999949,
+        "revised": 0
+      },
+      "unavailableOrFailed": []
+    },
+    {
+      "promptId": "live-004",
+      "genre": "fantasy",
+      "mode": "mock",
+      "originalPrompt": "A mapmaker borrows a village's shadows to chart a safe path through fog.",
+      "originalRequirements": {
+        "sceneCount": 3,
+        "characterCount": 2,
+        "ending": "Complete the map and restore the shadows",
+        "constraints": [
+          "State the shadow rule before use",
+          "Show the cost of borrowing"
+        ]
+      },
+      "baseline": {
+        "title": "The Borrowed Shadows",
+        "premise": "A mapmaker borrows a village's shadows to chart a safe path through fog.",
+        "world": "A fog-bound village",
+        "roughIdea": "A mapmaker borrows a village's shadows to chart a safe path through fog.",
+        "clipSeconds": 20,
+        "originalRequirements": {
+          "sourceScript": "A mapmaker borrows a village's shadows to chart a safe path through fog.",
+          "storyPlan": {
+            "sceneCount": 3,
+            "characterCount": 2,
+            "ending": "Complete the map and restore the shadows",
+            "constraints": [
+              "State the shadow rule before use",
+              "Show the cost of borrowing"
+            ]
+          },
+          "creativeBrief": {}
+        },
+        "derivedStoryContext": null,
+        "characters": [
+          {
+            "id": "667eee92-a36d-495b-b16e-b445e319dafc",
+            "name": "Sefa",
+            "appearance": "A careful mapmaker with a charcoal-stained coat.",
+            "motivation": "",
+            "relationships": ""
+          },
+          {
+            "id": "9405b9d7-a915-4d10-ac4c-336267e1e349",
+            "name": "Anwen",
+            "appearance": "A village elder holding a lantern.",
+            "motivation": "",
+            "relationships": ""
+          }
+        ],
+        "scenes": [
+          {
+            "id": "b61a2187-8f5b-4f30-ae15-2370cfad1865",
+            "title": "The Old Rule",
+            "visualAction": "Anwen explains that borrowed shadows point toward home.",
+            "description": "Anwen explains that borrowed shadows point toward home.",
+            "characterIds": [
+              "9405b9d7-a915-4d10-ac4c-336267e1e349"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-1-line-1",
+                "character": "Anwen",
+                "text": "Return every shadow before sunset."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "65ebfc91-abb6-4a7a-80d7-072275bdb96b",
+            "title": "The Fog Bank",
+            "visualAction": "Sefa follows the gathered shadows toward the river.",
+            "description": "Sefa follows the gathered shadows toward the river.",
+            "characterIds": [
+              "667eee92-a36d-495b-b16e-b445e319dafc"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-2-line-1",
+                "character": "Sefa",
+                "text": "The path is moving."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "22c38a19-152d-496f-a382-bc755a96ad9c",
+            "title": "The Map's Edge",
+            "visualAction": "Sefa marks the safe crossing and returns the shadows.",
+            "description": "Sefa marks the safe crossing and returns the shadows.",
+            "characterIds": [
+              "667eee92-a36d-495b-b16e-b445e319dafc",
+              "9405b9d7-a915-4d10-ac4c-336267e1e349"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-3-line-1",
+                "character": "Sefa",
+                "text": "The map belongs to the village."
+              }
+            ],
+            "narrativeEvents": []
+          }
+        ]
+      },
+      "revised": {
+        "title": "The Borrowed Shadows",
+        "premise": "A mapmaker borrows a village's shadows to chart a safe path through fog.",
+        "world": "A fog-bound village",
+        "roughIdea": "A mapmaker borrows a village's shadows to chart a safe path through fog.",
+        "clipSeconds": 20,
+        "originalRequirements": {
+          "sourceScript": "A mapmaker borrows a village's shadows to chart a safe path through fog.",
+          "storyPlan": {
+            "sceneCount": 3,
+            "characterCount": 2,
+            "ending": "Complete the map and restore the shadows",
+            "constraints": [
+              "State the shadow rule before use",
+              "Show the cost of borrowing"
+            ]
+          },
+          "creativeBrief": {}
+        },
+        "derivedStoryContext": null,
+        "characters": [
+          {
+            "id": "667eee92-a36d-495b-b16e-b445e319dafc",
+            "name": "Sefa",
+            "appearance": "A careful mapmaker with a charcoal-stained coat.",
+            "motivation": "",
+            "relationships": ""
+          },
+          {
+            "id": "9405b9d7-a915-4d10-ac4c-336267e1e349",
+            "name": "Anwen",
+            "appearance": "A village elder holding a lantern.",
+            "motivation": "",
+            "relationships": ""
+          }
+        ],
+        "scenes": [
+          {
+            "id": "b61a2187-8f5b-4f30-ae15-2370cfad1865",
+            "title": "The Old Rule",
+            "visualAction": "Anwen explains that borrowed shadows point toward home.",
+            "description": "Anwen explains that borrowed shadows point toward home.",
+            "characterIds": [
+              "9405b9d7-a915-4d10-ac4c-336267e1e349"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-1-line-1",
+                "character": "Anwen",
+                "text": "Return every shadow before sunset."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "65ebfc91-abb6-4a7a-80d7-072275bdb96b",
+            "title": "The Fog Bank",
+            "visualAction": "Sefa follows the gathered shadows toward the river.",
+            "description": "Sefa follows the gathered shadows toward the river.",
+            "characterIds": [
+              "667eee92-a36d-495b-b16e-b445e319dafc"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-2-line-1",
+                "character": "Sefa",
+                "text": "The path is moving."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "22c38a19-152d-496f-a382-bc755a96ad9c",
+            "title": "The Map's Edge",
+            "visualAction": "Sefa marks the safe crossing and returns the shadows. The outcome now explicitly resolves the prompt's central choice.",
+            "description": "Sefa marks the safe crossing and returns the shadows. The outcome now explicitly resolves the prompt's central choice.",
+            "characterIds": [
+              "667eee92-a36d-495b-b16e-b445e319dafc",
+              "9405b9d7-a915-4d10-ac4c-336267e1e349"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-3-line-1",
+                "character": "Sefa",
+                "text": "The map belongs to the village."
+              }
+            ],
+            "narrativeEvents": []
+          }
+        ]
+      },
+      "revision": {
+        "id": "d7108968-57d0-4f8f-be87-c3ea9ea99b7b",
+        "createdAt": "2026-11-30T01:45:18.024Z",
+        "findingIds": [
+          "cc0fa683-286f-4734-af9d-ad1046a62410"
+        ],
+        "sceneIds": [
+          "22c38a19-152d-496f-a382-bc755a96ad9c"
+        ],
+        "mockOnly": true
+      },
+      "modelIdentifiers": {
+        "gemini": "mock/gemini",
+        "groq": "mock/groq-story-evaluator",
+        "rubricVersion": "story-quality-rubric-v1",
+        "policyVersion": "story-quality-policy-v1"
+      },
+      "baselineScore": 82,
+      "revisedScore": 82,
+      "baselineStructuralFindings": [],
+      "revisedStructuralFindings": [],
+      "baselineSemanticFindings": [
+        {
+          "id": "4a8b7948-2b7e-4beb-b45a-72a6a1f0ae8c",
+          "source": "semantic",
+          "severity": "medium",
+          "code": "semantic.promptRelevance",
+          "criterionId": "promptRelevance",
+          "message": "Make the original idea visible in the outcome.",
+          "sceneIds": [
+            "22c38a19-152d-496f-a382-bc755a96ad9c"
+          ],
+          "evidence": "Sefa marks the safe crossing and returns the shadows.",
+          "suggestion": "Connect the final action explicitly to the prompt."
+        }
+      ],
+      "revisedSemanticFindings": [],
+      "selectedCorrections": [
+        {
+          "id": "cc0fa683-286f-4734-af9d-ad1046a62410",
+          "sourceFindingIds": [
+            "4a8b7948-2b7e-4beb-b45a-72a6a1f0ae8c"
+          ],
+          "sourceCodes": [
+            "semantic.promptRelevance"
+          ],
+          "category": "relevance",
+          "issue": "Make the original idea visible in the outcome.",
+          "evidence": "Sefa marks the safe crossing and returns the shadows.",
+          "sceneIds": [
+            "22c38a19-152d-496f-a382-bc755a96ad9c"
+          ],
+          "dependentSceneIds": [],
+          "proposedCorrection": "Connect the final action explicitly to the prompt.",
+          "constraints": [
+            "Keep every scene and character identifier unchanged.",
+            "Do not change characters, locked identities, references, cast assignments, wardrobe, or relationships.",
+            "Do not change any scene outside the explicitly authorized scene IDs.",
+            "Preserve the original user-authored source script and original requirements.",
+            "Do not alter generated images, video takes, storyboard assets, timeline clips, trims, captions, audio, or edit history."
+          ]
+        }
+      ],
+      "requestCounts": {
+        "gemini": 0,
+        "groq": 2,
+        "geminiRefinement": 0
+      },
+      "processingDurationMs": 381.969,
+      "semanticDurationMs": {
+        "baseline": 7.64220000000023,
+        "revised": 0
+      },
+      "unavailableOrFailed": []
+    },
+    {
+      "promptId": "live-005",
+      "genre": "non-linear-thriller",
+      "mode": "mock",
+      "originalPrompt": "At midnight, a greenhouse caretaker learns that irrigation water is running from a shut-off line.",
+      "originalRequirements": {
+        "sceneCount": 3,
+        "characterCount": 2,
+        "ending": "Leave a credible unresolved final threat",
+        "constraints": [
+          "Use observable sound and actions",
+          "Permit a nonlinear flashback if explicitly marked"
+        ]
+      },
+      "baseline": {
+        "title": "The Dry Gauge",
+        "premise": "At midnight, a greenhouse caretaker learns that irrigation water is running from a shut-off line.",
+        "world": "A midnight greenhouse",
+        "roughIdea": "At midnight, a greenhouse caretaker learns that irrigation water is running from a shut-off line.",
+        "clipSeconds": 20,
+        "originalRequirements": {
+          "sourceScript": "At midnight, a greenhouse caretaker learns that irrigation water is running from a shut-off line.",
+          "storyPlan": {
+            "sceneCount": 3,
+            "characterCount": 2,
+            "ending": "Leave a credible unresolved final threat",
+            "constraints": [
+              "Use observable sound and actions",
+              "Permit a nonlinear flashback if explicitly marked"
+            ]
+          },
+          "creativeBrief": {}
+        },
+        "derivedStoryContext": null,
+        "characters": [
+          {
+            "id": "d502bb4e-536c-45b0-9548-195d38d46987",
+            "name": "Rafi",
+            "appearance": "A young greenhouse caretaker in rain boots.",
+            "motivation": "",
+            "relationships": ""
+          },
+          {
+            "id": "b5bad10b-c1d1-43b5-bc26-50ff34e2ef97",
+            "name": "June",
+            "appearance": "A reserved night inspector.",
+            "motivation": "",
+            "relationships": ""
+          }
+        ],
+        "scenes": [
+          {
+            "id": "9b44a4d2-5a7a-4b0f-8f01-a11849252559",
+            "title": "The Dry Gauge",
+            "visualAction": "Rafi checks a sealed water meter while sprinklers tick behind glass.",
+            "description": "Rafi checks a sealed water meter while sprinklers tick behind glass.",
+            "characterIds": [
+              "d502bb4e-536c-45b0-9548-195d38d46987"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-1-line-1",
+                "character": "Rafi",
+                "text": "This line has been dry since noon."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "e1d63bec-ae53-40f3-840b-2cf2fcfc40bc",
+            "title": "The Valve Room",
+            "visualAction": "June finds a locked valve and wet footprints.",
+            "description": "June finds a locked valve and wet footprints.",
+            "characterIds": [
+              "b5bad10b-c1d1-43b5-bc26-50ff34e2ef97"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-2-line-1",
+                "character": "June",
+                "text": "Those prints came from inside."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "ac59323f-8b1f-4d55-95a9-26f9c2f095f2",
+            "title": "The Warm Soil",
+            "visualAction": "Rafi follows the ticking to warm soil and an open sprinkler.",
+            "description": "Rafi follows the ticking to warm soil and an open sprinkler.",
+            "characterIds": [
+              "d502bb4e-536c-45b0-9548-195d38d46987",
+              "b5bad10b-c1d1-43b5-bc26-50ff34e2ef97"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-3-line-1",
+                "character": "Rafi",
+                "text": "June, the soil is warm."
+              }
+            ],
+            "narrativeEvents": []
+          }
+        ]
+      },
+      "revised": {
+        "title": "The Dry Gauge",
+        "premise": "At midnight, a greenhouse caretaker learns that irrigation water is running from a shut-off line.",
+        "world": "A midnight greenhouse",
+        "roughIdea": "At midnight, a greenhouse caretaker learns that irrigation water is running from a shut-off line.",
+        "clipSeconds": 20,
+        "originalRequirements": {
+          "sourceScript": "At midnight, a greenhouse caretaker learns that irrigation water is running from a shut-off line.",
+          "storyPlan": {
+            "sceneCount": 3,
+            "characterCount": 2,
+            "ending": "Leave a credible unresolved final threat",
+            "constraints": [
+              "Use observable sound and actions",
+              "Permit a nonlinear flashback if explicitly marked"
+            ]
+          },
+          "creativeBrief": {}
+        },
+        "derivedStoryContext": null,
+        "characters": [
+          {
+            "id": "d502bb4e-536c-45b0-9548-195d38d46987",
+            "name": "Rafi",
+            "appearance": "A young greenhouse caretaker in rain boots.",
+            "motivation": "",
+            "relationships": ""
+          },
+          {
+            "id": "b5bad10b-c1d1-43b5-bc26-50ff34e2ef97",
+            "name": "June",
+            "appearance": "A reserved night inspector.",
+            "motivation": "",
+            "relationships": ""
+          }
+        ],
+        "scenes": [
+          {
+            "id": "9b44a4d2-5a7a-4b0f-8f01-a11849252559",
+            "title": "The Dry Gauge",
+            "visualAction": "Rafi checks a sealed water meter while sprinklers tick behind glass.",
+            "description": "Rafi checks a sealed water meter while sprinklers tick behind glass.",
+            "characterIds": [
+              "d502bb4e-536c-45b0-9548-195d38d46987"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-1-line-1",
+                "character": "Rafi",
+                "text": "This line has been dry since noon."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "e1d63bec-ae53-40f3-840b-2cf2fcfc40bc",
+            "title": "The Valve Room",
+            "visualAction": "June finds a locked valve and wet footprints.",
+            "description": "June finds a locked valve and wet footprints.",
+            "characterIds": [
+              "b5bad10b-c1d1-43b5-bc26-50ff34e2ef97"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-2-line-1",
+                "character": "June",
+                "text": "Those prints came from inside."
+              }
+            ],
+            "narrativeEvents": []
+          },
+          {
+            "id": "ac59323f-8b1f-4d55-95a9-26f9c2f095f2",
+            "title": "The Warm Soil",
+            "visualAction": "Rafi follows the ticking to warm soil and an open sprinkler. The outcome now explicitly resolves the prompt's central choice.",
+            "description": "Rafi follows the ticking to warm soil and an open sprinkler. The outcome now explicitly resolves the prompt's central choice.",
+            "characterIds": [
+              "d502bb4e-536c-45b0-9548-195d38d46987",
+              "b5bad10b-c1d1-43b5-bc26-50ff34e2ef97"
+            ],
+            "dialogues": [
+              {
+                "id": "scene-3-line-1",
+                "character": "Rafi",
+                "text": "June, the soil is warm."
+              }
+            ],
+            "narrativeEvents": []
+          }
+        ]
+      },
+      "revision": {
+        "id": "4415974f-5399-477a-93fd-61686416bec3",
+        "createdAt": "2026-11-30T01:45:18.410Z",
+        "findingIds": [
+          "bdd7a517-afa3-48a0-a73e-9d0a2ff1ccb9"
+        ],
+        "sceneIds": [
+          "ac59323f-8b1f-4d55-95a9-26f9c2f095f2"
+        ],
+        "mockOnly": true
+      },
+      "modelIdentifiers": {
+        "gemini": "mock/gemini",
+        "groq": "mock/groq-story-evaluator",
+        "rubricVersion": "story-quality-rubric-v1",
+        "policyVersion": "story-quality-policy-v1"
+      },
+      "baselineScore": 82,
+      "revisedScore": 82,
+      "baselineStructuralFindings": [],
+      "revisedStructuralFindings": [],
+      "baselineSemanticFindings": [
+        {
+          "id": "6b5c2780-abb8-4508-b1da-98dcc7568627",
+          "source": "semantic",
+          "severity": "medium",
+          "code": "semantic.promptRelevance",
+          "criterionId": "promptRelevance",
+          "message": "Make the original idea visible in the outcome.",
+          "sceneIds": [
+            "ac59323f-8b1f-4d55-95a9-26f9c2f095f2"
+          ],
+          "evidence": "Rafi follows the ticking to warm soil and an open sprinkler.",
+          "suggestion": "Connect the final action explicitly to the prompt."
+        }
+      ],
+      "revisedSemanticFindings": [],
+      "selectedCorrections": [
+        {
+          "id": "bdd7a517-afa3-48a0-a73e-9d0a2ff1ccb9",
+          "sourceFindingIds": [
+            "6b5c2780-abb8-4508-b1da-98dcc7568627"
+          ],
+          "sourceCodes": [
+            "semantic.promptRelevance"
+          ],
+          "category": "relevance",
+          "issue": "Make the original idea visible in the outcome.",
+          "evidence": "Rafi follows the ticking to warm soil and an open sprinkler.",
+          "sceneIds": [
+            "ac59323f-8b1f-4d55-95a9-26f9c2f095f2"
+          ],
+          "dependentSceneIds": [],
+          "proposedCorrection": "Connect the final action explicitly to the prompt.",
+          "constraints": [
+            "Keep every scene and character identifier unchanged.",
+            "Do not change characters, locked identities, references, cast assignments, wardrobe, or relationships.",
+            "Do not change any scene outside the explicitly authorized scene IDs.",
+            "Preserve the original user-authored source script and original requirements.",
+            "Do not alter generated images, video takes, storyboard assets, timeline clips, trims, captions, audio, or edit history."
+          ]
+        }
+      ],
+      "requestCounts": {
+        "gemini": 0,
+        "groq": 2,
+        "geminiRefinement": 0
+      },
+      "processingDurationMs": 410.903,
+      "semanticDurationMs": {
+        "baseline": 8.45530000000008,
+        "revised": 0
+      },
+      "unavailableOrFailed": []
+    }
+  ]
+}

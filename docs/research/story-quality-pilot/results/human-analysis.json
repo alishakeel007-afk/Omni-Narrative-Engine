@@ -1,0 +1,191 @@
+{
+  "status": "pending genuine human ratings",
+  "human": {
+    "perCriterion": {
+      "narrativeCoherence": {
+        "baseline_mean": null,
+        "baseline_ci95_bootstrap": null,
+        "proposed_mean": null,
+        "proposed_ci95_bootstrap": null,
+        "paired_difference_mean": null,
+        "paired_difference_ci95_bootstrap": null,
+        "cohens_dz": null,
+        "signed_rank": {
+          "statistic": 0.0,
+          "exact_n": 0,
+          "interpretation": "No non-zero paired differences"
+        },
+        "baseline_n": 0,
+        "proposed_n": 0,
+        "paired_n": 0
+      },
+      "promptRelevance": {
+        "baseline_mean": null,
+        "baseline_ci95_bootstrap": null,
+        "proposed_mean": null,
+        "proposed_ci95_bootstrap": null,
+        "paired_difference_mean": null,
+        "paired_difference_ci95_bootstrap": null,
+        "cohens_dz": null,
+        "signed_rank": {
+          "statistic": 0.0,
+          "exact_n": 0,
+          "interpretation": "No non-zero paired differences"
+        },
+        "baseline_n": 0,
+        "proposed_n": 0,
+        "paired_n": 0
+      },
+      "characterConsistency": {
+        "baseline_mean": null,
+        "baseline_ci95_bootstrap": null,
+        "proposed_mean": null,
+        "proposed_ci95_bootstrap": null,
+        "paired_difference_mean": null,
+        "paired_difference_ci95_bootstrap": null,
+        "cohens_dz": null,
+        "signed_rank": {
+          "statistic": 0.0,
+          "exact_n": 0,
+          "interpretation": "No non-zero paired differences"
+        },
+        "baseline_n": 0,
+        "proposed_n": 0,
+        "paired_n": 0
+      },
+      "sceneProgression": {
+        "baseline_mean": null,
+        "baseline_ci95_bootstrap": null,
+        "proposed_mean": null,
+        "proposed_ci95_bootstrap": null,
+        "paired_difference_mean": null,
+        "paired_difference_ci95_bootstrap": null,
+        "cohens_dz": null,
+        "signed_rank": {
+          "statistic": 0.0,
+          "exact_n": 0,
+          "interpretation": "No non-zero paired differences"
+        },
+        "baseline_n": 0,
+        "proposed_n": 0,
+        "paired_n": 0
+      },
+      "plotCompleteness": {
+        "baseline_mean": null,
+        "baseline_ci95_bootstrap": null,
+        "proposed_mean": null,
+        "proposed_ci95_bootstrap": null,
+        "paired_difference_mean": null,
+        "paired_difference_ci95_bootstrap": null,
+        "cohens_dz": null,
+        "signed_rank": {
+          "statistic": 0.0,
+          "exact_n": 0,
+          "interpretation": "No non-zero paired differences"
+        },
+        "baseline_n": 0,
+        "proposed_n": 0,
+        "paired_n": 0
+      },
+      "dialogueRelevance": {
+        "baseline_mean": null,
+        "baseline_ci95_bootstrap": null,
+        "proposed_mean": null,
+        "proposed_ci95_bootstrap": null,
+        "paired_difference_mean": null,
+        "paired_difference_ci95_bootstrap": null,
+        "cohens_dz": null,
+        "signed_rank": {
+          "statistic": 0.0,
+          "exact_n": 0,
+          "interpretation": "No non-zero paired differences"
+        },
+        "baseline_n": 0,
+        "proposed_n": 0,
+        "paired_n": 0
+      },
+      "cinematicFeasibility": {
+        "baseline_mean": null,
+        "baseline_ci95_bootstrap": null,
+        "proposed_mean": null,
+        "proposed_ci95_bootstrap": null,
+        "paired_difference_mean": null,
+        "paired_difference_ci95_bootstrap": null,
+        "cohens_dz": null,
+        "signed_rank": {
+          "statistic": 0.0,
+          "exact_n": 0,
+          "interpretation": "No non-zero paired differences"
+        },
+        "baseline_n": 0,
+        "proposed_n": 0,
+        "paired_n": 0
+      }
+    },
+    "overall": {
+      "baselineMean": null,
+      "baselineCi95Bootstrap": null,
+      "proposedMean": null,
+      "proposedCi95Bootstrap": null,
+      "pairedDifferenceMean": null,
+      "pairedDifferenceCi95Bootstrap": null,
+      "cohensDz": null,
+      "signedRank": {
+        "statistic": 0.0,
+        "exact_n": 0,
+        "interpretation": "No non-zero paired differences"
+      },
+      "baselineN": 0,
+      "proposedN": 0,
+      "pairedN": 0
+    }
+  },
+  "humanAgreement": {
+    "narrativeCoherence": {
+      "pairwisePearson": null
+    },
+    "promptRelevance": {
+      "pairwisePearson": null
+    },
+    "characterConsistency": {
+      "pairwisePearson": null
+    },
+    "sceneProgression": {
+      "pairwisePearson": null
+    },
+    "plotCompleteness": {
+      "pairwisePearson": null
+    },
+    "dialogueRelevance": {
+      "pairwisePearson": null
+    },
+    "cinematicFeasibility": {
+      "pairwisePearson": null
+    }
+  },
+  "pilotRequestCounts": {
+    "countPerPrompt": [
+      2,
+      2,
+      2,
+      2,
+      2
+    ],
+    "mean": 2.0,
+    "median": 2
+  },
+  "pilotProcessingLatencyMs": {
+    "perPrompt": [
+      514.357,
+      516.983,
+      535.839,
+      381.969,
+      410.903
+    ],
+    "mean": 472.0102,
+    "median": 514.357
+  },
+  "unavailableAutomatedScores": 0,
+  "automatedHumanSpearman": null,
+  "disclaimer": "The five-prompt pilot is exploratory. No synthetic human ratings were generated."
+}

@@ -1,0 +1,16 @@
+"use client";
+import { useMemo, useState } from "react";
+import type { Benchmark } from "@/lib/research/artifacts";
+
+export function CaseExplorer({ cases }: { cases: Benchmark["rows"] }) {
+  const [query, setQuery] = useState("");
+  const [category, setCategory] = useState("all");
+  const [outcome, setOutcome] = useState("all");
+  const categories = useMemo(() => [...new Set(cases.map(item => item.labelCategory))].sort(), [cases]);
+  const filtered = cases.filter(item => (category === "all" || item.labelCategory === category) && (outcome === "all" || item.labelStatus === outcome) && `${item.id} ${item.narrative} ${item.explanation} ${item.actualIssueCodes.join(" ")}`.toLowerCase().includes(query.toLowerCase().trim()));
+  return <section className="research-explorer" aria-labelledby="case-explorer-title"><div className="research-section-heading"><div><p className="research-kicker">Developer-authored examples</p><h2 id="case-explorer-title">Explore the benchmark cases</h2><p>Inspect the frozen inputs and the validator's recorded issue codes.</p></div><span className="research-badge">{filtered.length} of {cases.length} cases</span></div>
+    <div className="research-filters"><label>Search cases<input value={query} onChange={event => setQuery(event.target.value)} placeholder="ID, story or rule" /></label><label>Category<select value={category} onChange={event => setCategory(event.target.value)}><option value="all">All categories</option>{categories.map(item => <option key={item} value={item}>{item.replaceAll("-", " ")}</option>)}</select></label><label>Expected label<select value={outcome} onChange={event => setOutcome(event.target.value)}><option value="all">All labels</option><option value="actionable">Actionable</option><option value="valid">Valid</option><option value="insufficient">Insufficient evidence</option></select></label></div>
+    <div className="research-case-list">{filtered.map(item => <details key={item.id} className="research-case"><summary><span><strong>{item.id}</strong><span>{item.narrative}</span></span><span className="research-badge">{item.labelStatus === "insufficient" ? "Excluded" : item.expectedPositive === item.actualPositive ? "Agrees with label" : "Disagrees with label"}</span></summary><div className="research-case-body"><p>{item.explanation}</p><dl><div><dt>Category</dt><dd>{item.labelCategory.replaceAll("-", " ")}</dd></div><div><dt>Expected classification</dt><dd>{item.labelStatus === "insufficient" ? "Insufficient evidence; excluded from binary metrics" : item.expectedPositive ? "Actionable issue" : "No actionable issue"}</dd></div><div><dt>Detected classification</dt><dd>{item.actualPositive ? "Actionable issue" : "No actionable issue"}</dd></div><div><dt>Expected rule</dt><dd>{item.expectedIssueCode || "None specified"}</dd></div><div><dt>Recorded rule codes</dt><dd>{item.actualIssueCodes.join(", ") || "No findings recorded"}</dd></div></dl><h3>Structured scene inputs</h3><ol>{item.scenes.map((scene, index) => <li key={index}><strong>{scene.title}:</strong> {scene.action}</li>)}</ol><p className="research-note">The stored report provides rule codes, not the full runtime finding evidence. Scene text above is the synthetic input.</p></div></details>)}</div>
+    {!filtered.length && <p className="research-empty-inline">No cases match these filters.</p>}
+  </section>;
+}

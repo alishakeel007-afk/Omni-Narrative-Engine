@@ -7,8 +7,8 @@ class StudioError extends Error {
   }
 }
 const png = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB1sAAAAASUVORK5CYII=",
-  "base64",
+  "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+  "hex",
 );
 
 async function testConsistency() {
@@ -287,6 +287,11 @@ async function testConsistency() {
   let checks = 0;
   const store = {
     StudioError,
+    loadReferenceWorkspace: async (owner, id) => {
+      if (owner !== "owner" || id !== "project")
+        throw new StudioError("Project not found", 404);
+      return { id, characters: structuredClone(saved.characters) };
+    },
     loadStudio: async (owner, id) => {
       if (owner !== "owner" || id !== "project")
         throw new StudioError("Project not found", 404);
@@ -357,6 +362,8 @@ async function testConsistency() {
     1,
     "Passed checks must not be automatically billed again",
   );
+  assert.equal((await post({ action: "reference", characterId: "elara", referenceId: "side", operation: "primary" })).status, 400);
+  assert.equal((await post({ action: "reference", characterId: "elara", referenceId: "side", operation: "primary", expectedRevision: saved.revision + 1 })).status, 409);
   reviewStatus = "review";
   await post({ action: "reviewTake", sceneId: "scene", takeId: "take" });
   assert.equal(
@@ -367,6 +374,7 @@ async function testConsistency() {
     (
       await post({
         action: "reference",
+        expectedRevision: saved.revision,
         characterId: "elara",
         referenceId: "foreign-ref",
         operation: "primary",
@@ -378,6 +386,7 @@ async function testConsistency() {
     (
       await post({
         action: "reference",
+        expectedRevision: saved.revision,
         characterId: "elara",
         referenceId: "side",
         operation: "primary",
@@ -391,6 +400,7 @@ async function testConsistency() {
     (
       await post({
         action: "reference",
+        expectedRevision: saved.revision,
         characterId: "elara",
         referenceId: "body",
         operation: "remove",
@@ -423,8 +433,9 @@ async function testConsistency() {
   form.append("file", new File([png], "angle.png", { type: "image/png" }));
   form.append("name", "Elara");
   form.append("view", "Right profile");
+  form.append("expectedRevision", String(saved.revision));
   assert.equal(
-    (await referenceRoute.POST({ formData: async () => form }, context)).status,
+    (await referenceRoute.POST(new Request("http://localhost/upload", { method: "POST", body: form }), context)).status,
     200,
   );
   assert.equal(analysisViews, 3);
