@@ -82,10 +82,11 @@ Eleven v3 (`ELEVENLABS_API_KEY` and `ELEVENLABS_URDU_*_VOICE_ID` mappings), meas
 and schedules speech on CPU, then supplies the complete track to A2Vid before
 visual generation for lip synchronization. Health must report
 `audio_conditioned_speech: true` and `audio_models_cached: true`. Overruns are
-refused before GPU work. Both flows use the distilled transformer and native
-LTX 2.5 ancestral sampler; no additional dev weights or LoRA are required.
-The earlier dev A2Vid recipe failed a live visual-quality test. One approved
-five-second distilled test produced coherent visuals and preserved the supplied
+refused before GPU work. Both flows use the pinned Dev transformer with the
+published `nadeem` character LoRA; the official distilled LoRA is added only
+for second-stage spatial refinement. The worker refuses jobs when that character
+adapter is not published. One approved earlier distilled-only
+five-second test produced coherent visuals and preserved the supplied
 Urdu speech, but mouth articulation was limited and speaker metadata appeared
 as text. A subsequent prompt cleanup is tested/deployed but not yet live-reviewed.
 Reliable phoneme alignment and multi-speaker mouth assignment are not verified;

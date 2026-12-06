@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import sys
 import time
 import uuid
@@ -34,6 +35,7 @@ from training_config import (
     CharacterLoRASettings,
     dump_training_config,
     manifest_json,
+    resolution_buckets,
     validate_run_id,
     validate_trigger,
 )
@@ -134,6 +136,35 @@ def _run_logged(command: list[str], *, cwd: str, log_path: Path) -> None:
         return_code = process.wait()
     if return_code:
         raise RuntimeError(f"Command exited with status {return_code}: {' '.join(command)}")
+
+
+def _publish_adapter(run_root: Path, adapter: Path, *, checkpoint_step: int | None) -> dict:
+    """Atomically publish a reviewed checkpoint for the production worker."""
+    manifest_path = run_root / "run-manifest.json"
+    if not manifest_path.is_file():
+        raise RuntimeError("run-manifest.json is missing; cannot publish the character adapter")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    trigger_word = validate_trigger(manifest["settings"]["trigger_word"])
+    if not adapter.is_file():
+        raise RuntimeError(f"Adapter does not exist: {adapter}")
+    published_root = Path("/runs/published") / trigger_word
+    published_root.mkdir(parents=True, exist_ok=True)
+    published_adapter = published_root / "weights.safetensors"
+    temporary_adapter = published_root / "weights.safetensors.tmp"
+    shutil.copy2(adapter, temporary_adapter)
+    temporary_adapter.replace(published_adapter)
+    metadata = {
+        "character_name": trigger_word,
+        "run_id": run_root.name,
+        "checkpoint_step": checkpoint_step,
+        "source_adapter_path": str(adapter),
+        "published_adapter_path": str(published_adapter),
+        "model_revision": MODEL_REVISION,
+        "trainer_commit": TRAINER_COMMIT,
+        "published_at": time.time(),
+    }
+    _atomic_json(published_root / "metadata.json", metadata)
+    return metadata
 
 
 @app.function(
@@ -311,6 +342,8 @@ def train_character(run_id: str, overwrite_preprocess: bool = False) -> dict:
         if not checkpoints:
             raise RuntimeError("Training exited successfully but no weights.safetensors was produced")
         final_adapter = checkpoints[-1]
+        final_step = int(final_adapter.parent.name.removeprefix("step_"))
+        published = _publish_adapter(run_root, final_adapter, checkpoint_step=final_step)
         result = _status(
             run_id,
             "complete",
@@ -318,6 +351,9 @@ def train_character(run_id: str, overwrite_preprocess: bool = False) -> dict:
             completed_at=time.time(),
             duration_seconds=round(time.time() - started, 2),
             adapter_path=str(final_adapter),
+            published_adapter_path=published["published_adapter_path"],
+            character_name=published["character_name"],
+            published_checkpoint_step=final_step,
             checkpoints=[str(path) for path in checkpoints],
         )
         return result
@@ -343,6 +379,38 @@ def run_status(run_id: str) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+@app.function(image=control_image, volumes={"/runs": runs}, timeout=300)
+def publish_checkpoint(run_id: str, checkpoint_step: int = 0) -> dict:
+    """Publish a specific reviewed checkpoint, or the latest when step is zero."""
+    run_id = validate_run_id(run_id)
+    if checkpoint_step < 0:
+        raise ValueError("checkpoint_step must be zero or a positive integer")
+    runs.reload()
+    run_root = Path("/runs") / run_id
+    candidates: list[tuple[int, Path]] = []
+    for path in (run_root / "outputs" / "checkpoints").glob("step_*/weights.safetensors"):
+        try:
+            step = int(path.parent.name.removeprefix("step_"))
+        except ValueError:
+            continue
+        candidates.append((step, path))
+    if not candidates:
+        raise RuntimeError(f"No checkpoints exist for run {run_id}")
+    if checkpoint_step:
+        selected = next((item for item in candidates if item[0] == checkpoint_step), None)
+        if selected is None:
+            raise RuntimeError(
+                f"Checkpoint step {checkpoint_step} does not exist; available: "
+                f"{sorted(step for step, _ in candidates)}"
+            )
+    else:
+        selected = max(candidates, key=lambda item: item[0])
+    step, adapter = selected
+    metadata = _publish_adapter(run_root, adapter, checkpoint_step=step)
+    runs.commit()
+    return {"status": "published", **metadata}
+
+
 def _stage_dataset(
     dataset_dir: str,
     run_id: str,
@@ -353,6 +421,9 @@ def _stage_dataset(
     rank: int,
     learning_rate: float,
     seed: int,
+    gradient_accumulation_steps: int,
+    dropout: float,
+    include_ffn: bool,
 ) -> dict:
     run_id = validate_run_id(run_id)
     trigger_word = validate_trigger(trigger_word)
@@ -366,6 +437,9 @@ def _stage_dataset(
         rank=rank,
         learning_rate=learning_rate,
         seed=seed,
+        gradient_accumulation_steps=gradient_accumulation_steps,
+        dropout=dropout,
+        include_ffn=include_ffn,
     ).validated()
     yaml_text = dump_training_config(settings)
     manifest = json.loads(manifest_json(settings, yaml_text))
@@ -405,7 +479,7 @@ def _stage_dataset(
         "samples": dataset["count"],
         "dataset_sha256": dataset["dataset_sha256"],
         "warnings": dataset["warnings"],
-        "configured_bucket": [width, height, 1],
+        "configured_buckets": resolution_buckets(settings),
         "suggested_bucket": dataset["suggested_bucket"],
         "next": f"modal run workers/training/app.py --action preflight --run-id {run_id}",
     }
@@ -417,12 +491,16 @@ def main(
     dataset_dir: str = "",
     run_id: str = "",
     trigger_word: str = "",
-    width: int = 512,
-    height: int = 512,
-    steps: int = 500,
+    width: int = 640,
+    height: int = 960,
+    steps: int = 1000,
     rank: int = 32,
-    learning_rate: float = 1e-4,
+    learning_rate: float = 5e-5,
     seed: int = 42,
+    gradient_accumulation_steps: int = 2,
+    dropout: float = 0.0,
+    include_ffn: bool = True,
+    checkpoint_step: int = 0,
     download: bool = False,
     overwrite_preprocess: bool = False,
 ):
@@ -435,7 +513,8 @@ def main(
         if not dataset_dir or not run_id or not trigger_word:
             raise ValueError("stage requires --dataset-dir, --run-id and --trigger-word")
         print(json.dumps(_stage_dataset(
-            dataset_dir, run_id, trigger_word, width, height, steps, rank, learning_rate, seed
+            dataset_dir, run_id, trigger_word, width, height, steps, rank, learning_rate, seed,
+            gradient_accumulation_steps, dropout, include_ffn
         ), indent=2))
         return
     if action == "preflight":
@@ -457,6 +536,9 @@ def main(
     if action == "status":
         print(json.dumps(run_status.remote(validate_run_id(run_id)), indent=2))
         return
+    if action == "publish":
+        print(json.dumps(publish_checkpoint.remote(validate_run_id(run_id), checkpoint_step), indent=2))
+        return
     print(
         "Actions:\n"
         "  models    check/download the pinned LTX-2.5 training files\n"
@@ -464,4 +546,5 @@ def main(
         "  preflight parse the config with the pinned official trainer (CPU only)\n"
         "  train     explicitly start one A100-80GB job\n"
         "  status    read the persisted run status\n"
+        "  publish   publish a visually reviewed checkpoint (zero selects latest)\n"
     )

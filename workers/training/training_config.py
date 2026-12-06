@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import re
 from dataclasses import asdict, dataclass
 from pathlib import PurePosixPath
@@ -30,7 +31,9 @@ VIDEO_VAE = "vae/ltx-2.5-video-vae-conv-bf16.safetensors"
 TRAINING_MODEL_FILES = (DEV_TRANSFORMER, TEXT_ENCODER, VIDEO_VAE)
 
 _RUN_ID = re.compile(r"[a-z0-9][a-z0-9_-]{7,63}")
-_TRIGGER = re.compile(r"[A-Z][A-Z0-9_]{3,31}")
+_TRIGGER = re.compile(r"[a-z][a-z0-9-]{2,31}")
+
+CLASS_DESCRIPTION = "photo of a man"
 
 
 def validate_run_id(value: str) -> str:
@@ -41,9 +44,9 @@ def validate_run_id(value: str) -> str:
 
 
 def validate_trigger(value: str) -> str:
-    value = value.strip().upper()
+    value = value.strip().lower()
     if not _TRIGGER.fullmatch(value):
-        raise ValueError("trigger_word must be 4-32 uppercase letters, numbers or underscores")
+        raise ValueError("trigger_word must be 3-32 lowercase letters, numbers or hyphens")
     return value
 
 
@@ -51,14 +54,17 @@ def validate_trigger(value: str) -> str:
 class CharacterLoRASettings:
     run_id: str
     trigger_word: str
-    width: int = 512
-    height: int = 512
-    steps: int = 500
+    width: int = 640
+    height: int = 960
+    steps: int = 1000
     rank: int = 32
-    learning_rate: float = 1e-4
+    learning_rate: float = 5e-5
     seed: int = 42
     checkpoint_interval: int = 100
-    validation_interval: int = 250
+    validation_interval: int = 100
+    gradient_accumulation_steps: int = 2
+    dropout: float = 0.0
+    include_ffn: bool = True
 
     def validated(self) -> "CharacterLoRASettings":
         validate_run_id(self.run_id)
@@ -73,7 +79,21 @@ class CharacterLoRASettings:
             raise ValueError("learning_rate must be between 1e-6 and 5e-4")
         if self.checkpoint_interval <= 0 or self.validation_interval <= 0:
             raise ValueError("checkpoint and validation intervals must be positive")
+        if not 1 <= self.gradient_accumulation_steps <= 16:
+            raise ValueError("gradient_accumulation_steps must be between 1 and 16")
+        if not 0.0 <= self.dropout <= 0.25:
+            raise ValueError("dropout must be between 0.0 and 0.25")
         return self
+
+
+def resolution_buckets(settings: CharacterLoRASettings) -> list[list[int]]:
+    """Return portrait, landscape and equal-area square one-frame buckets."""
+    if settings.width == settings.height:
+        return [[settings.width, settings.height, 1]]
+    portrait = [min(settings.width, settings.height), max(settings.width, settings.height), 1]
+    landscape = [portrait[1], portrait[0], 1]
+    square = max(256, round(math.sqrt(settings.width * settings.height) / 32) * 32)
+    return [portrait, landscape, [square, square, 1]]
 
 
 def build_training_config(settings: CharacterLoRASettings) -> dict[str, Any]:
@@ -87,6 +107,12 @@ def build_training_config(settings: CharacterLoRASettings) -> dict[str, Any]:
     settings.validated()
     run_root = RUNS_ROOT / settings.run_id
     alpha = settings.rank
+    targets = [
+        "attn1.to_k", "attn1.to_q", "attn1.to_v", "attn1.to_out.0",
+        "attn2.to_k", "attn2.to_q", "attn2.to_v", "attn2.to_out.0",
+    ]
+    if settings.include_ffn:
+        targets.extend(["ff.net.0.proj", "ff.net.2"])
     return {
         "training_strategy": {
             "name": "flexible",
@@ -102,29 +128,29 @@ def build_training_config(settings: CharacterLoRASettings) -> dict[str, Any]:
             "lora": {
                 "rank": settings.rank,
                 "alpha": alpha,
-                "dropout": 0.0,
+                "dropout": settings.dropout,
                 # Video-only self/cross attention. Broad names such as "to_q"
                 # would also adapt the unused audio and AV cross-attention paths.
-                "target_modules": [
-                    "attn1.to_k", "attn1.to_q", "attn1.to_v", "attn1.to_out.0",
-                    "attn2.to_k", "attn2.to_q", "attn2.to_v", "attn2.to_out.0",
-                ],
+                "target_modules": targets,
             },
             "quantization": None,
             "data": {
                 "preprocessed_data_root": str(run_root / "preprocessed"),
                 "num_dataloader_workers": 2,
                 "dataset_file": str(run_root / "dataset" / "dataset.json"),
-                "resolution_buckets": [[settings.width, settings.height, 1]],
+                "resolution_buckets": resolution_buckets(settings),
                 "reshape_mode": "center",
-                "lora_trigger": settings.trigger_word,
+                # The official preprocessor inserts this before every caption.
+                # Keeping the comma here yields natural effective captions such
+                # as: "nadeem, young adult man ... frontal full-body pose ...".
+                "lora_trigger": f"{settings.trigger_word},",
                 "skip_audio": True,
             },
             "video": {"is_generated": True, "latents_dir": "latents"},
             "optimizer": {
                 "learning_rate": settings.learning_rate,
                 "optimizer_type": "adamw",
-                "scheduler_type": "linear",
+                "scheduler_type": "constant",
                 "scheduler_params": {},
                 "gradient_checkpointing": True,
             },
@@ -134,11 +160,48 @@ def build_training_config(settings: CharacterLoRASettings) -> dict[str, Any]:
             },
             "validation": {
                 "samples": [
-                    {"prompt": f"Cinematic medium portrait of {settings.trigger_word} in warm window light, natural expression."},
-                    {"prompt": f"{settings.trigger_word} walking through a rainy city street, consistent face and clothing, cinematic shot."},
+                    {
+                        "prompt": (
+                            f"{settings.trigger_word}, {CLASS_DESCRIPTION}, front-facing close portrait, "
+                            "neutral expression, soft daylight, plain dark shirt."
+                        )
+                    },
+                    {
+                        "prompt": (
+                            f"{settings.trigger_word}, {CLASS_DESCRIPTION}, three-quarter waist-up portrait, "
+                            "natural expression, warm window light, blue shirt."
+                        )
+                    },
+                    {
+                        "prompt": (
+                            f"{settings.trigger_word}, {CLASS_DESCRIPTION}, profile close portrait, "
+                            "looking into the distance, overcast daylight."
+                        )
+                    },
+                    {
+                        "prompt": (
+                            f"{settings.trigger_word}, {CLASS_DESCRIPTION}, front-facing full-body shot, "
+                            "standing naturally in a black jacket against a simple studio background."
+                        )
+                    },
+                    {
+                        "prompt": (
+                            f"{settings.trigger_word}, {CLASS_DESCRIPTION}, medium portrait wearing a green shirt "
+                            "in a modern cafe, clothing and location not present in the training photographs."
+                        )
+                    },
+                    {
+                        "prompt": (
+                            f"{settings.trigger_word}, {CLASS_DESCRIPTION}, walking slowly and turning his head "
+                            "toward the camera on a rainy city street, cinematic medium-full shot."
+                        )
+                    },
                 ],
                 "negative_prompt": "worst quality, inconsistent identity, blurry, jittery, distorted face, duplicate person",
-                "video_dims": [512, 512, 25],
+                # Match the validation aspect ratio to the one-frame training
+                # bucket so full-body portrait samples are not evaluated as
+                # square center crops.
+                "video_dims": [settings.width, settings.height, 25],
                 "frame_rate": 24.0,
                 "seed": settings.seed,
                 "inference_steps": 30,
@@ -157,20 +220,23 @@ def build_training_config(settings: CharacterLoRASettings) -> dict[str, Any]:
         "optimization": {
             "steps": settings.steps,
             "batch_size": 1,
-            "gradient_accumulation_steps": 1,
+            "gradient_accumulation_steps": settings.gradient_accumulation_steps,
             "max_grad_norm": 1.0,
             "mixed_precision_mode": "bf16",
             "offload_optimizer_during_validation": False,
         },
         "validation": {
             "interval": min(settings.validation_interval, settings.steps),
-            "skip_initial_validation": True,
+            # The fixed-seed initial render is the LoRA-off baseline. The
+            # interval/final render uses the trained adapter with the identical
+            # prompts and seed, making identity gain directly comparable.
+            "skip_initial_validation": False,
         },
         "checkpoints": {
             "load_checkpoint": None,
             "no_resume": False,
             "interval": min(settings.checkpoint_interval, settings.steps),
-            "keep_last_n": 3,
+            "keep_last_n": 10,
             "precision": "bfloat16",
             "save_training_state": "minimal",
         },

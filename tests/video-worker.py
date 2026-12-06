@@ -180,44 +180,86 @@ class WorkerContracts(unittest.TestCase):
         # Pure dispatch: selecting a pipeline must not import torch or LTX.
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "workers/video"))
         import inference
-        self.assertEqual(inference.engine_kind({"prompt": "x"}), "distilled")
+        self.assertEqual(inference.engine_kind({"prompt": "x"}), "dev")
         self.assertEqual(inference.engine_kind({"prompt": "x", "audio_url": AUDIO}), "audio")
         self.assertEqual(inference.engine_kind({"prompt": "x", "audio_path": "/artifacts/audio/a.wav"}), "audio")
-        self.assertIn("distilled-transformer", inference.TRANSFORMERS["distilled"])
-        self.assertNotIn("dev", inference.TRANSFORMERS)
-
-    def test_conditioned_stages_use_native_sampler_and_frozen_audio(self):
-        from types import SimpleNamespace
-        from unittest.mock import Mock
-        import inference
-        stages = Mock(side_effect=["base", "refined"])
-        create = Mock(return_value="initial")
-        upsample = Mock(return_value="upscaled")
-        sigmas = Mock()
-        pipeline = SimpleNamespace(
-            device="cuda", stage=SimpleNamespace(video_scale_factors="transformer-geometry"), upsampler="up",
-            _video_conditionings=Mock(return_value="images"),
-            _sampler_kwargs=Mock(side_effect=[{"loop": "ancestral-1"}, {"loop": "ancestral-2"}]),
+        self.assertIn("dev-transformer", inference.TRANSFORMERS["dev"])
+        self.assertNotIn("distilled", inference.TRANSFORMERS)
+        self.assertIn("distilled-lora", inference.DISTILLED_LORA)
+        self.assertEqual(
+            inference.character_prompt("frontal full-body shot"),
+            "nadeem, photo of a man, frontal full-body shot",
         )
-        ctx = SimpleNamespace(num_frames=121, stage_1_height=512, stage_1_width=768,
-                              video_context="video", audio_context="audio", dtype="bf16",
-                              chunk_config="config", images=[], noiser="noise", seed=42)
-        modules = {
-            "ltx_core.types": SimpleNamespace(VideoPixelShape=lambda **kw: kw),
-            "ltx_pipelines.chunks": SimpleNamespace(generate_uniform_chunks=create,
-                denoise_chunks=stages, spatially_upsample_chunks=upsample),
-            "ltx_pipelines.distilled": SimpleNamespace(ANCESTRAL_NOISE_SEED_OFFSET=10000,
-                ANCESTRAL_STAGE_2_NOISE_SEED_OFFSET=20000),
-            "ltx_pipelines.utils.constants": SimpleNamespace(DISTILLED_SIGMAS=sigmas, STAGE_2_DISTILLED_SIGMAS=sigmas),
-            "ltx_pipelines.utils.types": SimpleNamespace(VideoAudio=lambda **kw: kw),
-        }
-        with patch.dict(sys.modules, modules):
-            self.assertEqual(inference._audio_conditioned_chunks(pipeline, ctx, "source-audio"), "refined")
-        self.assertEqual(create.call_args.kwargs["audio_latent"], "source-audio")
-        self.assertEqual(create.call_args.kwargs["video_scale_factors"], "transformer-geometry")
-        self.assertEqual([call.kwargs["freeze_audio"] for call in stages.call_args_list], [True, True])
-        self.assertEqual([call.kwargs["loop"] for call in stages.call_args_list], ["ancestral-1", "ancestral-2"])
-        self.assertEqual([call.args for call in pipeline._sampler_kwargs.call_args_list], [(42, 10000), (42, 20000)])
+        self.assertEqual(
+            inference.character_prompt("nadeem, close portrait"),
+            "nadeem, photo of a man, close portrait",
+        )
+        self.assertEqual(
+            inference.character_prompt("nadeem, photo of a man, close portrait"),
+            "nadeem, photo of a man, close portrait",
+        )
+
+    def test_character_and_refinement_loras_are_both_required(self):
+        import tempfile
+        from types import SimpleNamespace
+        import inference
+        captured = []
+        class Spec:
+            def __init__(self, path, strength, mapping):
+                captured.append((path, strength, mapping))
+                self.path = path
+        fake_loader = SimpleNamespace(
+            LTXV_LORA_COMFY_RENAMING_MAP="official-map",
+            LoraPathStrengthAndSDOps=Spec,
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            refinement = root / inference.DISTILLED_LORA
+            refinement.parent.mkdir(parents=True)
+            refinement.write_bytes(b"refinement")
+            character = root / "nadeem.safetensors"
+            character.write_bytes(b"character")
+            with patch.dict(sys.modules, {"ltx_core.loader": fake_loader}), patch.object(
+                inference, "CHARACTER_LORA_PATH", str(character)
+            ):
+                character_specs, refinement_specs = inference._pipeline_loras(str(root))
+            self.assertEqual(len(character_specs), 1)
+            self.assertEqual(len(refinement_specs), 1)
+            self.assertEqual(captured[0][1:], (inference.CHARACTER_LORA_STRENGTH, "official-map"))
+            self.assertEqual(captured[1][1:], (1.0, "official-map"))
+            character.unlink()
+            with patch.dict(sys.modules, {"ltx_core.loader": fake_loader}), patch.object(
+                inference, "CHARACTER_LORA_PATH", str(character)
+            ):
+                with self.assertRaisesRegex(RuntimeError, "Required LoRA is missing"):
+                    inference._pipeline_loras(str(root))
+
+    def test_reference_image_uses_pinned_binding_factory(self):
+        import tempfile
+        from types import SimpleNamespace
+        import inference
+
+        captured = []
+
+        class Conditioning:
+            @classmethod
+            def at(cls, path, frame_idx, strength):
+                captured.append((path, frame_idx, strength))
+                return "conditioning"
+
+        image = io.BytesIO()
+        Image.new("RGB", (64, 64), (90, 110, 130)).save(image, format="PNG")
+        module = SimpleNamespace(ImageConditioningInput=Conditioning)
+        with tempfile.TemporaryDirectory() as directory, patch.dict(
+            sys.modules, {"ltx_pipelines.utils.types": module}
+        ):
+            result = inference._reference_images(
+                {"image_base64": base64.b64encode(image.getvalue()).decode()},
+                directory,
+            )
+        self.assertEqual(result, ["conditioning"])
+        self.assertEqual(captured[0][1:], (0, 1.0))
+        self.assertEqual(Path(captured[0][0]).name, "reference.png")
 
     def test_speech_metadata_is_motion_prose_not_display_text(self):
         import inference
@@ -297,7 +339,7 @@ class WorkerContracts(unittest.TestCase):
                 return type("Call", (), {"object_id": "fc-test"})()
         class Worker:
             generate = Method()
-        with patch.dict(os.environ, {"STUDIO_LTX_TOKEN": "test-only"}), patch.object(Path, "exists", return_value=True):
+        with patch.dict(os.environ, {"STUDIO_LTX_TOKEN": "test-only"}), patch.object(Path, "exists", return_value=True), patch.object(Path, "is_file", return_value=True):
             client = TestClient(service.create_api(jobs, Volume(), Volume(), Worker, Method()))
             self.assertEqual(client.get("/health").status_code, 401)
             self.assertEqual(client.post("/jobs", json={}).status_code, 401)
@@ -359,7 +401,7 @@ class WorkerContracts(unittest.TestCase):
             self.assertEqual(client.get(f"/jobs/{job_id}/file", headers=headers).status_code, 410)
             self.assertEqual(client.delete(f"/jobs/{job_id}/file", headers=headers).status_code, 200)
             self.assertIn(f"video:{request_id}", jobs)
-            with patch.object(Path, "exists", return_value=True):
+            with patch.object(Path, "exists", return_value=True), patch.object(Path, "is_file", return_value=True):
                 replay = client.post("/jobs", headers=headers, json={"request_id": request_id, "prompt": "A quiet cinematic shot"})
             self.assertEqual(replay.status_code, 202)
             self.assertEqual(replay.json()["id"], job_id)
@@ -380,13 +422,13 @@ class WorkerContracts(unittest.TestCase):
 
         with patch.dict(os.environ, {"STUDIO_LTX_TOKEN": "test-only"}):
             # Audio weights absent: refuse rather than start a GPU container.
-            with patch.object(Path, "exists", lambda self: self.name == "ready"):
+            with patch.object(Path, "exists", lambda self: self.name == "ready"), patch.object(Path, "is_file", return_value=True):
                 client = TestClient(service.create_api(jobs, Volume(), Volume(), Worker, Method()))
                 self.assertEqual(client.post("/jobs", headers=headers, json=payload).status_code, 503)
                 self.assertNotIn("audio-to-video", client.get("/health", headers=headers).json()["modes"])
             self.assertEqual(spawned, [])
 
-            with patch.object(Path, "exists", return_value=True):
+            with patch.object(Path, "exists", return_value=True), patch.object(Path, "is_file", return_value=True):
                 client = TestClient(service.create_api(jobs, Volume(), Volume(), Worker, Method()))
                 self.assertIn("audio-to-video", client.get("/health", headers=headers).json()["modes"])
                 # Over-long speech is rejected on CPU, before any spawn.
@@ -576,7 +618,7 @@ class ScriptedSpeech(unittest.TestCase):
         class Worker:
             generate = Method()
         payload = {"request_id": str(uuid4()), "prompt": "Ali and Imran together", "speech": [{"audio_base64": "SUQzAAAAAAAAAAAA", "group": 0}]}
-        with patch.dict(os.environ, {"STUDIO_LTX_TOKEN": "test-only"}), patch.object(Path, "exists", return_value=True):
+        with patch.dict(os.environ, {"STUDIO_LTX_TOKEN": "test-only"}), patch.object(Path, "exists", return_value=True), patch.object(Path, "is_file", return_value=True):
             client = TestClient(service.create_api(jobs, Volume(), Volume(), Worker, Method()))
             headers = {"Authorization": "Bearer test-only"}
             health = client.get("/health", headers=headers).json()

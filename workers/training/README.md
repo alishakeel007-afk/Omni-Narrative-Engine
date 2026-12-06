@@ -18,26 +18,20 @@ Deploying or importing the app does **not** allocate a GPU.
 | Video VAE | `ltx-2.5-video-vae-conv-bf16.safetensors` |
 | Trainer | Official `Lightricks/LTX-2`, version 1.6.3 |
 | Trainer commit | `c3a7efb18256cba2d76cc32f5b47811d7c9ad642` |
-| Training method | Standard video-only LoRA, rank 32 by default |
+| Training method | Video-only LoRA, rank 32 with attention + video FFN targets |
 | GPU | Modal `A100-80GB` |
 
-The HF revision is intentionally the same immutable snapshot used by
-`workers/video/app.py`. The training job adds the Dev transformer and training
-VAE to the existing model volume; it does not replace the distilled inference
-transformer. The Conv VAE is a published LTX-2.5 split component, is supported
-by the pinned trainer's `VideoEncoderConfigurator`, and exactly matches the VAE
-already used by this repository's inference worker.
+The HF revision and LTX source commit are intentionally the same immutable pins
+used by `workers/video/app.py`. Training and production both use the Dev
+transformer. Production adds the official distilled LoRA only during its
+second-stage spatial refinement. The Conv VAE is a published LTX-2.5 split
+component supported by the pinned trainer.
 
-## Current inference conflict
-
-The video worker is pinned to LTX source commit
-`be6d6d0a69d11a0a399c462ed92606692e5f8697` and uses the **distilled**
-transformer. Training uses the newer official 1.6.3 trainer and the **Dev**
-transformer. Architecture-compatible LoRAs are expected, but this exact
-Dev-trained-adapter → old-distilled-pipeline combination has not yet been proven
-in this repository. Do not train all characters before the first adapter passes
-a short inference smoke test. The worker also calls private audio-pipeline APIs,
-so upgrading it blindly to the trainer commit is unsafe.
+After a successful run, training atomically publishes the final checkpoint to
+`/published/<trigger>/weights.safetensors` on the runs volume. The production
+worker mounts that volume read-only and fails closed if the configured adapter
+is absent. Both text/image and audio-conditioned generation use the pinned
+official two-stage Dev APIs; no private sampler helpers are used.
 
 ## 1. One-time Modal authentication and secret
 
@@ -81,8 +75,9 @@ character-a/
 ```
 
 The trainer calls the field `video`, but still images are officially supported
-with a one-frame resolution bucket. Do not write the trigger word in every
-caption: `lora_trigger` prepends it during preprocessing.
+with a one-frame resolution bucket. Do not write `nadeem` in every caption:
+`lora_trigger` prepends `nadeem,` during preprocessing. Keep each caption's
+view and pose accurate; use `frontal full-body` only for images that show it.
 
 If the folder only contains images, generate a first draft of the metadata:
 
@@ -97,6 +92,40 @@ lighting without changing the identity. Re-run without `--caption` to validate:
 ```powershell
 .venv-modal\Scripts\python.exe workers\training\prepare_dataset.py C:\path\character-a
 ```
+
+### Build an original-plus-face-crop dataset
+
+Install the local-only crop dependency once:
+
+```powershell
+.venv-modal\Scripts\python.exe -m pip install --no-deps opencv-python-headless==4.12.0.88
+```
+
+Create a new augmented dataset without changing the source photographs:
+
+```powershell
+.venv-modal\Scripts\python.exe workers\training\augment_faces.py `
+  C:\path\character-a `
+  artifacts\training\nadeem-face-aug `
+  --crop-size 768 `
+  --crop-scale 2.4 `
+  --minimum-face-pixels 96 `
+  --minimum-sharpness 20
+```
+
+The output contains every original plus at most one face-centered crop per
+source. The crop includes hair, jaw and limited shoulder context rather than a
+tight skin-only rectangle. Bad, tiny or undetected faces are skipped. Review
+`augmentation-manifest.json`, `face-crops-contact-sheet.jpg`, and the generated
+`faces/` directory before staging. If visual review finds a false positive,
+repeat the command with `--exclude-source "relative-name.jpg"`; never lower the
+gates merely to force every photograph into training.
+
+The augmenter also removes the repeated physical identity sentence from raw
+captions. The official preprocessor adds `nadeem,` once, so effective captions
+look like `nadeem, photo of a man, ...`. Face crops receive separate captions
+that describe facial angle, gaze, expression and lighting instead of incorrectly
+retaining the source image's full-body pose.
 
 ## 3. Check and download training weights (CPU/network only)
 
@@ -118,24 +147,27 @@ This downloads only files missing from `omninarrative-ltx25-models`.
 
 ## 4. Stage the first run (no GPU)
 
-Choose a unique trigger that does not resemble a normal name or word:
+The configured character name is `nadeem`:
 
 ```powershell
 .venv-modal\Scripts\python.exe -m modal run workers\training\app.py `
   --action stage `
   --dataset-dir C:\path\character-a `
-  --run-id char-a-smoke-001 `
-  --trigger-word OMNI_A7F2 `
-  --steps 50 `
+  --run-id nadeem-smoke-001 `
+  --trigger-word nadeem `
+  --steps 1000 `
   --rank 32 `
-  --width 512 `
-  --height 512
+  --width 640 `
+  --height 960 `
+  --learning-rate 0.00005 `
+  --gradient-accumulation-steps 2
 ```
 
 Staging validates every image, computes SHA-256 hashes, writes a fully resolved
-YAML and manifest, then uploads them to the v2 runs volume. It reports a
-portrait/landscape bucket suggestion. Re-stage with that width/height if it is
-materially different from the configured square bucket.
+YAML and manifest, then uploads them to the v2 runs volume. Non-square settings
+create portrait, landscape and equal-area square one-frame buckets. The default
+`640x960` request therefore produces `[640,960,1]`, `[960,640,1]` and
+`[768,768,1]`, avoiding a forced portrait crop for every source image.
 
 ## 5. Exact-schema preflight (CPU only)
 
@@ -144,17 +176,17 @@ This builds/uses the pinned official trainer image and parses the YAML through
 
 ```powershell
 .venv-modal\Scripts\python.exe -m modal run workers\training\app.py `
-  --action preflight --run-id char-a-smoke-001
+  --action preflight --run-id nadeem-smoke-001
 ```
 
-Do not continue unless it returns `"ready": true`, the expected sample count,
-`"training_mode": "lora"`, rank 32 and 50 steps.
+Do not continue unless it returns `"ready": true`, the expected original-plus-
+crop sample count, `"training_mode": "lora"`, rank 32 and the requested steps.
 
 ## 6. Explicitly start the paid A100 job
 
 ```powershell
 .venv-modal\Scripts\python.exe -m modal run -d workers\training\app.py `
-  --action train --run-id char-a-smoke-001
+  --action train --run-id nadeem-smoke-001
 ```
 
 The command prints a Modal call ID. Training status and logs are also persisted
@@ -164,7 +196,7 @@ Poll status:
 
 ```powershell
 .venv-modal\Scripts\python.exe -m modal run workers\training\app.py `
-  --action status --run-id char-a-smoke-001
+  --action status --run-id nadeem-smoke-001
 ```
 
 If preprocessing inputs changed and the official manifest guard rejects the
@@ -172,7 +204,7 @@ cache, re-run intentionally with:
 
 ```powershell
 .venv-modal\Scripts\python.exe -m modal run -d workers\training\app.py `
-  --action train --run-id char-a-smoke-001 --overwrite-preprocess
+  --action train --run-id nadeem-smoke-001 --overwrite-preprocess
 ```
 
 ## 7. Download the result
@@ -182,8 +214,8 @@ Read the exact `adapter_path` from the completed status, then download it:
 ```powershell
 .venv-modal\Scripts\python.exe -m modal volume get `
   omninarrative-ltx25-character-runs-v2 `
-  /char-a-smoke-001/outputs `
-  artifacts\training\char-a-smoke-001
+  /nadeem-smoke-001/outputs `
+  artifacts\training\nadeem-smoke-001
 ```
 
 Keep the resolved config, run manifest, preprocessing manifest, logs,
@@ -191,24 +223,43 @@ validation videos and all reported checkpoint metadata with the adapter.
 
 ## 8. Smoke-test before a full run
 
-The first 50-step result is a compatibility test, not the final character. Load
-it into a compatible LTX-2.5 pipeline using the same trigger and generate one
-short clip. Verify:
+The first 50-step result is a compatibility test, not the final character. The
+fixed-seed initial validation is the LoRA-off baseline; the later validation
+uses the same prompts and seed with the trained adapter. Compare them directly,
+then generate one short production clip. Verify:
 
 1. The adapter loads without missing/unexpected key errors.
 2. The face moves toward the dataset identity.
-3. The distilled pipeline does not produce corrupted/noisy output.
+3. The Dev two-stage pipeline does not produce corrupted/noisy output.
+4. `/published/nadeem/weights.safetensors` points to the completed run.
 
-Only after this gate passes, stage a new immutable run ID with 400-800 steps.
-The repository default is 500. Do not overwrite a completed run; a new run ID
-keeps the experiment reproducible.
+For an identity-quality run, use the repository defaults: 1,000 steps, learning
+rate `5e-5`, rank/alpha 32, gradient accumulation 2, validation and checkpoints
+every 100 steps, constant scheduler, and attention plus video FFN LoRA targets.
+Ten checkpoints are retained so the final checkpoint is not automatically
+assumed to have the best identity. Do not overwrite a completed run; a new run
+ID keeps the experiment reproducible.
+
+After comparing the fixed-seed validation clips, explicitly publish the best
+checkpoint (use `0` only when the latest checkpoint really is best):
+
+```powershell
+.venv-modal\Scripts\python.exe -m modal run workers\training\app.py `
+  --action publish --run-id nadeem-smoke-001 --checkpoint-step 700
+```
+
+Publishing replaces only `/published/nadeem/weights.safetensors` and records
+the source run and checkpoint in `/published/nadeem/metadata.json`; it does not
+delete any training checkpoint.
 
 ## Dataset and experiment rules
 
 - Use images you own or have explicit permission to train on.
 - Keep held-out evaluation images outside `dataset.json`.
-- Six images is the hard code minimum; 15-25 diverse images is recommended.
+- Six images is the hard code minimum; 28-36 diverse originals are recommended.
 - Avoid byte-identical duplicates and many near-identical crops.
+- Use no more than one intentional face crop per original.
+- Keep 4-6 strong held-out identity photographs outside `dataset.json`.
 - Keep one character identity per adapter.
 - Preserve `run-manifest.json`; it records trainer/model revisions and config and
   dataset hashes.

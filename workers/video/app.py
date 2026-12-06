@@ -8,15 +8,26 @@ import os
 import modal
 
 APP_NAME = "ltx25-fyp-api"
-UPSTREAM = "be6d6d0a69d11a0a399c462ed92606692e5f8697"
+UPSTREAM = "c3a7efb18256cba2d76cc32f5b47811d7c9ad642"
 MODEL_REVISION = "49b093a39c19169a8a81721dcc541e07e945232f"
+CHARACTER_NAME = os.getenv("LTX_CHARACTER_NAME", "nadeem").strip().lower()
+CHARACTER_LORA_PATH = os.getenv(
+    "LTX_CHARACTER_LORA_PATH",
+    f"/character-runs/published/{CHARACTER_NAME}/weights.safetensors",
+)
 folder = Path(__file__).parent
 hf_secret = modal.Secret.from_name(os.getenv("LTX_HF_SECRET", "my-huggingface-secret"))
 api_secret = modal.Secret.from_name("ltx25-api-secret")
 base_image = (
     modal.Image.debian_slim(python_version="3.12")
     .env({"LTX_MAX_VIDEO_FRAMES": os.getenv("LTX_MAX_VIDEO_FRAMES", "121"),
-          "LTX_MAX_AUDIO_SECONDS": os.getenv("LTX_MAX_AUDIO_SECONDS", "20")})
+          "LTX_MAX_AUDIO_SECONDS": os.getenv("LTX_MAX_AUDIO_SECONDS", "20"),
+          "LTX_CHARACTER_NAME": CHARACTER_NAME,
+          "LTX_CHARACTER_CLASS_DESCRIPTION": os.getenv(
+              "LTX_CHARACTER_CLASS_DESCRIPTION", "photo of a man"
+          ),
+          "LTX_CHARACTER_LORA_PATH": CHARACTER_LORA_PATH,
+          "LTX_CHARACTER_LORA_STRENGTH": os.getenv("LTX_CHARACTER_LORA_STRENGTH", "1.0")})
     .apt_install("ffmpeg", "fonts-dejavu-core")
     .pip_install_from_requirements(str(folder / "requirements.txt"))
 )
@@ -31,7 +42,7 @@ gpu_image = (
     .pip_install("torch==2.9.1", "torchvision==0.24.1", "torchaudio==2.9.1", index_url="https://download.pytorch.org/whl/cu128")
     .pip_install("transformers==5.14.1", "accelerate==1.12.0", "diffusers==0.35.1", "sentencepiece==0.2.1", "safetensors==0.8.0", "numpy==2.2.6", "scipy==1.15.3", "einops==0.8.1", "av==15.1.0", "colour-science==0.4.6", "OpenImageIO==3.0.12.0", "cloudpickle==3.1.2")
     .pip_install(f"git+https://github.com/Lightricks/LTX-2.git@{UPSTREAM}#subdirectory=packages/ltx-core", f"git+https://github.com/Lightricks/LTX-2.git@{UPSTREAM}#subdirectory=packages/ltx-pipelines")
-    .run_commands("python -c 'from ltx_pipelines.distilled import DistilledPipeline; from ltx_pipelines.utils.blocks import AudioConditioner; print(\"LTX import ready\")'")
+    .run_commands("python -c 'from ltx_pipelines.ti2vid_two_stages import TI2VidTwoStagesPipeline; from ltx_pipelines.a2vid_two_stage import A2VidPipelineTwoStage; print(\"LTX Dev pipelines ready\")'")
     .env({"HF_HOME": "/models/hf", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
           "LTX_MAX_AUDIO_SECONDS": os.getenv("LTX_MAX_AUDIO_SECONDS", "20")})
     .add_local_file(str(folder / "service.py"), "/root/ltx_service.py", copy=True)
@@ -40,13 +51,16 @@ gpu_image = (
 app = modal.App(APP_NAME)
 models = modal.Volume.from_name("omninarrative-ltx25-models", create_if_missing=True)
 artifacts = modal.Volume.from_name("omninarrative-ltx25-artifacts", create_if_missing=True)
+character_runs = modal.Volume.from_name(
+    "omninarrative-ltx25-character-runs-v2", create_if_missing=True, version=2
+)
 jobs = modal.Dict.from_name("omninarrative-ltx25-jobs", create_if_missing=True)
 
 
 @app.function(image=api_image, secrets=[hf_secret, api_secret], volumes={"/models": models}, timeout=7200)
 def prepare_models(download: bool = False, audio: bool = False):
     """
-    Both modes share the distilled weights. `audio=True` also enables the
+    Both modes share the Dev transformer and refinement LoRA. `audio=True` also enables the
     audio-conditioned capability marker after checking/downloading that set.
     """
     import os
@@ -83,12 +97,20 @@ def prepare_models(download: bool = False, audio: bool = False):
          memory=int(os.getenv("LTX_GPU_MEMORY_MB", "98304")),
          timeout=int(os.getenv("LTX_GPU_TIMEOUT", "1800")), startup_timeout=900,
          min_containers=0, max_containers=1, scaledown_window=30,
-         volumes={"/models": models, "/artifacts": artifacts}, secrets=[hf_secret])
+         volumes={"/models": models, "/artifacts": artifacts,
+                  "/character-runs": character_runs.with_mount_options(read_only=True)},
+         secrets=[hf_secret])
 class VideoWorker:
     @modal.enter()
     def load(self):
         if not Path("/models/ltx25/ready").exists():
             raise RuntimeError("Run prepare_models with download=True before generation.")
+        character_runs.reload()
+        if not Path(CHARACTER_LORA_PATH).is_file():
+            raise RuntimeError(
+                f"Published character LoRA is missing: {CHARACTER_LORA_PATH}. "
+                "Complete the nadeem training run before deploying generation."
+            )
 
     @modal.method()
     def generate(self, job_id: str, payload: dict):
@@ -146,7 +168,8 @@ def render_export(job_id: str, payload: dict):
     return {"id": job_id, "status": jobs[job_id]["status"]}
 
 
-@app.function(image=api_image.env({"LTX_MAX_VIDEO_FRAMES": os.getenv("LTX_MAX_VIDEO_FRAMES", "481")}), secrets=[api_secret], volumes={"/models": models, "/artifacts": artifacts},
+@app.function(image=api_image.env({"LTX_MAX_VIDEO_FRAMES": os.getenv("LTX_MAX_VIDEO_FRAMES", "481")}), secrets=[api_secret], volumes={"/models": models, "/artifacts": artifacts,
+              "/character-runs": character_runs.with_mount_options(read_only=True)},
               min_containers=0, max_containers=1, timeout=180)
 @modal.concurrent(max_inputs=1)
 @modal.asgi_app()

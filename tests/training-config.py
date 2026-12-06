@@ -13,19 +13,22 @@ ROOT = Path(__file__).resolve().parents[1]
 TRAINING = ROOT / "workers" / "training"
 sys.path.insert(0, str(TRAINING))
 
+from augment_faces import FaceDetection, augment_dataset, face_crop_caption, normalize_original_caption
 from dataset_tools import validate_dataset
 from training_config import (
+    CLASS_DESCRIPTION,
     MODEL_REVISION,
     TRAINER_COMMIT,
     CharacterLoRASettings,
     build_training_config,
     dump_training_config,
+    resolution_buckets,
 )
 
 
 class CharacterTrainingConfigTests(unittest.TestCase):
     def test_official_split_pack_and_video_only_lora(self):
-        settings = CharacterLoRASettings("char-a-smoke-001", "OMNI_A7F2", steps=50)
+        settings = CharacterLoRASettings("nadeem-smoke-001", "nadeem", steps=50)
         config = build_training_config(settings)
         strategy = config["training_strategy"]
         self.assertTrue(strategy["model"]["model_path"].startswith("/models/"))
@@ -36,11 +39,28 @@ class CharacterTrainingConfigTests(unittest.TestCase):
         self.assertTrue(strategy["model"]["video_vae_path"].endswith("ltx-2.5-video-vae-conv-bf16.safetensors"))
         self.assertNotIn("audio", strategy)
         self.assertEqual(strategy["training_mode"], "lora")
-        self.assertEqual(strategy["data"]["resolution_buckets"], [[512, 512, 1]])
-        self.assertEqual(strategy["data"]["lora_trigger"], "OMNI_A7F2")
+        self.assertEqual(
+            strategy["data"]["resolution_buckets"],
+            [[640, 960, 1], [960, 640, 1], [768, 768, 1]],
+        )
+        self.assertEqual(strategy["data"]["lora_trigger"], "nadeem,")
+        self.assertEqual(strategy["optimizer"]["learning_rate"], 5e-5)
+        self.assertEqual(strategy["optimizer"]["scheduler_type"], "constant")
+        self.assertIn("ff.net.0.proj", strategy["lora"]["target_modules"])
+        self.assertIn("ff.net.2", strategy["lora"]["target_modules"])
         self.assertEqual(config["optimization"]["steps"], 50)
+        self.assertEqual(config["optimization"]["gradient_accumulation_steps"], 2)
         self.assertFalse(strategy["validation"]["generate_audio"])
+        self.assertEqual(strategy["validation"]["video_dims"], [640, 960, 25])
+        self.assertFalse(config["validation"]["skip_initial_validation"])
+        prompts = [sample["prompt"] for sample in strategy["validation"]["samples"]]
+        self.assertEqual(len(prompts), 6)
+        self.assertTrue(all(prompt.startswith(f"nadeem, {CLASS_DESCRIPTION}") for prompt in prompts))
         self.assertEqual(yaml.safe_load(dump_training_config(settings)), config)
+
+    def test_square_settings_use_one_bucket(self):
+        settings = CharacterLoRASettings("nadeem-square-001", "nadeem", width=768, height=768)
+        self.assertEqual(resolution_buckets(settings), [[768, 768, 1]])
 
     def test_pins_are_immutable_hashes(self):
         self.assertRegex(TRAINER_COMMIT, r"^[0-9a-f]{40}$")
@@ -61,6 +81,69 @@ class CharacterTrainingConfigTests(unittest.TestCase):
             self.assertEqual(result["count"], 6)
             self.assertEqual(result["suggested_bucket"], [512, 768, 1])
             self.assertRegex(result["dataset_sha256"], r"^[0-9a-f]{64}$")
+
+    def test_caption_normalization_and_face_crop_caption(self):
+        source = (
+            "Young adult man with short side-parted black hair, dark eyes, a trimmed mustache and "
+            "short beard, standing full body and looking to the side with a neutral expression, "
+            "wearing a white shirt in daylight."
+        )
+        self.assertEqual(
+            normalize_original_caption(source),
+            "photo of a man, standing full body and looking to the side with a neutral expression, "
+            "wearing a white shirt in daylight",
+        )
+        cropped = face_crop_caption(source)
+        self.assertIn("close face portrait of a man", cropped)
+        self.assertIn("looking to the side", cropped)
+        self.assertIn("neutral expression", cropped)
+        self.assertIn("daylight", cropped)
+        self.assertNotIn("full body", cropped)
+        self.assertEqual(
+            normalize_original_caption("ali, photo of a man, standing outdoors", trigger_word="ali"),
+            "photo of a man, standing outdoors",
+        )
+
+    def test_original_plus_face_crop_dataset(self):
+        class Detector:
+            def detect(self, image):
+                return FaceDetection(180, 110, 180, 180, "test", 1.0)
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "source"
+            output = root / "output"
+            source.mkdir()
+            rows = []
+            caption = (
+                "Young adult man with short side-parted black hair, dark eyes, a trimmed mustache and "
+                "short beard, shown in a frontal portrait with a neutral expression in daylight."
+            )
+            for index in range(6):
+                path = source / f"{index:03}.jpg"
+                image = Image.new("RGB", (640, 800), (100, 120, 140))
+                # Add edges inside the fake face so the sharpness gate can be exercised.
+                for x in range(180, 360, 8):
+                    for y in range(110, 290):
+                        image.putpixel((x, y), (255 if x % 16 else 0, 50, 50))
+                image.save(path, quality=95)
+                rows.append({"video": path.name, "caption": caption})
+            (source / "dataset.json").write_text(json.dumps(rows), encoding="utf-8")
+            manifest = augment_dataset(
+                source,
+                output,
+                detector=Detector(),
+                minimum_sharpness=0,
+                minimum_detection_rate=1,
+            )
+            self.assertEqual(manifest["source_count"], 6)
+            self.assertEqual(manifest["accepted_face_crops"], 6)
+            result = validate_dataset(output)
+            self.assertEqual(result["count"], 12)
+            face_rows = [row for row in json.loads((output / "dataset.json").read_text()) if row["video"].startswith("faces/")]
+            self.assertEqual(len(face_rows), 6)
+            with Image.open(output / face_rows[0]["video"]) as crop:
+                self.assertEqual(crop.size, (768, 768))
 
 
 if __name__ == "__main__":

@@ -18,16 +18,22 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 MODEL_FILES = [
-    "diffusion_models/ltx-2.5-22b-distilled-transformer-bf16.safetensors",
+    "diffusion_models/ltx-2.5-22b-dev-transformer-bf16.safetensors",
     "text_encoders/gemma4-12b-with-proj-ltx-2.5-bf16.safetensors",
     "vae/ltx-2.5-video-vae-conv-bf16.safetensors",
     "vae/ltx-2.5-audio-vae-bf16.safetensors",
     "latent_upscale_models/ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0.safetensors",
+    "loras/ltx-2.5-22b-distilled-lora-450-bf16.safetensors",
 ]
 
-# Both native and audio-conditioned paths use the same distilled 2.5 weights.
-# The opt-in audio-ready marker is retained for deployment capability checks.
+# Both paths use the Dev transformer; the official distilled LoRA is applied
+# only for their second-stage spatial refinement.
 AUDIO_MODEL_FILES = []
+CHARACTER_NAME = os.getenv("LTX_CHARACTER_NAME", "nadeem").strip().lower()
+CHARACTER_LORA_PATH = Path(os.getenv(
+    "LTX_CHARACTER_LORA_PATH",
+    f"/character-runs/published/{CHARACTER_NAME}/weights.safetensors",
+))
 
 MEDIA_HOST_SUFFIXES = (".supabase.co", ".supabase.in", ".magichour.ai")
 MAX_AUDIO_BYTES = 16 * 1024 * 1024
@@ -402,6 +408,7 @@ def create_api(jobs, artifacts, models, worker, exporter):
     def health():
         models.reload()
         audio_ready = Path("/models/ltx25/audio-ready").exists()
+        character_ready = CHARACTER_LORA_PATH.is_file()
         modes = ["text-to-video", "image-to-video"]
         if audio_ready:
             modes.append("audio-to-video")
@@ -409,6 +416,10 @@ def create_api(jobs, artifacts, models, worker, exporter):
             "status": "ready",
             "models_cached": Path("/models/ltx25/ready").exists(),
             "audio_models_cached": audio_ready,
+            "character_lora_cached": character_ready,
+            "character_name": CHARACTER_NAME,
+            "character_lora_path": str(CHARACTER_LORA_PATH),
+            "transformer": "dev",
             "modes": modes,
             "native_audio": True,
             "scripted_speech": True,
@@ -430,6 +441,11 @@ def create_api(jobs, artifacts, models, worker, exporter):
         models.reload()
         if not Path("/models/ltx25/ready").exists():
             raise HTTPException(503, "Model cache is not prepared yet.")
+        if not CHARACTER_LORA_PATH.is_file():
+            raise HTTPException(
+                503,
+                f"The published {CHARACTER_NAME} character LoRA is not available yet.",
+            )
         request = payload.model_dump(mode="json")
         if payload.speech_mode == "replace":
             request.pop("speech_mode", None)  # Preserve accepted legacy request fingerprints.

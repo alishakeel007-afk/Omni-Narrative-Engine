@@ -14,12 +14,27 @@ dist
 .run-screenshots
 .scratch-local/
 .claude/
+.codex/
+.agents/
 .studio-worker
 .venv-modal
 .venv-modal.broken
 tsconfig.tsbuildinfo
 __pycache__/
 *.pyc
+
+# Private training datasets, generated samples, checkpoints and local analysis.
+# Commit curated, consent-safe documentation under docs/ instead.
+/artifacts/
+/datasets/
+/training-data/
+/graphify-out/
+
+# Model binaries belong in Modal/private model storage, not Git history.
+*.safetensors
+*.ckpt
+*.pt
+*.pth
 
 npm-debug.log*
 yarn-debug.log*
