@@ -5,8 +5,8 @@ import { useRouter } from "next/navigation";
 import type { Route } from "next";
 import { Check, Loader2, Lock, RotateCcw } from "lucide-react";
 import { FILM_STEPS } from "@/lib/film/steps";
-import { FILM_LANGUAGES } from "@/lib/film/language";
 import { CLIP_CHOICES, clipCapability } from "@/lib/film/duration";
+import { unsupportedProductionTextProblem } from "@/lib/film/language";
 import {
   STUDIO_ENTRY_LIMIT,
   readStudioEntry,
@@ -18,7 +18,7 @@ import {
 import { DecisionFlow } from "@/components/film/decision-flow";
 import { FieldAssist } from "@/components/film/field-assist";
 import { EMPTY_STUDIO } from "@/types/studio";
-import type { FilmAssist, FilmLanguage, StudioState } from "@/types/studio";
+import type { FilmAssist, StudioState } from "@/types/studio";
 
 /**
  * The landing page's interactive demo.
@@ -56,7 +56,7 @@ const GUIDED_IDEAS = [
 type Draft = {
   idea: string;
   assist: FilmAssist;
-  language: FilmLanguage;
+  language: "en";
   visualStyle: string;
   clipSeconds: number;
   sourceScript?: string;
@@ -96,7 +96,7 @@ export function GuestWorkflow({ embedded = false }: { embedded?: boolean }) {
       const active = readStudioEntry(activeId);
       if (active) {
         entryId.current = activeId;
-        setDraft(current => ({ ...current, idea: active.text, ...active.setup }));
+        setDraft(current => ({ ...current, idea: active.text, ...active.setup, language: "en" }));
         return;
       }
       for (const key of Object.keys(window.localStorage)) {
@@ -108,6 +108,7 @@ export function GuestWorkflow({ embedded = false }: { embedded?: boolean }) {
             ...current,
             idea: entry.text,
             ...(entry.setup ?? {}),
+            language: "en",
           }));
           break;
         }
@@ -133,7 +134,14 @@ export function GuestWorkflow({ embedded = false }: { embedded?: boolean }) {
     const listen = (event: Event) => {
       const detail = (event as CustomEvent<string>).detail;
       if (typeof detail === "string" && detail.trim()) {
-        setDraft((current) => ({ ...current, idea: detail.trim() }));
+        setDraft((current) => ({
+          ...current,
+          idea: current.idea.trim().includes(detail.trim())
+            ? current.idea.trim()
+            : current.idea.trim()
+              ? `${current.idea.trim()}\n\n${detail.trim()}`
+              : detail.trim(),
+        }));
         setStage("setup");
       }
     };
@@ -141,8 +149,11 @@ export function GuestWorkflow({ embedded = false }: { embedded?: boolean }) {
     return () => window.removeEventListener("omni:home-prompt", listen);
   }, []);
 
-  const language = FILM_LANGUAGES.find((item) => item.id === draft.language) ?? FILM_LANGUAGES[0];
   const ready = draft.idea.trim().length >= 10;
+  const unsupportedText = unsupportedProductionTextProblem([
+    draft.idea,
+    draft.sourceScript ?? "",
+  ]);
   const selectStage = (index: number) => {
     if (index === 0) setStage("setup");
     else if (index === 1) setStage("preview");
@@ -151,6 +162,7 @@ export function GuestWorkflow({ embedded = false }: { embedded?: boolean }) {
 
   async function buildPreview() {
     if (!ready || busy) return;
+    if (!window.confirm("Create an AI story preview? This uses a guest preview turn and provider resources. Your idea remains available to edit.")) return;
     setBusy(true);
     setError("");
     // One id per attempt, so retrying after a network failure does not spend a
@@ -242,10 +254,11 @@ export function GuestWorkflow({ embedded = false }: { embedded?: boolean }) {
         <div className="guest-panel">
           <DecisionFlow storageKey="story:guest:setup" busy={busy} pages={[
             { id: "idea", title: "What is your story about?", description: "A rough idea is enough. We’ll build on your people, place and conflict.", ready, content: <>
-              <div className="guest-field"><label htmlFor="guest-idea" className="sr-only">What is your story about?</label><textarea id="guest-idea" value={draft.idea} maxLength={5000} onChange={event => setDraft({ ...draft, idea: event.target.value })} rows={4} dir={language.rtl ? "rtl" : "ltr"} placeholder="A person, a problem, or a moment…" /></div>
+              <div className="guest-field"><label htmlFor="guest-idea" className="sr-only">What is your story about?</label><textarea id="guest-idea" value={draft.idea} maxLength={5000} onChange={event => setDraft({ ...draft, idea: event.target.value })} rows={4} placeholder="A person, a problem, or a moment…" /></div>
+              {unsupportedText ? <p className="guest-note" role="status">{unsupportedText}</p> : null}
               <FieldAssist projectId="guest" state={{ ...EMPTY_STUDIO, premise: draft.idea, roughIdea: draft.idea, sourceScript: draft.sourceScript, assist: draft.assist }} field="idea" label="develop my rough idea" value={draft.idea} onAccept={idea => setDraft({ ...draft, idea })} />
               {!draft.idea.trim() ? <details className="mt-4"><summary className="cursor-pointer text-xs">Need a starting point?</summary><div className="guest-pills mt-3">{GUIDED_IDEAS.map(option => <button type="button" key={option.label} className="guest-pill" onClick={() => setDraft({ ...draft, idea: option.idea })}>{option.label}</button>)}</div></details> : null}
-              <details className="guest-field mt-4"><summary>Already have a script?</summary><label htmlFor="guest-script">Your existing script</label><textarea id="guest-script" rows={5} maxLength={STUDIO_ENTRY_LIMIT} value={draft.sourceScript ?? ""} onChange={event => setDraft({ ...draft, sourceScript: event.target.value, idea: draft.idea || "A short story based on the supplied script." })} /></details>
+              <details className="guest-field mt-4"><summary>Already have a script?</summary><label htmlFor="guest-script">Your existing script</label><textarea id="guest-script" rows={5} maxLength={STUDIO_ENTRY_LIMIT} value={draft.sourceScript ?? ""} onChange={event => setDraft({ ...draft, sourceScript: event.target.value, idea: draft.idea || "A short story based on the supplied script." })} />{unsupportedText ? <p className="guest-note" role="status">{unsupportedText}</p> : null}</details>
             </> },
             { id: "look", title: "Find your story’s look", description: "Leave this open, write your own direction, or ask for options that suit your rough story.", optional: true, content: <>
               <div className="guest-field"><label htmlFor="guest-style">Visual style</label><textarea id="guest-style" rows={3} maxLength={300} value={draft.visualStyle} onChange={event => setDraft({ ...draft, visualStyle: event.target.value })} /></div>
@@ -253,7 +266,7 @@ export function GuestWorkflow({ embedded = false }: { embedded?: boolean }) {
             </> },
             { id: "basics", title: "Choose the basics", description: "You can revisit these choices after signing in.", content: <>
               <div className="guest-field"><span className="guest-label">Help from Omni</span><div className="guest-pills">{([ ["guided", "Offer me options"], ["custom", "Follow my direction"] ] as const).map(([assist, title]) => <button type="button" key={assist} className={`guest-pill ${draft.assist === assist ? "active" : ""}`} onClick={() => setDraft({ ...draft, assist })}>{title}</button>)}</div></div>
-              <div className="guest-field"><span className="guest-label">Language</span><div className="guest-pills">{FILM_LANGUAGES.map(option => <button type="button" key={option.id} className={`guest-pill ${draft.language === option.id ? "active" : ""}`} onClick={() => setDraft({ ...draft, language: option.id })}>{option.label}{option.status ? ` · ${option.status}` : ""}</button>)}</div><p className="guest-note">{language.note}</p></div>
+              <div className="guest-field"><span className="guest-label">Production language</span><p className="guest-note">English only. Your original script text is preserved and is never translated automatically.</p></div>
               <div className="guest-field"><span className="guest-label">Scene length</span><div className="guest-pills">{CLIP_CHOICES.map(seconds => { const option = capability.choices.find(item => item.seconds === seconds); return <button type="button" key={seconds} disabled={!option?.available} className={`guest-pill ${draft.clipSeconds === seconds ? "active" : ""}`} onClick={() => setDraft({ ...draft, clipSeconds: seconds })}>{seconds}s{option?.available ? "" : " · Coming soon"}</button>; })}</div></div>
             </> },
             { id: "review", title: "See your idea become scenes", description: "Try a script preview, or carry your saved idea straight into your account.", ready, content: <>

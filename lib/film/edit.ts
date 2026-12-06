@@ -33,6 +33,11 @@ export type ClipSource = {
 /** The take a clip is currently built from, by id — not the selected one. */
 export function clipSource(state: StudioState, clip: TimelineClip): ClipSource | null {
   const scene = state.scenes.find((item) => item.id === clip.sceneId);
+  if (clip.shotId) {
+    const shotTake = state.shotVideoTakes?.find(item => item.id === clip.sourceTakeId && item.sceneId === clip.sceneId && item.shotId === clip.shotId && item.status === "complete");
+    if (!scene || !shotTake?.assetUrl || !shotTake.duration) return null;
+    return { scene, duration: shotTake.duration, take: { id: shotTake.id, providerId: "", kind: "video", status: "complete", url: shotTake.assetUrl, duration: shotTake.duration, prompt: shotTake.prompt, createdAt: shotTake.createdAt, nativeAudio: true, stored: true } };
+  }
   const take = scene?.takes.find((item) => item.id === clip.sourceTakeId);
   if (!scene || !take?.url || take.status !== "complete" || !take.duration) return null;
   return { take, scene, duration: take.duration };
@@ -158,7 +163,19 @@ export function trimClip(
       problem: `A clip has to be at least ${MIN_CLIP_SECONDS}s long. Drag the other edge instead.`,
     };
   return {
-    clips: clips.map((item) => (item.id === clipId ? { ...item, sourceIn, sourceOut } : item)),
+    clips: clips.map((item) => {
+      if (item.id !== clipId) return item;
+      const offset = sourceIn - item.sourceIn;
+      const length = sourceOut - sourceIn;
+      // Keep captions attached to their source moment when the in-point moves.
+      // History retains the original overlays for undo; source media is untouched.
+      const texts = item.texts?.flatMap(text => {
+        const start = Math.max(0, text.start - offset);
+        const end = Math.min(length, overlayEnd(text) - offset);
+        return end > start ? [{ ...text, start, end: text.end ? end : 0 }] : [];
+      });
+      return { ...item, sourceIn, sourceOut, ...(texts ? { texts } : {}) };
+    }),
   };
 }
 
@@ -248,6 +265,13 @@ export function patchClip(
 export function markStaleClips(state: StudioState, clips: TimelineClip[]): TimelineClip[] {
   return clips.map((clip) => {
     const scene = state.scenes.find((item) => item.id === clip.sceneId);
+    if (clip.shotId) {
+      const source = state.shotVideoTakes?.find(item => item.id === clip.sourceTakeId && item.sceneId === clip.sceneId && item.shotId === clip.shotId);
+      const current = !!scene && !!source && source.status === "complete" && !source.stale && source.requirementsCurrent !== false && state.selectedShotVideos?.[JSON.stringify([clip.sceneId, clip.shotId])] === source.id;
+      if (!current) return clip.stale ? clip : { ...clip, stale: true };
+      if (!clip.stale) return clip;
+      const { stale, ...rest } = clip; void stale; return rest;
+    }
     const source = scene?.takes.find((item) => item.id === clip.sourceTakeId);
     const current =
       !!scene &&
@@ -288,6 +312,15 @@ export function relinkClips(state: StudioState, clips: TimelineClip[]): RelinkOu
   const next = clips.map((clip) => {
     if (!clip.stale) return clip;
     const scene = state.scenes.find((item) => item.id === clip.sceneId);
+    if (clip.shotId) {
+      const selected = state.selectedShotVideos?.[JSON.stringify([clip.sceneId, clip.shotId])];
+      const take = state.shotVideoTakes?.find(item => item.id === selected && item.sceneId === clip.sceneId && item.shotId === clip.shotId && item.status === "complete" && !item.stale && item.assetUrl && item.duration);
+      if (!take?.duration || take.duration < MIN_CLIP_SECONDS) { orphaned.push(clip.id); notes.push(`${scene?.title ?? "Scene"}: the selected shot video is unavailable.`); return clip; }
+      let sourceIn = Math.min(clip.sourceIn, take.duration), sourceOut = Math.min(clip.sourceOut, take.duration);
+      if (sourceOut - sourceIn < MIN_CLIP_SECONDS) { sourceIn = 0; sourceOut = take.duration; notes.push(`${scene?.title ?? "Scene"}: trim reset to fit the selected shot video.`); }
+      else if (sourceOut < clip.sourceOut) notes.push(`${scene?.title ?? "Scene"}: trim shortened to fit the selected shot video.`);
+      relinked++; const { stale, ...rest } = clip; void stale; return { ...rest, sourceTakeId: take.id, sourceIn, sourceOut };
+    }
     const take = scene?.takes.find(
       (item) =>
         item.id === scene.selectedVideoId &&
@@ -333,6 +366,10 @@ export function relinkClips(state: StudioState, clips: TimelineClip[]): RelinkOu
 }
 
 /** Why this timeline cannot be exported yet. */
+export function trimReviewKey(clip: TimelineClip) {
+  return JSON.stringify([clip.sourceTakeId, clip.sourceIn, clip.sourceOut]);
+}
+
 export function exportProblem(state: StudioState, clips: TimelineClip[]): string | null {
   if (!clips.length) return "There are no clips to export.";
   if (clips.length > MAX_FILM_CLIPS)
@@ -351,6 +388,8 @@ export function exportProblem(state: StudioState, clips: TimelineClip[]): string
     )}). Relink them first, so the export uses what you can see.`;
   }
   for (const clip of clips) {
+    const sourceTake = clip.shotId ? state.shotVideoTakes?.find(item => item.id === clip.sourceTakeId) : undefined;
+    if (sourceTake?.requiresTrimReview && clip.trimReview !== trimReviewKey(clip)) return "Review the source range and dialogue for each longer generated clip before exporting.";
     const source = clipSource(state, clip);
     if (!source)
       return `A clip's source video is unavailable (${

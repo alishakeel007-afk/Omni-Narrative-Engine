@@ -4,9 +4,11 @@
   "private": true,
   "scripts": {
     "dev": "node scripts/run-studio.cjs dev",
-    "dev:web": "next dev",
+    "dev:web": "node scripts/run-studio.cjs dev --web-only",
+    "dev:lean": "node scripts/run-studio.cjs dev --low-memory",
     "build": "node scripts/studio-worker.cjs --build && next build",
     "start": "next start",
+    "start:local": "node scripts/run-studio.cjs start",
     "dev:with-worker": "node scripts/run-studio.cjs dev",
     "studio:worker": "node scripts/studio-worker.cjs",
     "studio:worker:check": "node scripts/studio-worker.cjs --check",
@@ -33,7 +35,13 @@
     "test:studio:state": "node tests/studio-state.cjs",
     "test:studio:workflow": "node tests/studio-workflow.cjs",
     "test:worker": ".venv-modal/Scripts/python.exe tests/video-worker.py",
-    "test:studio:entry:browser": "node tests/studio-guided-browser.cjs"
+    "test:studio:entry:browser": "node tests/studio-guided-browser.cjs",
+    "test:studio:story-quality:browser": "node tests/story-quality-browser.cjs",
+    "research:story-quality:benchmark": "node scripts/research/story-quality-benchmark.cjs",
+    "research:story-quality:known-metrics": "node scripts/research/story-quality-known-metrics.cjs",
+    "research:story-quality:mock-pilot": "node scripts/research/story-quality-live-pilot.cjs",
+    "research:story-quality:charts": "node scripts/research/story-quality-chart.cjs",
+    "research:story-quality:analysis": "python scripts/research/story-quality-analysis.py"
   },
   "dependencies": {
     "@prisma/adapter-pg": "6.4.1",
@@ -41,21 +49,19 @@
     "@supabase/ssr": "^0.12.4",
     "@supabase/supabase-js": "^2.112.3",
     "lucide-react": "^0.511.0",
-    "next": "^15.5.15",
+    "next": "^15.5.29",
     "pg": "8.11.3",
     "prisma": "^6.4.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
-    "sharp": "^0.34.5",
-    "sqlite3": "^6.0.1",
-    "zod": "^4.4.3"
+    "sharp": "^0.35.6",
+    "zod": "^4.6.7"
   },
   "overrides": {
-    "postcss": "8.5.12"
+    "postcss": "8.5.34"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",
-    "@types/better-sqlite3": "^7.6.13",
     "@types/node": "^22.15.3",
     "@types/pg": "8.11.10",
     "@types/react": "^19.1.2",
@@ -63,8 +69,8 @@
     "autoprefixer": "^10.4.21",
     "dotenv": "^17.4.2",
     "esbuild": "^0.28.2",
-    "postcss": "8.5.12",
-    "tailwindcss": "^3.4.17",
+    "postcss": "8.5.34",
+    "tailwindcss": "^3.4.19",
     "typescript": "^5.8.3"
   }
 }

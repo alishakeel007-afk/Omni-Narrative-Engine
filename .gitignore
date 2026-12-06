@@ -4,6 +4,8 @@ out
 dist
 .env
 .env.local
+.env.*
+!.env.example
 node_modules
 .next
 out
@@ -16,6 +18,12 @@ dist
 .next-dev
 .run-screenshots
 .scratch-local/
+backups/
+debug.log
+studio-runtime.log
+.document-work/
+.document-tools/
+scripts/_tmp-*.mjs
 .claude/
 .studio-worker
 .venv-modal
@@ -45,3 +53,27 @@ CREATE_YOUR_OWN_STORY.md
 VIDEO_STUDIO_FLOW.md
 OMNI_NARRATIVE_PROJECT_FLOW.md
 SQLITE_AUTH_SETUP.md
+
+.studio-recovery/
+
+# Private Modal connection material; never commit credentials or rollback copies.
+.env.local.partner-rollback
+.env.modal-distilled.secret
+
+# Machine-local development settings and generated investigation artifacts.
+.vscode/
+.venv/
+deliverables/
+*.log
+
+# Local test caches and large model artifacts are not application source.
+coverage/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+/next-env.d.ts
+*.safetensors
+*.ckpt
+*.pt
+*.pth
+*.onnx

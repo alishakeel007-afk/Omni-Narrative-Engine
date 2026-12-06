@@ -5,33 +5,29 @@
 :root {
   color-scheme: light;
   --font-heading: var(--font-body);
+  --bg: #f6f7f4;
+  --ink: #111411;
+  --accent: #bef264;
+  --line: #e2e6df;
+  --muted: #697168;
+  --surface: #ffffff;
+  --surface-subtle: #eff2ec;
+  --cinematic: #101411;
+  --success: #24734b;
+  --warning: #8a5a10;
+  --error: #a63d3d;
 
-  /*
-   * The whole product is three colours: white surfaces, black text, one flat
-   * green for anything that needs emphasis. Grey is only black at low opacity,
-   * used for hairline borders and secondary text, so no fourth hue exists.
-   *
-   * New components must use these tokens and must not use bg-gradient-*,
-   * from-/via-/to-, or a second hue. Status is carried by text and iconography,
-   * never by red/amber/green semantics.
-   */
-  --bg: #ffffff;
-  --ink: #000000;
-  --accent: #c1f17b;
-  --line: rgba(0, 0, 0, 0.12);
-  --muted: rgba(0, 0, 0, 0.55);
-
-  /*
-   * The landing page and the account shell in `public.css` use their own
-   * variable names. These map them onto the three colours above, so that
-   * design keeps working without carrying a palette of its own.
-   */
   --brand-accent: var(--accent);
-  --brand-accent-rgb: 193 241 123;
+  --brand-accent-rgb: 190 242 100;
   --brand-ink: var(--ink);
   --brand-muted: var(--muted);
   --brand-line: var(--line);
   --brand-surface: var(--bg);
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
 }
 
 :where(a, button, input, textarea, select, [role="tab"]):focus-visible {
@@ -105,8 +101,179 @@ html {
   * { scrollbar-width: auto; scrollbar-color: auto; }
 }
 
+.dashboard-page { min-height: calc(100vh - 56px); }
+.dashboard-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 24px;
+  padding: 20px 0 30px;
+  border-bottom: 1px solid var(--line);
+}
+.dashboard-eyebrow {
+  color: #547532;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: .13em;
+}
+.dashboard-heading h1 {
+  margin-top: 9px;
+  font-size: clamp(30px, 4vw, 42px);
+  font-weight: 650;
+  letter-spacing: -1.5px;
+}
+.dashboard-heading p:not(.dashboard-eyebrow) {
+  margin-top: 8px;
+  color: var(--muted);
+  font-size: 14px;
+}
+.dashboard-heading > button,
+.dashboard-primary-button,
+.dashboard-empty > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+  transition: box-shadow .15s ease, transform .15s ease;
+}
+.dashboard-heading > button:hover,
+.dashboard-primary-button:hover,
+.dashboard-empty > button:hover {
+  box-shadow: inset 0 0 0 1px var(--ink);
+  transform: translateY(-1px);
+}
+.dashboard-project-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  padding: 0;
+  margin: 30px 0;
+  list-style: none;
+}
+.dashboard-project-card {
+  position: relative;
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 17px;
+  background: var(--surface);
+  transition: border-color .15s ease, box-shadow .15s ease, transform .15s ease;
+}
+.dashboard-project-card:hover {
+  border-color: #b7c8a7;
+  box-shadow: 0 12px 30px rgb(26 36 18 / 7%);
+  transform: translateY(-2px);
+}
+.dashboard-project-open { display: block; width: 100%; text-align: left; }
+.dashboard-project-art {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  min-height: 144px;
+  padding: 18px;
+  background: #eaf0e4;
+  color: #33432a;
+}
+.dashboard-project-art > span:nth-child(2) {
+  align-self: flex-end;
+  margin-right: auto;
+  margin-left: 12px;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: .12em;
+}
+.dashboard-project-art-mark {
+  display: grid;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border: 1px solid rgb(49 67 33 / 18%);
+  border-radius: 12px;
+  background: rgb(255 255 255 / 50%);
+}
+.dashboard-project-info { display: block; padding: 16px 54px 19px 18px; }
+.dashboard-project-title {
+  display: block;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dashboard-project-date {
+  display: block;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.dashboard-delete {
+  position: absolute;
+  right: 12px;
+  bottom: 13px;
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  color: var(--muted);
+  transition: border-color .15s ease, color .15s ease, background .15s ease;
+}
+.dashboard-delete:hover { border-color: #b86a6a; color: #8d2929; background: #fff6f5; }
+.dashboard-loading,
+.dashboard-empty {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  max-width: 600px;
+  padding: 62px 24px;
+  margin: 38px auto;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--muted);
+  text-align: center;
+}
+.dashboard-empty h2 { color: var(--ink); font-size: 21px; font-weight: 650; }
+.dashboard-empty p { max-width: 410px; font-size: 13px; line-height: 1.7; }
+.dashboard-empty-icon {
+  display: grid;
+  width: 52px;
+  height: 52px;
+  place-items: center;
+  border-radius: 15px;
+  background: #edf4e5;
+  color: #314321;
+}
+.dashboard-delete-dialog {
+  width: 100%;
+  max-width: 28rem;
+  padding: 24px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  box-shadow: 0 25px 80px rgb(0 0 0 / 22%);
+}
+@media (max-width: 900px) {
+  .dashboard-project-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 600px) {
+  .dashboard-heading { align-items: flex-start; flex-direction: column; }
+  .dashboard-heading > button { width: 100%; }
+  .dashboard-project-grid { grid-template-columns: 1fr; gap: 12px; }
+  .dashboard-project-art { min-height: 120px; }
+}
+
 .story-progress { position: static; background: #fff; border-bottom: 1px solid var(--line); }
-.story-progress-inner { position: relative; max-width: 896px; padding: 22px 24px 12px; margin: auto; }
+.story-progress-inner { position: relative; max-width: 1280px; padding: 18px 24px 12px; margin: auto; }
 .story-progress-stages { position: relative; z-index: 1; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); list-style: none; margin: 0; padding: 0; }
 .story-progress-stage { text-align: center; min-width: 0; }
 .story-progress-stage button { position: relative; display: flex; flex-direction: column; align-items: center; gap: 7px; width: 100%; font-size: 12px; }

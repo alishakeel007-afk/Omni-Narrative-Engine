@@ -90,6 +90,17 @@ function withConfig(values) {
     "Every length lands on the frame grid",
   );
 
+  for (const seconds of [7, 9.5, 12]) {
+    assert.equal(long.clipLengthProblem(seconds), null);
+    const request = long.shotProviderDuration(seconds);
+    assert.equal(request.providerSeconds, seconds);
+    assert.equal(request.frames, long.snapFrames(seconds, 481));
+  }
+  assert.equal(withConfig({ STUDIO_CLIP_MAX_SECONDS: "17.5" }).shotProviderDuration(17.5).frames, 425);
+  assert(base.clipLengthProblem(7));
+  assert(withConfig({ STUDIO_CLIP_SECONDS: "10" }).clipLengthProblem(7));
+  assert(long.clipLengthProblem(20.5));
+
   // Lengths can also be enabled ONE AT A TIME as each passes testing, which is
   // what the staged rollout needs.
   const staged = withConfig({ STUDIO_CLIP_SECONDS: "10" }).clipCapability();
@@ -127,20 +138,20 @@ function withConfig(values) {
   // --- dialogue budgets are passed in, never assumed ----------------------
   const dialogue = loadTs("lib/film/dialogue.ts");
   assert.ok(
-    dialogue.wordBudget("en", 20) > dialogue.wordBudget("en", 5),
+    dialogue.wordBudget(20) > dialogue.wordBudget(5),
     "A longer clip affords more words",
   );
   assert.ok(
     dialogue.speechBudgetSeconds(5) < 5,
     "Speech never fills the whole clip; the shot needs room to land",
   );
-  const short = dialogue.dialogueFit("Come inside, it is raining.", "en", 4);
+  const short = dialogue.dialogueFit("Come inside, it is raining.", 4);
   assert.equal(short.words, 5);
   assert.equal(short.overBudget, false);
   const long60 = Array.from({ length: 60 }, () => "word").join(" ");
-  assert.equal(dialogue.dialogueFit(long60, "en", 4).overBudget, true);
+  assert.equal(dialogue.dialogueFit(long60, 4).overBudget, true);
   assert.equal(
-    dialogue.dialogueFit(long60, "en", 60).overBudget,
+    dialogue.dialogueFit(long60, 60).overBudget,
     false,
     "The same line fits once the clip is long enough",
   );
@@ -158,12 +169,12 @@ function withConfig(values) {
     ],
     takes: [],
   };
-  const fit = dialogue.sceneSpeechFit(scene, "en", 20);
+  const fit = dialogue.sceneSpeechFit(scene, 20);
   assert.equal(fit.lines, 2);
   assert.ok(fit.estimatedSeconds > 0);
   assert.equal(fit.overBudget, false, "Two short lines fit a 20s clip");
   assert.equal(
-    dialogue.sceneSpeechFit(scene, "en", 2).overBudget,
+    dialogue.sceneSpeechFit(scene, 2).overBudget,
     true,
     "The same exchange does not fit a 2s clip",
   );
@@ -171,7 +182,6 @@ function withConfig(values) {
   assert.equal(
     dialogue.sceneSpeechFit(
       { dialogues: [{ id: "x-narration", character: "Narrator", text: "The city forgot her." }] },
-      "en",
       5,
     ).lines,
     0,

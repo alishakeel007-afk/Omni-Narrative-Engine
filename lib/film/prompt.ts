@@ -1,5 +1,4 @@
 import type {
-  FilmLanguage,
   StudioCharacter,
   StudioDialogue,
   StudioScene,
@@ -48,7 +47,6 @@ function linesFor(scene: StudioScene, ids: string[] | undefined) {
  */
 export function resolveBeats(
   scene: StudioScene,
-  language: FilmLanguage,
   clipSeconds: number,
 ): ResolvedBeat[] {
   const beats = scene.beats?.length
@@ -63,7 +61,7 @@ export function resolveBeats(
     (beat) =>
       Math.max(
         0.6,
-        beat.lines.reduce((total, line) => total + estimateSpokenSeconds(line.text, language), 0),
+        beat.lines.reduce((total, line) => total + estimateSpokenSeconds(line.text), 0),
       ),
   );
   const total = weights.reduce((sum, weight) => sum + weight, 0);
@@ -86,21 +84,17 @@ function castBlock(cast: StudioCharacter[]) {
 function speechLine(
   line: StudioDialogue,
   cast: StudioCharacter[],
-  language: FilmLanguage,
 ) {
   const character = cast.find((item) => item.name === line.character);
   // The descriptor is repeated at every cut on purpose: it is what keeps the
   // same face on the same voice across a cut.
   const detail = character ? ` (${shortDescriptor(character.appearance)})` : "";
-  const tongue = language === "ur" ? " in Urdu" : "";
-  return `${line.character}${detail} says exactly${tongue}: ${JSON.stringify(line.text)}`;
+  return `${line.character}${detail} says exactly: ${JSON.stringify(line.text)}`;
 }
 
 function audioDirection(
-  language: FilmLanguage,
   hasSpeech: boolean,
   multiShot: boolean,
-  suppliedSpeech: boolean,
 ) {
   const continuity = multiShot
     ? " One single mixed soundtrack runs across the whole video: ambience and score continue unbroken through every cut, with no silence, no restart and no level jump at a cut."
@@ -110,20 +104,14 @@ function audioDirection(
     // requested") left an opening the model could take.
     return `\nSound: this video contains NO speech of any kind. No dialogue, no voiceover, no narration, no whispering, singing, chanting, crowd chatter and no off-screen or background voices. Generate only environmental sound and, if it suits the scene, a quiet score. Do not render subtitles or captions.${continuity}`;
   }
-  if (suppliedSpeech) {
-    return `\nSound: the speech track is supplied and must be preserved exactly as given — do not re-speak, re-time, translate, extend or add to it. Match mouth movement to the supplied speech. Add only environmental sound and, if it suits the scene, a quiet score kept well under the voice. Do not add any other voice. Do not render subtitles or captions.${continuity}`;
-  }
   return `\nSound: generate synchronized speech for exactly the lines written above and nothing else — no invented dialogue, no extra speakers, no voiceover and no narration. Keep speech intelligible with environmental sound and any score underneath it. Follow the written delivery, music and sound cues. Do not render subtitles or captions.${continuity}`;
 }
 
 export type FilmPromptInput = {
   state: Pick<StudioState, "world" | "visualStyle" | "characters"> & Partial<Pick<StudioState, "scenes">>;
   scene: StudioScene;
-  language: FilmLanguage;
   /** The length actually being requested, already snapped to the frame grid. */
   clipSeconds: number;
-  /** True on the Urdu path, where speech is sent to the worker as audio. */
-  suppliedSpeech?: boolean;
   /** Extra direction, e.g. defect corrections from a rejected take. */
   instructions?: string;
 };
@@ -131,13 +119,11 @@ export type FilmPromptInput = {
 export function buildFilmPrompt({
   state,
   scene,
-  language,
   clipSeconds,
-  suppliedSpeech = false,
   instructions,
 }: FilmPromptInput) {
   const cast = state.characters.filter((character) => scene.characterIds.includes(character.id));
-  const beats = resolveBeats(scene, language, clipSeconds);
+  const beats = resolveBeats(scene, clipSeconds);
   const multiShot = beats.length > 1;
   const hasSpeech = beats.some((beat) => beat.lines.length > 0);
   const style = (state.visualStyle || state.world || "").trim();
@@ -153,7 +139,7 @@ export function buildFilmPrompt({
       const label = multiShot
         ? `Shot ${index + 1} — ${beat.startSeconds.toFixed(1)}s to ${beat.endSeconds.toFixed(1)}s.`
         : "Action.";
-      const speech = beat.lines.map((line) => speechLine(line, cast, language)).join("\n");
+      const speech = beat.lines.map((line) => speechLine(line, cast)).join("\n");
       return `${label}\n${beat.visualAction}${speech ? `\n${speech}` : "\nNo one speaks during this shot."}`;
     })
     .join("\n\nCUT TO —\n\n");
@@ -166,7 +152,7 @@ export function buildFilmPrompt({
     precedingSceneContext(state, scene),
     direction,
     body,
-    audioDirection(language, hasSpeech, multiShot, suppliedSpeech),
+    audioDirection(hasSpeech, multiShot),
     multiShot
       ? "\nKeep every character's face, hair, outfit and distinctive details identical on both sides of every cut, and keep lighting, location and weather continuous unless a shot above says otherwise."
       : "",

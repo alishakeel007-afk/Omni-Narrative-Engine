@@ -1,0 +1,17 @@
+const assert=require('node:assert/strict');
+const {loadTs}=require('../scripts/test-studio.cjs');
+const {storyboardRequirements,storyboardApprovalCurrent}=loadTs('lib/studio/storyboard-approval.ts');
+const character={id:'c',name:'Ada',appearance:'Dark hair',locked:true,referenceId:'r',references:[{id:'r',label:'Primary'}]};
+const scene={id:'s',title:'Room',description:'Ada enters',characterIds:['c'],dialogues:[],takes:[]};
+const shot={id:'p',sceneId:'s',visualAction:'Ada enters',dialogueIds:[],characterIds:['c'],expectedSeconds:5,camera:'Wide',wardrobe:{},referenceIds:[]};
+const state={premise:'Arrival',world:'Room',characters:[character],scenes:[scene],messages:[]};
+const fingerprint=storyboardRequirements(state,scene,shot).fingerprint;
+const storyboard={id:'image-1',status:'complete',assetId:'asset-1',fingerprint};
+const approval={storyboardId:'image-1',fingerprint};
+const current=()=>storyboardApprovalCurrent({state,scene,shot,storyboard,approval});
+assert.equal(current(),true);
+state.messages.push({text:'unrelated'});assert.equal(current(),true);
+shot.camera='Close-up';assert.equal(current(),false);shot.camera='Wide';
+character.references.push({id:'r2',label:'Side'});assert.equal(current(),false);
+assert.equal(storyboardApprovalCurrent({state,scene,shot,storyboard:{...storyboard,assetId:undefined},approval}),false);
+console.log('PASS: storyboard approval freshness and asset presence.');

@@ -1,6 +1,8 @@
 export type StudioTab = "plan" | "scenes" | "assemble";
 export type StudioMode = "discover" | "develop";
 export type StudioCharacter = {
+  /** Missing on historical characters; a portrait never implies a trained model. */
+  generation?: import("@/lib/film/character-generation").CharacterGeneration;
   id: string;
   name: string;
   appearance: string;
@@ -14,8 +16,13 @@ export type StudioCharacter = {
   origin?: "user";
   motivation?: string;
   relationships?: string;
-  /** Urdu only. English speech is generated natively and is not selectable. */
-  voice?: FilmVoiceProfile;
+  narrativeRole?: string;
+  personality?: string;
+  background?: string;
+  setupDefined?: boolean;
+  /** Optional writer-authored defaults, distinct from the locked identity. */
+  wardrobeDefault?: string;
+  temporaryAppearance?: string;
 };
 export type StudioDialogue = {
   /** Stable identity. Never infer a line from its array position. */
@@ -23,7 +30,7 @@ export type StudioDialogue = {
   character: string;
   text: string;
   audioUrl?: string;
-  /** Set only on the Urdu path, where speech is synthesised before generation. */
+  /** Legacy synthesized audio retained for existing workspace compatibility. */
   audioStoragePath?: string;
   audioFingerprint?: string;
   /** Measured with ffprobe, never estimated. */
@@ -31,6 +38,7 @@ export type StudioDialogue = {
   audioError?: string;
 };
 export type StudioTake = {
+  generationRoute?: import("@/lib/film/character-generation").VideoGenerationRoute;
   id: string;
   providerId: string;
   kind: "image" | "video";
@@ -50,6 +58,7 @@ export type StudioTake = {
   duration?: number;
   /** What this take was ASKED for, kept separate from `duration` above. */
   requestedSeconds?: number;
+  durationSource?: "ffprobe" | "provider";
   requestedFrames?: number;
   identity?: StudioIdentity[];
   continuity?: StudioContinuity;
@@ -72,6 +81,7 @@ export type StudioImageRequest = {
   variation?: number;
 };
 export type StudioIdentity = {
+  generation?: import("@/lib/film/character-generation").CharacterGeneration;
   characterId: string;
   name: string;
   appearance: string;
@@ -112,11 +122,7 @@ export type StudioScene = {
    */
   parentSceneId?: string;
   shotIndex?: number;
-  /**
-   * The single speaking character. Required only on the Urdu lip-sync path,
-   * where one supplied speech track drives one mouth; English generation may
-   * carry several speakers across the beats of one clip.
-   */
+  /** Legacy speaker metadata retained when reading older workspace state. */
   speakerId?: string;
   dialogueIds?: string[];
   /** Requested clip length. Falls back to the project default when unset. */
@@ -127,6 +133,10 @@ export type StudioScene = {
    * video at them afterwards. Empty or absent means one continuous shot.
    */
   beats?: FilmBeat[];
+  /** Editable plans only; scene takes remain scene-level media. */
+  plannedShots?: PlannedShot[];
+  /** Explicit continuity assertions; absent data is not evidence of contradiction. */
+  narrativeEvents?: NarrativeEvent[];
   musicStatus?: "idle" | "generating" | "ready" | "unavailable";
   characterIds: string[];
   dialogues: StudioDialogue[];
@@ -135,6 +145,114 @@ export type StudioScene = {
   selectedVideoId?: string;
   musicUrl?: string;
   outdated?: boolean;
+};
+export type NarrativeEvent = {
+  id: string;
+  entityId: string;
+  entityType: "character" | "object";
+  attribute: string;
+  before?: string;
+  after: string;
+  action?: "establish" | "change" | "use" | "destroy" | "restore" | "transform" | "reveal";
+  dependsOn?: string[];
+  timeContext?: "linear" | "flashback" | "nonlinear" | "dream";
+  intentionalChange?: boolean;
+};
+export type StoryFinding = {
+  id: string;
+  source: "structural" | "semantic";
+  code: string;
+  criterionId?: string;
+  severity: "critical" | "high" | "medium" | "low" | "insufficient";
+  message: string;
+  sceneIds: string[];
+  evidence: string;
+  suggestion: string;
+};
+export type StoryCriterionRating = {
+  id: string;
+  rating: number;
+  explanation: string;
+  weaknesses: string[];
+};
+export type StoryCorrection = {
+  id: string;
+  sourceFindingIds: string[];
+  sourceCodes: string[];
+  category: "object-continuity" | "character-continuity" | "motivation" | "transition" | "relevance" | "plot-requirement" | "dialogue-duration" | "other";
+  issue: string;
+  evidence: string;
+  sceneIds: string[];
+  dependentSceneIds: string[];
+  proposedCorrection: string;
+  constraints: string[];
+};
+export type StorySceneSnapshot = {
+  id: string;
+  title: string;
+  visualAction: string;
+  description: string;
+  requestedSeconds?: number;
+  direction?: SceneDirection;
+  characterIds: string[];
+  dialogues: { id: string; character: string; text: string }[];
+  narrativeEvents: NarrativeEvent[];
+  plannedShots?: { id: string; expectedSeconds: number; dialogueIds: string[] }[];
+};
+export type StorySnapshot = {
+  title: string;
+  premise: string;
+  world: string;
+  roughIdea: string;
+  clipSeconds?: number;
+  originalRequirements: {
+    sourceScript: string;
+    storyPlan: StoryPlan | Record<string, never>;
+    creativeBrief: CreativeBrief | Record<string, never>;
+  };
+  derivedStoryContext: StudioState["derivedStoryContext"] | null;
+  characters: { id: string; name: string; appearance: string; motivation: string; relationships: string }[];
+  scenes: StorySceneSnapshot[];
+};
+export type StoryQualityRecord = {
+  id: string;
+  evaluationType: "validation" | "hybrid";
+  fingerprint: string;
+  requirementsFingerprint: string;
+  createdAt: string;
+  sourceRevision: number;
+  status: "processing" | "running" | "requesting" | "complete" | "unavailable" | "failed";
+  structural: StoryFinding[];
+  semantic?: {
+    status: "processing" | "running" | "requesting" | "complete" | "partial" | "not-requested" | "unavailable" | "rate-limited" | "failed";
+    model?: string;
+    criteria: StoryCriterionRating[];
+    findings: StoryFinding[];
+    score?: number;
+    error?: string;
+  };
+  recommendations: StoryCorrection[];
+  storySnapshot?: StorySnapshot;
+  error?: string;
+  durationMs?: number;
+  requestCount: number;
+  policyVersion: string;
+  rubricVersion: string;
+  reviewThreshold: number;
+};
+export type StoryShotChange = { sceneId: string; shotId: string; before: PlannedShot; after: PlannedShot };
+export type StoryRevision = {
+  kind?: "shot-sync";
+  shotChanges?: StoryShotChange[];
+  id: string;
+  createdAt: string;
+  evaluationId: string;
+  findingIds: string[];
+  sceneIds: string[];
+  original: StorySnapshot;
+  revised: StorySnapshot;
+  before: StorySceneSnapshot[];
+  after: StorySceneSnapshot[];
 };
 export type StudioPlan = {
   title: string;
@@ -160,6 +278,8 @@ export type StudioMessage = {
   image?: StudioTake;
   imageError?: string;
   portraitCharacterId?: string;
+  /** New portrait requests require a validated, permanently stored image before review. */
+  portraitStorageRequired?: boolean;
   editProposal?: { sceneId: string; changes: Partial<StudioEdit> }[];
   approved?: boolean;
   createdAt: string;
@@ -210,10 +330,12 @@ export type StudioRenderClip = {
   voice_volume: number;
   music_volume: number;
 };
+/** "ur" is read-only compatibility for existing workspaces; new writes use English. */
 export type FilmLanguage = "en" | "ur";
 export type FilmStep = "setup" | "script" | "generate" | "edit";
 export type FilmAssist = "guided" | "custom";
 export type CreativeBrief = {
+  setting?: string;
   audience?: string;
   purpose?: string;
   tone?: string;
@@ -225,6 +347,7 @@ export const MAX_STORY_CHARACTERS = 12;
 export type StoryPlan = {
   sceneCount?: number;
   characterCount?: number;
+  targetSeconds?: number;
 };
 export type SceneDirection = {
   location?: string;
@@ -245,6 +368,7 @@ export type SceneDirection = {
 };
 /** Only sizes the worker actually supports are offered. */
 export type FilmFormat = "landscape";
+export type FilmVisualBible = { version: 1; medium: string; artisticTreatment: string; colorPalette: string; lighting: string; environment: string; characterGuidance: string; wardrobeGuidance: string };
 
 /**
  * One cut inside a single generated video.
@@ -258,13 +382,82 @@ export type FilmBeat = {
   visualAction: string;
   /** Lines spoken during this beat, by stable dialogue id. */
   dialogueIds?: string[];
+  durationSeconds?: number;
+  durationRationale?: string;
+  startingFrame?: string;
+  camera?: string;
+  framing?: string;
+  movement?: string;
+  composition?: string;
+  continuity?: string;
+  purpose?: string;
+  visibleCharacterIds?: string[];
 };
 
-/** Urdu only: English speech is generated natively and is not selectable. */
-export type FilmVoiceProfile = {
-  archetype: string;
-  gender: string;
-  label: string;
+/** A generated storyboard version, separate from legacy scene takes. */
+export type ShotStoryboard = {
+  id: string; sceneId: string; shotId: string; status: "complete"; assetId: string; assetUrl?: string;
+  fingerprint: string; prompt: string; referenceIds: string[]; identityRevisions: { characterId: string; key: string }[];
+  recipeVersion: string; createdAt: string; approvedAt?: string; approvedFingerprint?: string;
+  correction?: ShotCorrectionProvenance;
+};
+
+export type ShotCorrectionProvenance = { originalTakeId: string; evaluationId: string; characterId: string; identityInstruction?: string; wardrobeInstruction?: string; route: "storyboard" | "video"; requestId: string };
+
+/** Independent shot media; never a legacy scene take or an implicit timeline edit. */
+export type ShotVideoTake = {
+  generationRoute?: import("@/lib/film/character-generation").VideoGenerationRoute;
+  id: string; sceneId: string; shotId: string; storyboardId: string; assetId: string; assetUrl: string;
+  status: "complete"; fingerprint: string; prompt: string; startingImageAssetId: string;
+  identityRevisions: { characterId: string; key: string }[]; wardrobe: Record<string, string>;
+  recipeVersion: string; provider: "modal-ltx"; duration?: number; durationSource?: "ffprobe" | "provider"; intendedSeconds?: number; providerSeconds?: number; requestedFrames?: number; requestedFps?: number; requiresTrimReview?: boolean; createdAt: string; stale?: boolean;
+  expectedIdentities?: StudioIdentity[];
+  correction?: ShotCorrectionProvenance;
+  /** Derived on workspace load; not a persisted source of truth. */
+  requirementsCurrent?: boolean;
+};
+
+export type ShotEvaluation = {
+  id: string; takeId: string; sceneId: string; shotId: string; cacheKey: string;
+  status: "processing" | "complete" | "failed"; createdAt: string; completedAt?: string; durationMs?: number;
+  videoAssetId: string; requirementsFingerprint: string; policyVersion: string; modelVersion: string; preprocessingVersion: string;
+  /** Policy applied when this result was produced; older results keep their version. */
+  policy?: { version: string; faceAcceptance: number; wardrobeAcceptance: number; correctionSuggestion: number; maxAutomaticCreativeRegenerations: number; maxSampledFrames: number };
+  expectedIdentities: StudioIdentity[]; wardrobe: Record<string, string>;
+  provenanceComplete: boolean;
+  evidence: { id: string; url: string; timeMs: number }[];
+  results: { characterId: string; face: { status: string; reason: string; score?: number; durationMs?: number; evidence?: { assetId: string; usable: boolean; reason?: string }[]; error?: { code: string; message: string; retryable: boolean } | null; rawInference?: { executionStatus: string; score: { raw: number; semantics: string; range: [number, number]; direction: string; calibrated: boolean } | null; frames: { assetId: string; usable: boolean; subjectCount: number | null; targetAssociated: boolean; score?: number }[]; modelVersion: string; preprocessingVersion: string; durationMs?: number } }; clothing: { status: string; reason: string; score?: number } }[];
+  error?: { code: string; message: string };
+};
+
+/** A planned independent shot, not an independently generated take. */
+export type PlannedShot = {
+  /** Versioned requirements snapshot at the last explicit plan save. */
+  requirementsRevision?: string;
+  promptRecipe?: "film-bible-2" | "film-bible-3" | "film-bible-4" | "film-bible-5" | "film-bible-6";
+  startingFrame?: string;
+  locationOverride?: string;
+  castReview?: boolean;
+  narrativeReview?: boolean;
+  id: string;
+  sceneId: string;
+  visualAction: string;
+  dialogueIds: string[];
+  characterIds: string[];
+  expectedSeconds: number;
+  recommendedSeconds?: number;
+  durationRationale?: string;
+  camera: string;
+  wardrobe: Record<string, string>;
+  /** Stop inheriting an earlier outfit for these characters. */
+  wardrobeResetIds?: string[];
+  referenceIds: string[];
+  purpose?: string;
+  shotType?: string;
+  framing?: string;
+  movement?: string;
+  composition?: string;
+  continuity?: string;
 };
 
 /**
@@ -278,9 +471,12 @@ export type TimelineClip = {
   /** Unique per instance, not per scene. */
   id: string;
   sceneId: string;
+  /** Present only for an independently generated shot source. */
+  shotId?: string;
   sourceTakeId: string;
   sourceIn: number;
   sourceOut: number;
+  trimReview?: string;
   /** The clip's baked mixed soundtrack. Not a dialogue-only control. */
   clipVolume: number;
   /** Reserved for a later version's separate English voice track. */
@@ -300,6 +496,24 @@ export const MAX_EDIT_HISTORY = 30;
 export const MIN_CLIP_SECONDS = 0.5;
 
 export type StudioState = {
+  storyQuality?: StoryQualityRecord[];
+  storyRevisions?: StoryRevision[];
+  pendingStoryRevision?: { baseRevision: number; revision: StoryRevision; authorizedSceneIds: string[] };
+  activeStoryRefinement?: {
+    id: string;
+    evaluationId: string;
+    baseRevision: number;
+    createdAt: string;
+    correctionIds: string[];
+    sceneIds: string[];
+  };
+  shotVideoTakes?: ShotVideoTake[];
+  shotEvaluations?: ShotEvaluation[];
+  selectedShotVideos?: Record<string, string>;
+  storyboards?: ShotStoryboard[];
+  selectedStoryboards?: Record<string, string>;
+  /** AI-derived suggestions; authored sourceScript and scene fields remain authoritative. */
+  derivedStoryContext?: { relationships: string[]; motivations: string[]; progression: string[]; locations: string[]; props: string[]; wardrobe: string[]; continuity: string[] };
   /** 1 is the conversational studio's shape; 2 adds the four-step workflow. */
   version: 1 | 2;
   revision: number;
@@ -309,7 +523,11 @@ export type StudioState = {
   assist?: FilmAssist;
   format?: FilmFormat;
   visualStyle?: string;
+  visualBible?: FilmVisualBible;
+  visualBibleSource?: "setup" | "manual";
   sourceScript?: string;
+  /** Retains a previously authored script when the writer switches to an idea. */
+  storyInputMode?: "idea" | "script";
   /** Writer's rough starting idea, kept when a generated script refines the premise. */
   roughIdea?: string;
   creativeBrief?: CreativeBrief;
@@ -380,6 +598,12 @@ export type SceneThread = {
 export type SceneJob = {
   id: string;
   sceneId: string;
+  storyboardShotId?: string | null;
+  shotVideoShotId?: string | null;
+  correctionRequest?: boolean;
+  hasProviderTake?: boolean;
+  hasRetainedOutput?: boolean;
+  hasInvalidProviderTake?: boolean;
   threadId: string;
   kind: "chat" | "image" | "video";
   status: string;
@@ -400,6 +624,7 @@ export type SceneJob = {
 export const EMPTY_STUDIO: StudioState = {
   version: 1,
   revision: 0,
+  language: "en",
   title: "Untitled story",
   premise: "",
   world: "",
@@ -513,7 +738,8 @@ export function normalizeStudioState(raw: unknown): StudioState {
     edits: source.edits || {},
   };
 
-  state.language = state.language ?? "en";
+  // Keep the retired value only so historical projects remain readable.
+  state.language = state.language === "ur" ? "ur" : "en";
   state.assist = state.assist ?? "guided";
   state.format = state.format ?? "landscape";
 

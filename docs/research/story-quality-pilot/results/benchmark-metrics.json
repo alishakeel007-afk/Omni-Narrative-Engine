@@ -1,0 +1,248 @@
+{
+  "benchmarkId": "story-quality-deterministic-v1",
+  "evidenceScope": "Controlled synthetic benchmark using the actual exported deterministic validator.",
+  "notAClaim": "These metrics are not real-world story-quality accuracy.",
+  "positiveClass": "The benchmark label is positive when at least one explicitly expected actionable structural issue is present. Insufficient-evidence cases are reported separately and count as non-actionable labels in binary metrics.",
+  "metricDenominator": "Insufficient-evidence cases are excluded from binary TP/TN/FP/FN calculations and reported separately. They remain in the benchmark dataset and case-level results.",
+  "datasetSize": 40,
+  "binaryMetricCaseCount": 38,
+  "insufficientCaseCount": 2,
+  "metrics": {
+    "tp": 23,
+    "tn": 15,
+    "fp": 0,
+    "fn": 0,
+    "accuracy": 1,
+    "precision": 1,
+    "recall": 1,
+    "f1": 1,
+    "specificity": 1
+  },
+  "confusionMatrix": {
+    "actualPositive": {
+      "predictedPositive": 23,
+      "predictedNegative": 0
+    },
+    "actualNegative": {
+      "predictedPositive": 0,
+      "predictedNegative": 15
+    }
+  },
+  "latency": {
+    "meanMs": 0.18580000000000005,
+    "medianMs": 0.068,
+    "p95Ms": 0.328,
+    "maxMs": 3.251
+  },
+  "byCategory": {
+    "object-continuity": {
+      "caseCount": 1,
+      "insufficientCount": 0,
+      "metrics": {
+        "tp": 1,
+        "tn": 0,
+        "fp": 0,
+        "fn": 0,
+        "accuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1,
+        "specificity": 0
+      },
+      "falsePositives": [],
+      "falseNegatives": []
+    },
+    "none": {
+      "caseCount": 15,
+      "insufficientCount": 0,
+      "metrics": {
+        "tp": 0,
+        "tn": 15,
+        "fp": 0,
+        "fn": 0,
+        "accuracy": 1,
+        "precision": 0,
+        "recall": 0,
+        "f1": 0,
+        "specificity": 1
+      },
+      "falsePositives": [],
+      "falseNegatives": []
+    },
+    "character-continuity": {
+      "caseCount": 1,
+      "insufficientCount": 0,
+      "metrics": {
+        "tp": 1,
+        "tn": 0,
+        "fp": 0,
+        "fn": 0,
+        "accuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1,
+        "specificity": 0
+      },
+      "falsePositives": [],
+      "falseNegatives": []
+    },
+    "invalid-character": {
+      "caseCount": 5,
+      "insufficientCount": 0,
+      "metrics": {
+        "tp": 5,
+        "tn": 0,
+        "fp": 0,
+        "fn": 0,
+        "accuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1,
+        "specificity": 0
+      },
+      "falsePositives": [],
+      "falseNegatives": []
+    },
+    "missing-structured": {
+      "caseCount": 6,
+      "insufficientCount": 0,
+      "metrics": {
+        "tp": 6,
+        "tn": 0,
+        "fp": 0,
+        "fn": 0,
+        "accuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1,
+        "specificity": 0
+      },
+      "falsePositives": [],
+      "falseNegatives": []
+    },
+    "duplicate-identifier": {
+      "caseCount": 3,
+      "insufficientCount": 0,
+      "metrics": {
+        "tp": 3,
+        "tn": 0,
+        "fp": 0,
+        "fn": 0,
+        "accuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1,
+        "specificity": 0
+      },
+      "falsePositives": [],
+      "falseNegatives": []
+    },
+    "invalid-dependency": {
+      "caseCount": 3,
+      "insufficientCount": 0,
+      "metrics": {
+        "tp": 3,
+        "tn": 0,
+        "fp": 0,
+        "fn": 0,
+        "accuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1,
+        "specificity": 0
+      },
+      "falsePositives": [],
+      "falseNegatives": []
+    },
+    "requirement": {
+      "caseCount": 2,
+      "insufficientCount": 0,
+      "metrics": {
+        "tp": 2,
+        "tn": 0,
+        "fp": 0,
+        "fn": 0,
+        "accuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1,
+        "specificity": 0
+      },
+      "falsePositives": [],
+      "falseNegatives": []
+    },
+    "dialogue": {
+      "caseCount": 1,
+      "insufficientCount": 0,
+      "metrics": {
+        "tp": 1,
+        "tn": 0,
+        "fp": 0,
+        "fn": 0,
+        "accuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1,
+        "specificity": 0
+      },
+      "falsePositives": [],
+      "falseNegatives": []
+    },
+    "dialogue-duration": {
+      "caseCount": 1,
+      "insufficientCount": 0,
+      "metrics": {
+        "tp": 1,
+        "tn": 0,
+        "fp": 0,
+        "fn": 0,
+        "accuracy": 1,
+        "precision": 1,
+        "recall": 1,
+        "f1": 1,
+        "specificity": 0
+      },
+      "falsePositives": [],
+      "falseNegatives": []
+    },
+    "insufficient-evidence": {
+      "caseCount": 2,
+      "insufficientCount": 2,
+      "metrics": {
+        "tp": 0,
+        "tn": 0,
+        "fp": 0,
+        "fn": 0,
+        "accuracy": 0,
+        "precision": 0,
+        "recall": 0,
+        "f1": 0,
+        "specificity": 0
+      },
+      "falsePositives": [],
+      "falseNegatives": []
+    }
+  },
+  "falsePositiveExamples": [],
+  "falseNegativeExamples": [],
+  "insufficientEvidenceExamples": [
+    {
+      "id": "sqb-033",
+      "narrative": "Ambiguous object state with no before or explicit dependencies.",
+      "actualIssueCodes": [
+        "object.state.insufficient-evidence"
+      ],
+      "insufficientIssueCodes": [
+        "object.state.insufficient-evidence"
+      ],
+      "explanation": "There is not enough evidence to call a contradiction."
+    },
+    {
+      "id": "sqb-034",
+      "narrative": "Ambiguous character health after a generic fall.",
+      "actualIssueCodes": [],
+      "insufficientIssueCodes": [],
+      "explanation": "The fall and later movement do not establish a contradicted state."
+    }
+  ]
+}

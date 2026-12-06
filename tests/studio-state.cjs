@@ -49,7 +49,8 @@ function legacyProject() {
 
 (async () => {
   const studio = loadTs("types/studio.ts");
-  const { normalizeStudioState, isNarratorDialogue, spokenDialogue } = studio;
+  const { EMPTY_STUDIO, normalizeStudioState, isNarratorDialogue, spokenDialogue } = studio;
+  assert.equal(EMPTY_STUDIO.language, "en", "New projects default to English");
 
   // --- v1 -> v2 migration -------------------------------------------------
   const state = normalizeStudioState(legacyProject());
@@ -77,6 +78,13 @@ function legacyProject() {
   assert.deepEqual(state.timeline, ["scene-a", "scene-b"]);
   assert.ok(state.edits["scene-a"]);
   assert.deepEqual(state.history, { past: [], future: [] });
+
+  const legacyUrdu = normalizeStudioState({ ...legacyProject(), language: "ur" });
+  assert.equal(legacyUrdu.language, "ur", "Historical language data remains readable");
+  assert.equal(legacyUrdu.scenes[0].takes[0].url, legacyProject().scenes[0].takes[0].url);
+  assert.deepEqual(legacyUrdu.timeline, legacyProject().timeline);
+  const invalidLanguage = normalizeStudioState({ ...legacyProject(), language: "fr" });
+  assert.equal(invalidLanguage.language, "en", "Unknown stored values normalize safely");
 
   // --- dialogue identity --------------------------------------------------
   const lines = state.scenes[0].dialogues;

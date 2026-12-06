@@ -37,12 +37,6 @@ const emotionTerms: Record<Exclude<DialogueEmotion, "neutral">, readonly string[
   sarcasm: ["sarcastic", "dry", "ironic", "mocking", "wry"],
 };
 
-const urduEmotionTerms: Record<Exclude<DialogueEmotion, "neutral">, readonly string[]> = {
-  sadness: ["اداس", "غمگین", "دکھی"], anger: ["غصہ", "غصے", "برہم"], fear: ["خوف", "ڈرا", "خوفزدہ"],
-  happiness: ["خوش", "پرجوش", "مسرت"], affection: ["محبت", "پیار", "شفقت"], suspense: ["تناؤ", "پراسرار", "بے چینی"],
-  urgency: ["فوراً", "جلدی", "فوری"], calmness: ["پرسکون", "اطمینان", "آہستہ"], confusion: ["الجھن", "حیران", "پریشان"], sarcasm: ["طنز", "تمسخر"],
-};
-
 const priority: Array<Exclude<DialogueEmotion, "neutral">> = [
   "urgency", "anger", "fear", "suspense", "sadness", "affection",
   "happiness", "confusion", "sarcasm", "calmness",
@@ -69,11 +63,6 @@ function findEmotion(text: string): DialogueEmotion | null {
   if (!text) return null;
   for (const emotion of priority) {
     if (emotionTerms[emotion].some((term) => containsUnnegatedTerm(text, term))) return emotion;
-  }
-  if (/[\u0600-\u06FF]/.test(text)) {
-    for (const emotion of priority) {
-      if (urduEmotionTerms[emotion].some((term) => text.includes(term))) return emotion;
-    }
   }
   return null;
 }
@@ -133,30 +122,4 @@ export function formatDeepgramEmotionInformedText(text: string, emotion: Dialogu
   if (emotion === "suspense" || emotion === "fear" || emotion === "sadness" || emotion === "confusion") return `${trimmed}...`;
   if (emotion === "urgency" || emotion === "anger" || emotion === "happiness") return `${trimmed}!`;
   return `${trimmed}.`;
-}
-
-/**
- * Only tags documented for Eleven v3 and safe as a prefix. Undefined means
- * preserve text verbatim because a suitable conservative tag is unavailable.
- */
-const ELEVEN_V3_TAGS: Partial<Record<DialogueEmotion, string>> = {
-  sadness: "[sighs]",
-  fear: "[whispers]",
-  suspense: "[whispers]",
-  anger: "[shouts]",
-  happiness: "[laughs]",
-  sarcasm: "[mischievously]",
-};
-
-export function elevenLabsTagForEmotion(emotion: DialogueEmotion): string | undefined {
-  return ELEVEN_V3_TAGS[emotion];
-}
-
-/** Tags are supplied separately and never stored with the original dialogue text. */
-export function formatElevenLabsEmotionInformedText(text: string, emotion: DialogueEmotion): string {
-  // User-authored brackets must not become arbitrary Eleven v3 instructions.
-  // Parentheses retain the visible wording without transmitting an audio tag.
-  const trimmed = text.trim().replace(/\[([^\]\r\n]{1,80})\]/g, "($1)");
-  const tag = elevenLabsTagForEmotion(emotion);
-  return tag && trimmed ? `${tag} ${trimmed}` : trimmed;
 }

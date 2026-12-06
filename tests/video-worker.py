@@ -148,7 +148,7 @@ class WorkerContracts(unittest.TestCase):
     @unittest.skipUnless(HAS_FFPROBE, "ffmpeg/ffprobe not installed")
     def test_mono_speech_is_converted_to_stereo(self):
         # Regression: the audio VAE's first conv needs two channels. Mono input
-        # (what ElevenLabs returns) previously failed inside the pipeline only
+        # commonly returned mono MP3 audio previously failed inside the pipeline only
         # after the model had loaded, wasting the whole GPU start.
         import tempfile
         with tempfile.TemporaryDirectory() as directory:

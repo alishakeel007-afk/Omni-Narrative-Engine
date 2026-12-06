@@ -1,0 +1,36 @@
+{
+  "experimentId": "story-quality-live-pilot-v1",
+  "liveExecutionDefault": false,
+  "prompts": [
+    {
+      "id": "live-001",
+      "genre": "science-fiction",
+      "prompt": "A night-shift radio operator receives a distress call from a moon colony after its clock stops.",
+      "requirements": {"sceneCount":3,"characterCount":2,"ending":"Resolve the rescue decision","constraints":["The clock failure needs a visible cause","Keep the rescue choice grounded"]}
+    },
+    {
+      "id": "live-002",
+      "genre": "mystery",
+      "prompt": "A museum conservator discovers that a painting's new shadow reveals who moved it.",
+      "requirements": {"sceneCount":3,"characterCount":2,"ending":"Reveal the clue before identifying the culprit","constraints":["Do not identify the culprit by unsupported confession"]}
+    },
+    {
+      "id": "live-003",
+      "genre": "contemporary-drama",
+      "prompt": "Two siblings decide whether to keep their late parent's neighborhood repair shop open.",
+      "requirements": {"sceneCount":3,"characterCount":2,"ending":"Make the resolution follow from a shared choice","constraints":["Give both siblings credible reasons"]}
+    },
+    {
+      "id": "live-004",
+      "genre": "fantasy",
+      "prompt": "A mapmaker borrows a village's shadows to chart a safe path through fog.",
+      "requirements": {"sceneCount":3,"characterCount":2,"ending":"Complete the map and restore the shadows","constraints":["State the shadow rule before use","Show the cost of borrowing"]}
+    },
+    {
+      "id": "live-005",
+      "genre": "non-linear-thriller",
+      "prompt": "At midnight, a greenhouse caretaker learns that irrigation water is running from a shut-off line.",
+      "requirements": {"sceneCount":3,"characterCount":2,"ending":"Leave a credible unresolved final threat","constraints":["Use observable sound and actions","Permit a nonlinear flashback if explicitly marked"]}
+    }
+  ]
+}

@@ -25,6 +25,7 @@ class StudioError extends Error {
     },
     "./store": { StudioError },
     "@/lib/supabase-storage": {
+      assertGeneratedMediaStorage: async () => ({ fileSizeLimit: 50 * 1024 * 1024 }),
       uploadToSupabaseStorage: async (input) => {
         uploads.push(input);
         return {
@@ -34,6 +35,7 @@ class StudioError extends Error {
       },
     },
     fetch: async (url, options = {}) => {
+      if (url.endsWith("/health")) return Response.json(require("./fixtures/ltx-generation-health.cjs"));
       calls.push({ url, options });
       if (url.endsWith("/file"))
         return new Response(Buffer.from("0000ftypisom"));
@@ -89,53 +91,10 @@ class StudioError extends Error {
     "https://demo.supabase.co/storage/v1/object/sign/generated-videos/clip.mp4?token=temporary",
   );
 
-  // Audio-conditioned generation stays off until the worker is deployed with
-  // its audio weights, so an unconfigured deployment cannot be billed for it.
-  assert.equal(ltx.audioVideoEnabled(), false);
-  await assert.rejects(
-    () =>
-      ltx.startLtxAudioVideo({
-        prompt: "Ayesha speaks to camera.",
-        audioUrl:
-          "https://demo.supabase.co/storage/v1/object/public/generated-audio/line.mp3",
-        identity: [],
-        continuityKey: "one",
-        requestId: randomUUID(),
-      }),
-    /STUDIO_LTX_AUDIO_PIPELINE/,
-  );
-  env.STUDIO_LTX_AUDIO_PIPELINE = "a2vid";
-  assert.ok(ltx.audioVideoEnabled());
-  const spokenRequestId = randomUUID();
-  const spoken = await ltx.startLtxAudioVideo({
-    prompt: "Ayesha speaks one line to camera.",
-    audioUrl:
-      "https://demo.supabase.co/storage/v1/object/public/generated-audio/line.mp3",
-    imageUrl:
-      "https://demo.supabase.co/storage/v1/object/public/generated-images/portrait.png",
-    identity: [],
-    continuityKey: "one",
-    requestId: spokenRequestId,
-  });
-  assert.equal(spoken.provider, "modal-ltx");
-  assert.equal(spoken.nativeAudio, true);
-  const spokenBody = JSON.parse(
-    calls.filter((call) => call.url.endsWith("/jobs")).at(-1).options.body,
-  );
-  // The worker reads the speech from a signed URL, never a public one.
-  assert.match(spokenBody.audio_url, /\/object\/sign\/.*token=temporary$/);
-  // Length comes from the measured speech, so no frame count is sent.
-  assert.equal("num_frames" in spokenBody, false);
-  assert.equal(spokenBody.request_id, spokenRequestId);
-  assert.equal(
-    spokenBody.image_base64,
-    Buffer.from("image-bytes").toString("base64"),
-  );
-  // Audio-conditioned requests must never reach the unconfigured backend.
-  env.STUDIO_VIDEO_BACKEND = "magic-hour";
-  assert.equal(ltx.audioVideoEnabled(), false);
-  env.STUDIO_VIDEO_BACKEND = "modal-ltx";
-  delete env.STUDIO_LTX_AUDIO_PIPELINE;
+  const nativeBody = JSON.parse(submission.options.body);
+  assert.equal(nativeBody.num_frames, 121, "Standard English video uses the validated frame-count contract");
+  assert.equal("audio_url" in nativeBody, false, "Native English audio does not use a supplied speech upload");
+  assert.equal(take.nativeAudio, true, "Standard LTX video keeps native audio enabled");
   const { EMPTY_STUDIO, normalizeStudioState, sceneEdit } = loadTs("types/studio.ts");
   let state = structuredClone(EMPTY_STUDIO);
   state.title = "Validation film";
@@ -175,7 +134,6 @@ class StudioError extends Error {
   const media = loadTs("lib/studio/media.ts", {
     "./ltx": {
       nativeVideoEnabled: () => true,
-      audioVideoEnabled: () => false,
       startLtxVideo: async (input) => {
         nativeInput = input;
         return input;

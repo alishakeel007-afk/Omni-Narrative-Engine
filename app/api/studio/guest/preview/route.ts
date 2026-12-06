@@ -24,7 +24,7 @@ const schema = z.object({
   idea: z.string().trim().min(10).max(5000),
   sourceScript: z.string().max(24000).optional(),
   assist: z.enum(["guided", "custom"]),
-  language: z.enum(["en", "ur"]),
+  language: z.literal("en"),
   visualStyle: z.string().trim().max(300).optional(),
   clipSeconds: z.number().positive().max(60).optional(),
   requestId: z.string().uuid(),
@@ -89,9 +89,7 @@ export async function POST(request: NextRequest) {
     );
   try {
     const input = schema.parse(await request.json());
-    // Writing a draft is allowed in any language; only GENERATION is gated. A
-    // visitor choosing Urdu still gets their script, and is told plainly that
-    // video for it is coming.
+    // The guest preview is production work, so it only accepts English input.
     const blocked = generationBlockedReason(input.language);
     const lengthProblem = clipLengthProblem(input.clipSeconds);
     if (lengthProblem) throw new StudioError(lengthProblem);

@@ -7,7 +7,8 @@ import type {
   StudioTake,
 } from "@/types/studio";
 import { uploadTtsAudioToStorage } from "@/lib/audio/tts-storage";
-import { uploadToSupabaseStorage } from "@/lib/supabase-storage";
+import { assertGeneratedMediaStorage, uploadToSupabaseStorage } from "@/lib/supabase-storage";
+import { fitMp4ToStorage } from "./video-storage";
 import {
   boundImagePrompt,
   characterReferences,
@@ -18,8 +19,13 @@ import {
 import { startQwenImage } from "./qwen";
 import { startCloudflareImage } from "./cloudflare";
 import { imageBackend } from "./image-backend";
-import { audioVideoEnabled, nativeVideoEnabled, startLtxVideo } from "./ltx";
-import { generationBlockedReason } from "@/lib/film/language";
+import { validatePortraitImage } from "./portrait-image";
+import { nativeVideoEnabled, readBounded, startLtxVideo } from "./ltx";
+import { resolveVideoGeneration } from "@/lib/film/character-generation";
+import {
+  generationBlockedReason,
+  unsupportedProductionTextProblem,
+} from "@/lib/film/language";
 import { clipLengthProblem, clipSeconds as resolveClipSeconds } from "@/lib/film/duration";
 import { buildFilmPrompt } from "@/lib/film/prompt";
 import { clipProblem } from "@/lib/film/shots";
@@ -76,9 +82,12 @@ export async function startChatImage(
   draftId: string,
   request: StudioImageRequest,
   name = "Director image",
+  recovery?: { jobId: string },
 ): Promise<StudioTake> {
+  const textProblem = unsupportedProductionTextProblem([request.prompt]);
+  if (textProblem) throw new StudioError(textProblem, 422);
   const backend = imageBackend();
-  if (backend.cloudflare) return startCloudflareImage(draftId, request);
+  if (backend.cloudflare) return startCloudflareImage(draftId, request, recovery);
   if (backend.selfHosted && request.referenceIds.length)
     return startQwenImage(draftId, request);
   const ids = [...new Set(request.referenceIds)];
@@ -135,9 +144,9 @@ export async function startMedia(
   direct: boolean,
   options: { instructions?: string; parentReferenceId?: string; requestId?: string } = {},
 ): Promise<StudioTake> {
+  const unavailable = generationBlockedReason(state.language);
+  if (unavailable) throw new StudioError(unavailable, 503);
   if (kind === "video") {
-    const unavailable = generationBlockedReason(state.language);
-    if (unavailable) throw new StudioError(unavailable, 503);
     const lengthProblem = clipLengthProblem(state.scenes.find(item => item.id === sceneId)?.requestedSeconds ?? state.clipSeconds);
     if (lengthProblem) throw new StudioError(lengthProblem);
     if (!nativeVideoEnabled() && (state.scenes.find(item => item.id === sceneId)?.requestedSeconds ?? state.clipSeconds ?? 5) > 5.05)
@@ -228,17 +237,10 @@ export async function startMedia(
       // One source video, however many internal cuts it carries. The prompt is
       // chronological prose with explicit cut markers, and the length asked for
       // is whatever this deployment is configured and validated for.
-      const language = state.language ?? "en";
-      // Urdu speech has to be synthesised and sent to the audio-conditioned
-      // pipeline. Submitting Urdu text to the native-audio path would produce a
-      // clip whose speech is not the authored line, so it is refused outright
-      // rather than generated and left for the user to discover.
-      // One wording, from lib/film/language.ts, so the interface, the queue and
-      // this last line of defence all say the same thing.
-      const unavailable = generationBlockedReason(language);
+      const unavailable = generationBlockedReason(state.language);
       if (unavailable) throw new StudioError(unavailable, 503);
       const seconds = resolveClipSeconds(scene.requestedSeconds ?? state.clipSeconds);
-      const problem = clipProblem({ scene, language, clipSeconds: seconds });
+      const problem = clipProblem({ scene, clipSeconds: seconds });
       if (problem) throw new StudioError(problem);
       const direction = [
         corrections
@@ -248,14 +250,17 @@ export async function startMedia(
       ]
         .filter(Boolean)
         .join("\n");
+      const filmPrompt = buildFilmPrompt({
+        state,
+        scene,
+        clipSeconds: seconds,
+        instructions: direction || undefined,
+      });
+      const textProblem = unsupportedProductionTextProblem([filmPrompt]);
+      if (textProblem) throw new StudioError(textProblem, 422);
       return startLtxVideo({
-        prompt: buildFilmPrompt({
-          state,
-          scene,
-          language,
-          clipSeconds: seconds,
-          instructions: direction || undefined,
-        }),
+        generationRoute: resolveVideoGeneration(state.characters, scene.characterIds),
+        prompt: filmPrompt,
         imageUrl: !direct ? image?.url : undefined,
         identity,
         continuityKey,
@@ -334,6 +339,7 @@ export async function archiveTake(
   projectId: string,
   sceneId: string,
   take: StudioTake,
+  options?: { validatePortrait?: boolean },
 ) {
   if (!take.url) return;
   const url = new URL(take.url);
@@ -345,12 +351,13 @@ export async function archiveTake(
   });
   if (!response.ok)
     throw new StudioError("Could not download the completed take.");
-  const bytes = await response.arrayBuffer();
-  if (bytes.byteLength > 50 * 1024 * 1024)
-    throw new StudioError("The take is too large to archive automatically.");
   const isVideo = take.kind === "video";
+  const bytes = await readBounded(response, (isVideo ? 100 : 50) * 1024 * 1024);
+  const portraitFormat = !isVideo && options?.validatePortrait ? await validatePortraitImage(bytes) : undefined;
+  const storage = isVideo ? await assertGeneratedMediaStorage("video").catch(() => { throw new StudioError("The completed video could not be archived because storage could not be verified. Retry the saved job; do not start another generation.", 503); }) : undefined;
+  const output = storage ? await fitMp4ToStorage(bytes, storage.fileSizeLimit!) : bytes;
   const contentType =
-    response.headers.get("content-type") ||
+    (portraitFormat ? `image/${portraitFormat}` : response.headers.get("content-type")) ||
     (isVideo ? "video/mp4" : "image/png");
   const extension = isVideo
     ? "mp4"
@@ -364,7 +371,7 @@ export async function archiveTake(
       ? process.env.SUPABASE_VIDEO_BUCKET || "generated-videos"
       : process.env.SUPABASE_IMAGE_BUCKET || "generated-images",
     path: `studio/${projectId}/${sceneId}/${take.id}.${extension}`,
-    body: bytes,
+    body: new Uint8Array(output),
     contentType,
     upsert: true,
   });

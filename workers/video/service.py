@@ -142,7 +142,7 @@ def normalize_conditioning_audio(source: str, destination: str) -> str:
     Rewrites speech as stereo PCM at a fixed rate.
 
     The LTX audio VAE's first convolution expects two channels. TTS providers
-    commonly return mono - ElevenLabs' mp3_44100_128 does - which otherwise
+    commonly return mono, which otherwise
     fails deep inside the pipeline with a channel-count mismatch, after the
     model has already been loaded. Converting up front keeps that cost off the
     GPU and makes any decodable mono or stereo input usable.
@@ -306,7 +306,7 @@ def create_api(jobs, artifacts, models, worker, exporter):
     @web.get("/health")
     def health():
         models.reload()
-        audio_ready = Path("/models/ltx25/audio-ready").exists()
+        audio_ready = os.getenv("LTX_DISTILLED_ONLY") != "1" and Path("/models/ltx25/audio-ready").exists()
         modes = ["text-to-video", "image-to-video"]
         if audio_ready:
             modes.append("audio-to-video")
@@ -316,6 +316,9 @@ def create_api(jobs, artifacts, models, worker, exporter):
             "audio_models_cached": audio_ready,
             "modes": modes,
             "native_audio": True,
+            "generation_workflow": "distilled",
+            "transformer": "distilled",
+            "active_character_lora": False,
             "max_audio_seconds": MAX_AUDIO_SECONDS,
             # Published so the app can read the real caps rather than keep its
             # own copy of them.
@@ -328,6 +331,8 @@ def create_api(jobs, artifacts, models, worker, exporter):
 
     @web.post("/jobs", status_code=202)
     def video(payload: VideoRequest):
+        if payload.audio_url and os.getenv("LTX_DISTILLED_ONLY") == "1":
+            raise HTTPException(422, "This deployment is Distilled-only; supplied-audio Dev generation is disabled.")
         models.reload()
         if not Path("/models/ltx25/ready").exists():
             raise HTTPException(503, "Model cache is not prepared yet.")

@@ -4,14 +4,26 @@ import { prisma } from "@/lib/prisma";
 import { askModel, directorReply } from "./ai";
 import { archiveTake, magicHour, startMedia } from "./media";
 import { pollQwenImage } from "./qwen";
-import { pollLtxVideo, mediaSource } from "./ltx";
+import { pollLtxVideo, mediaSource, startLtxVideo } from "./ltx";
 import { reviewTake } from "./continuity";
-import { loadStudio, StudioError } from "./store";
+import { loadStudio, saveStudio, StudioError } from "./store";
+import { startCloudflareImage, archiveRetainedCloudflareImage } from "./cloudflare";
+import { hasRetainedStoryboard, markStoryboardPublished, cleanupPublishedStoryboards, assertStoryboardSpoolCapacity } from "./storyboard-spool";
+import { storyboardApprovalCurrent, storyboardRequirements } from "./storyboard-approval";
+import { verifyStoryboardAsset } from "./storyboard-asset";
+import { assertGeneratedMediaStorage } from "@/lib/supabase-storage";
+import { buildShotPrompt } from "@/lib/film/shot-prompt";
+import { plannedShotRequirements } from "@/lib/film/planned-shots";
+import { shotVideoCurrent as takeIsCurrent } from "./shot-video-state";
+import { correctionSuggestions } from "@/lib/film/quality-report";
+import type { StudioScene, StudioState } from "@/types/studio";
 import { sceneRequirements } from "./identity";
 import { json, publishSceneTake, type JobSnapshot } from "./scene-jobs";
 import type { StudioTake } from "@/types/studio";
 import type { FilmSceneJob } from "@prisma/client";
 import { clipSeconds as resolveClipSeconds } from "@/lib/film/duration";
+import { createWorkerPoller, singleFlight } from "./worker-polling";
+import { resolveVideoGeneration, sameVideoGeneration } from "@/lib/film/character-generation";
 
 const LEASE_MS = 300000;
 const terminal = [
@@ -23,17 +35,32 @@ const terminal = [
   "blocked",
 ];
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+function shotVideoCurrent(state: StudioState, scene: StudioScene, target: NonNullable<JobSnapshot["shotVideo"]>, correction?: JobSnapshot["correction"]) {
+  const shot = scene.plannedShots?.find(item => item.id === target.shotId);
+  const board = state.storyboards?.find(item => item.id === target.storyboardId && item.sceneId === scene.id && item.shotId === target.shotId);
+  if (!shot || !board || !board.approvedAt || !board.approvedFingerprint || board.assetUrl !== target.request.imageUrl || state.selectedStoryboards?.[JSON.stringify([scene.id, shot.id])] !== board.id) return false;
+  const route = resolveVideoGeneration(state.characters, shot.characterIds);
+  if (target.request.generationRoute && !sameVideoGeneration(route, target.request.generationRoute)) return false;
+  if (!target.request.generationRoute && route.workflow !== "distilled") return false;
+  if (!storyboardApprovalCurrent({ state, scene, shot, storyboard: board, approval: { storyboardId: board.id, fingerprint: board.approvedFingerprint } })) return false;
+  return plannedShotRequirements(state, scene, shot) === target.provenance.requirementsSnapshot && buildShotPrompt({ state, scene, shot, provider: "modal-ltx", kind: "video", correction }).prompt === target.request.prompt;
+}
+const pendingQueueCheck = singleFlight((lane: "render" | "chat") => Promise.resolve(prisma.filmSceneJob.findFirst({
+  where: { status: { in: ["queued", "waiting", "running"] }, kind: lane === "chat" ? "chat" : { not: "chat" } },
+  select: { id: true },
+})));
 export async function acquireSceneJob(lane: "render" | "chat" = "render") {
   // Avoid three locking transactions every poll when the queue is empty.
-  const pending = await prisma.filmSceneJob.findFirst({
-    where: { status: { in: ["queued", "waiting", "running"] }, kind: lane === "chat" ? "chat" : { not: "chat" } },
-    select: { id: true },
-  });
+  const pending = await pendingQueueCheck(lane);
   if (!pending) return null;
-  return prisma.$transaction(async (tx) => {
+  const startedAt = Date.now(); let stage = "transaction_acquisition"; let stageAt = startedAt; let failed = false;
+  const markStage = (next: string) => { const elapsed = Date.now() - stageAt; if (elapsed >= 2000) console.warn("Scene queue transaction stage slow.", JSON.stringify({ operation: "queue_acquisition", stage, durationMs: elapsed })); stage = next; stageAt = Date.now(); };
+  try { return await prisma.$transaction(async (tx) => {
+    markStage("advisory_lock");
     // One short global scheduling transaction; no model/provider work under it.
     // PostgreSQL returns void; Prisma needs a supported result-column type.
     await tx.$queryRaw`SELECT pg_advisory_xact_lock(68420317)::text`;
+    markStage("queue_inspection");
     const slot = await tx.filmSceneSlot.findFirst({
       where: {
         id: { in: lane === "chat" ? [3] : [1, 2] },
@@ -100,6 +127,7 @@ export async function acquireSceneJob(lane: "render" | "chat" = "render") {
       });
       return null;
     }
+    markStage("queue_writes");
     const token = randomUUID();
     await tx.filmSceneSlot.update({
       where: { id: slot.id },
@@ -113,8 +141,10 @@ export async function acquireSceneJob(lane: "render" | "chat" = "render") {
       where: { id: job.id },
       data: { status: "running", attempts: { increment: 1 } },
     });
+    markStage("transaction_completion");
     return { slotId: slot.id, token, job };
-  }, { timeout: 30000, maxWait: 10000 });
+  }, { timeout: 30000, maxWait: 10000 }); } catch (error) { failed = true; throw error; }
+  finally { if (failed || Date.now() - startedAt >= 5000) console.warn("Scene queue transaction timing.", JSON.stringify({ operation: "queue_acquisition", stage, stageDurationMs: Date.now() - stageAt, durationMs: Date.now() - startedAt, failed })); }
 }
 async function parentReference(workspaceId: string, take: StudioTake) {
   if (!take.url || take.kind !== "image" || take.status !== "complete")
@@ -225,6 +255,8 @@ export async function runSceneJob(
     }, { timeout: 30000, maxWait: 10000 });
   };
   try {
+    const initialSnapshot = job.snapshot as unknown as JobSnapshot;
+    if (job.phase === "submitting" && !job.providerTake && initialSnapshot.storyboard && await hasRetainedStoryboard(job.workspaceId, job.id, initialSnapshot.storyboard.request)) await update({ phase: "retained" });
     if (job.phase === "submitting" && !job.providerTake) {
       await update({
         status: "needs_attention",
@@ -246,6 +278,11 @@ export async function runSceneJob(
       parent =
         (dependency?.result as { take?: StudioTake } | null)?.take || parent;
     }
+    if (job.phase === "retained") {
+      if (!snapshot.storyboard) throw new StudioError("This recovery job has no storyboard target.");
+      const generated = await archiveRetainedCloudflareImage(job.workspaceId, job.id, snapshot.storyboard.request);
+      await update({ providerTake: json(generated), phase: "publish" });
+    }
     if (job.phase === "prepare") {
       const current = await loadStudio(job.userId, job.workspaceId);
       const currentScene = current.state.scenes.find(
@@ -266,7 +303,39 @@ export async function runSceneJob(
         await update({ status: "cancelled" });
         return;
       }
-      if (job.kind === "chat") {
+      if (snapshot.correction) {
+        const correction = snapshot.correction;
+        const source = current.state.shotVideoTakes?.find(item => item.id === correction.originalTakeId);
+        const evaluation = current.state.shotEvaluations?.find(item => item.id === correction.evaluationId && item.takeId === source?.id);
+        const suggestion = source && evaluation && correctionSuggestions(evaluation, source).find(item => item.characterId === correction.characterId);
+        if (!source || !takeIsCurrent(current.state, source) || !suggestion || suggestion.identityInstruction !== correction.identityInstruction || suggestion.wardrobeInstruction !== correction.wardrobeInstruction) {
+          await update({ status: "stale", error: "The source take or evaluation changed before correction generation." });
+          return;
+        }
+      }
+      if (snapshot.shotVideo) {
+        const target = snapshot.shotVideo;
+        if (!shotVideoCurrent(current.state, currentScene, target, snapshot.correction)) { await update({ status: "stale", error: "Storyboard approval or shot requirements changed before generation." }); return; }
+        const board = current.state.storyboards!.find(item => item.id === target.storyboardId)!;
+        await verifyStoryboardAsset(job.workspaceId, board);
+        await assertGeneratedMediaStorage("video");
+        await update({ phase: "submitting" });
+        const generated = await startLtxVideo({ ...target.request, requestId: job.requestId });
+        await update({ providerTake: json(generated), phase: "poll" });
+      } else if (snapshot.storyboard) {
+        const target = snapshot.storyboard;
+        const shot = currentScene.plannedShots?.find(item => item.id === target.shotId);
+        if (!shot || storyboardRequirements(current.state, currentScene, shot).fingerprint !== target.fingerprint) {
+          await update({ status: "stale", error: "Shot requirements changed before storyboard generation." });
+          return;
+        }
+        await assertGeneratedMediaStorage("image");
+        await assertStoryboardSpoolCapacity();
+        await update({ phase: "submitting" });
+        const generated = await startCloudflareImage(job.workspaceId, target.request, { jobId: job.id });
+        await update({ providerTake: json(generated), phase: "publish" });
+      }
+      else if (job.kind === "chat") {
         const instructions = `${job.text}\nThis conversation targets scene ${scene.title}. Preserve these revision-thread requirements: ${JSON.stringify(snapshot.history)}${parent ? `\nParent take direction: ${parent.prompt}` : ""}`;
         const reply = await directorReply(
           snapshot.state,
@@ -285,6 +354,7 @@ export async function runSceneJob(
         });
         return;
       }
+      if (!snapshot.storyboard && !snapshot.shotVideo) {
       // The four-step workflow submits the scene as written: its prompt is
       // built from the stored scene, so a second rewrite would only add a
       // model call and a chance to restate the dialogue.
@@ -367,6 +437,8 @@ export async function runSceneJob(
           snapshot.direct = false;
         }
       }
+      if (job.kind === "image" || job.kind === "video")
+        await assertGeneratedMediaStorage(job.kind);
       await update({
         phase: "submitting",
         result: json({
@@ -397,6 +469,7 @@ export async function runSceneJob(
         sourceRequirements: snapshot.requirements,
       });
       await update({ providerTake: json(take), phase: "poll" });
+      }
     }
     let take = job.providerTake as unknown as StudioTake | null;
     if (!take)
@@ -427,7 +500,7 @@ export async function runSceneJob(
       await archiveTake(job.workspaceId, job.sceneId, take);
       await update({ providerTake: json(take), phase: "review" });
     }
-    if (take.identity?.length && take.continuity?.status === "pending") {
+    if (!snapshot.storyboard && !snapshot.shotVideo && take.identity?.length && take.continuity?.status === "pending") {
       try {
         take.continuity = await reviewTake(job.workspaceId, take);
       } catch (error) {
@@ -442,6 +515,7 @@ export async function runSceneJob(
       }
       await update({ providerTake: json(take), phase: "publish" });
     }
+    let storyboardPublished = false;
     for (;;) {
       const current = await loadStudio(job.userId, job.workspaceId);
       const currentScene = current.state.scenes.find(
@@ -451,10 +525,28 @@ export async function runSceneJob(
         take.stale = true;
         break;
       }
-      if (
-        await publishSceneTake(job.userId, job.workspaceId, job.sceneId, take)
-      )
-        break;
+      if (snapshot.shotVideo) {
+        const target = snapshot.shotVideo;
+        take.stale = !shotVideoCurrent(current.state, currentScene, target, snapshot.correction);
+        const state = structuredClone(current.state);
+        state.shotVideoTakes ??= [];
+        const hadEarlierVideo = state.shotVideoTakes.some(item => item.sceneId === job.sceneId && item.shotId === target.shotId && item.status === "complete" && item.id !== target.takeId);
+        if (!state.shotVideoTakes.some(item => item.id === target.takeId)) state.shotVideoTakes.push({ id: target.takeId, sceneId: job.sceneId, shotId: target.shotId, storyboardId: target.storyboardId, assetId: take.id, assetUrl: take.url!, status: "complete", fingerprint: target.fingerprint, generationRoute: take.generationRoute, prompt: take.prompt, startingImageAssetId: target.provenance.conditioningAssetIds[0], identityRevisions: target.provenance.identityRevisions, wardrobe: target.provenance.wardrobe, expectedIdentities: target.request.identity, correction: snapshot.correction, recipeVersion: target.provenance.recipeVersion, provider: "modal-ltx", duration: take.duration, durationSource: take.durationSource, intendedSeconds: target.request.intendedSeconds, providerSeconds: target.request.seconds, requestedFrames: target.request.requestedFrames, requestedFps: target.request.fps, requiresTrimReview: Boolean(target.request.requiresTrimReview || (target.request.intendedSeconds !== undefined && take.duration !== undefined && take.duration > target.request.intendedSeconds + 0.25)), createdAt: take.createdAt, stale: take.stale });
+        const key = JSON.stringify([job.sceneId, target.shotId]);
+        if (!take.stale && !hadEarlierVideo && !state.selectedShotVideos?.[key]) state.selectedShotVideos = { ...state.selectedShotVideos, [key]: target.takeId };
+        try { await saveStudio(current, state); break; } catch (error) { if (!(error instanceof StudioError && error.status === 409)) throw error; }
+      } else if (snapshot.storyboard) {
+        const target = snapshot.storyboard;
+        const shot = currentScene.plannedShots?.find(item => item.id === target.shotId);
+        take.stale = !shot || storyboardRequirements(current.state, currentScene, shot).fingerprint !== target.fingerprint;
+        const state = structuredClone(current.state);
+        state.storyboards ??= [];
+        const hadEarlierBoard = state.storyboards.some(item => item.sceneId === job.sceneId && item.shotId === target.shotId && item.status === "complete" && item.id !== target.versionId);
+        if (!state.storyboards.some(item => item.id === target.versionId)) state.storyboards.push({ id: target.versionId, sceneId: job.sceneId, shotId: target.shotId, status: "complete", assetId: take.id, assetUrl: take.url, fingerprint: target.fingerprint, prompt: take.prompt, referenceIds: target.provenance.referenceIds, identityRevisions: target.provenance.identityRevisions, correction: snapshot.correction, recipeVersion: target.provenance.recipeVersion, createdAt: take.createdAt });
+        const key = JSON.stringify([job.sceneId, target.shotId]);
+        if (!take.stale && !hadEarlierBoard && !state.selectedStoryboards?.[key]) state.selectedStoryboards = { ...state.selectedStoryboards, [key]: target.versionId };
+        try { await saveStudio(current, state); storyboardPublished = true; break; } catch (error) { if (!(error instanceof StudioError && error.status === 409)) throw error; }
+      } else if (await publishSceneTake(job.userId, job.workspaceId, job.sceneId, take)) break;
       await owns();
       await pause(1500);
     }
@@ -472,6 +564,10 @@ export async function runSceneJob(
         ? "Requirements changed while rendering. This earlier take is preserved but cannot be selected against the current plan."
         : null,
     });
+    if (snapshot.storyboard && storyboardPublished) {
+      await markStoryboardPublished(job.workspaceId, job.id, snapshot.storyboard.request).catch(() => {});
+      await cleanupPublishedStoryboards().catch(() => {});
+    }
   } catch (error) {
     if (owned) {
       try {
@@ -506,31 +602,53 @@ export async function runSceneJob(
       .catch(() => {});
   }
 }
-export async function startSceneWorker() {
-  let stopped = false;
+
+/** Read-only health check using the same Prisma adapter and pool as the worker. */
+export async function checkSceneWorker() {
+  try {
+    const [pendingJobs, activeSlots, configuredSlots] = await Promise.all([
+      prisma.filmSceneJob.count({ where: { status: { in: ["queued", "waiting", "running"] } } }),
+      prisma.filmSceneSlot.count({ where: { leaseUntil: { gt: new Date() } } }),
+      prisma.filmSceneSlot.count(),
+    ]);
+    console.log(JSON.stringify({ pendingJobs, activeSlots, configuredSlots }));
+  } finally { await prisma.$disconnect(); }
+}
+
+export async function startSceneWorker(signal?: AbortSignal) {
+  let stopped = signal?.aborted ?? false;
+  const waits = new Set<() => void>();
+  const waitForPoll = (ms: number) => stopped ? Promise.resolve() : new Promise<void>(resolve => {
+    const finish = () => { clearTimeout(timer); waits.delete(finish); resolve(); };
+    const timer = setTimeout(finish, ms); waits.add(finish);
+  });
   const stop = () => {
     stopped = true;
+    for (const finish of waits) finish();
   };
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
+  signal?.addEventListener("abort", stop, { once: true });
   const loop = async (lane: "render" | "chat" = "render") => {
+    const poll = createWorkerPoller({
+      lane,
+      acquire: () => acquireSceneJob(lane),
+      run: runSceneJob,
+      sleep: waitForPoll,
+      log: (level, message, details) => { if (level === "error") console.error(message, JSON.stringify(details)); else console.log(message, JSON.stringify(details)); },
+    });
     while (!stopped) {
-      try {
-        const job = await acquireSceneJob(lane);
-        if (job) await runSceneJob(job);
-        else await pause(1500);
-      } catch (error) {
-        console.error(
-          "Scene worker queue request failed. Check database connectivity and migrations.",
-          typeof (error as { code?: unknown })?.code === "string" ? (error as { code: string }).code : "unknown",
-        );
-        await pause(10000);
-      }
+      await poll();
     }
   };
   console.log(
     "Scene worker ready: two rendering slots and a separate director conversation lane.",
   );
-  await Promise.all([loop(), loop(), loop("chat")]);
-  await prisma.$disconnect();
+  try { await Promise.all([loop(), loop(), loop("chat")]); }
+  finally {
+    process.off("SIGINT", stop);
+    process.off("SIGTERM", stop);
+    signal?.removeEventListener("abort", stop);
+    await prisma.$disconnect();
+  }
 }

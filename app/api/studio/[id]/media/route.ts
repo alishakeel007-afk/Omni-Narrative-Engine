@@ -16,6 +16,9 @@ export async function GET(
     if (!user) throw new StudioError("Unauthorized", 401);
     const loaded = await loadStudio(user.id, (await context.params).id);
     const params = new URL(req.url).searchParams;
+    const evidence = params.get("evaluationId") && params.get("frameId") ? loaded.state.shotEvaluations?.find(item => item.id === params.get("evaluationId"))?.evidence.find(item => item.id === params.get("frameId")) : undefined;
+    const shotVideo = params.get("shotVideoId") ? loaded.state.shotVideoTakes?.find(item => item.id === params.get("shotVideoId") && item.status === "complete") : undefined;
+    const storyboard = params.get("storyboardId") ? loaded.state.storyboards?.find(item => item.id === params.get("storyboardId") && item.status === "complete") : undefined;
     const scene = loaded.state.scenes.find(
       (item) => item.id === params.get("sceneId"),
     );
@@ -28,11 +31,11 @@ export async function GET(
       : null;
     const jobTake = (job?.result as { take?: StudioTake } | null)?.take;
     const exportItem = loaded.state.exports?.find(item => item.id === params.get("exportId"));
-    if (!scene && !messageId && !jobTake && !exportItem)
+    if (!scene && !messageId && !jobTake && !exportItem && !storyboard && !shotVideo && !evidence)
       throw new StudioError("Scene not found.", 404);
     const kind = params.get("kind");
     const url =
-      exportItem?.url || jobTake?.url ||
+      evidence?.url || shotVideo?.assetUrl || storyboard?.assetUrl || exportItem?.url || jobTake?.url ||
       (messageId
         ? loaded.state.messages.find((item) => item.id === messageId)?.image
             ?.url
@@ -73,6 +76,10 @@ export async function GET(
       "Cache-Control": "private, no-store",
       "X-Content-Type-Options": "nosniff",
     };
+    if (exportItem && params.get("download") === "1") {
+      const filename = (exportItem.name || "film.mp4").replace(/[\r\n"\\/]/g, "_").slice(0, 180);
+      outputHeaders["Content-Disposition"] = `attachment; filename="${filename.replace(/[^\x20-\x7e]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+    }
     for (const name of ["content-length", "content-range", "accept-ranges"]) {
       const value = response.headers.get(name);
       if (value) outputHeaders[name] = value;

@@ -1,7 +1,8 @@
 import type { FilmStep, StudioState } from "@/types/studio";
 import { FILM_STEPS, stepIndex } from "./steps";
+import { characterVisualRole } from "./planned-shots";
 import { characterReferences, continuityProblem } from "@/lib/studio/identity";
-import { filmLanguage } from "./language";
+import { generationBlockedReason } from "./language";
 import { exportSignature } from "./export-state";
 import { markStaleClips } from "./edit";
 
@@ -70,14 +71,18 @@ function scriptProgress(state: StudioState) {
   const described = state.scenes.filter((scene) =>
     (scene.visualAction ?? scene.description ?? "").trim(),
   ).length;
+  // Historical scenes with an explicitly selected completed video remain valid
+  // legacy work; they are not reclassified as independent shot videos.
+  const planned = state.scenes.filter(scene => Boolean(scene.plannedShots?.length) || scene.takes.some(take => take.id === scene.selectedVideoId && take.kind === "video" && take.status === "complete")).length;
   const cast = new Set(state.scenes.flatMap((scene) => scene.characterIds));
   const named = state.characters.filter((character) => cast.has(character.id));
   const ready = named.filter(
-    (character) => !character.locked || characterReferences(character).length,
+    (character) => !character.locked || characterVisualRole(state, character.id) === "offscreen" || characterReferences(character).length,
   );
 
   if (described < state.scenes.length)
     remaining.push(`Describe the visual action in ${state.scenes.length - described} scene(s)`);
+  if (planned < state.scenes.length) remaining.push(`Plan shots for ${state.scenes.length - planned} scene(s)`);
   if (named.length && ready.length < named.length)
     remaining.push(
       `Add a reference view for locked character ${named
@@ -89,6 +94,7 @@ function scriptProgress(state: StudioState) {
 
   const parts = [
     ratio(described, state.scenes.length),
+    ratio(planned, state.scenes.length),
     // A project with no cast is valid, so an empty cast counts as satisfied.
     cast.size ? ratio(ready.length, cast.size) : 1,
   ];
@@ -101,6 +107,35 @@ function scriptProgress(state: StudioState) {
 
 function generateProgress(state: StudioState) {
   if (!state.scenes.length) return { fraction: 0, remaining: ["Build the script first"] };
+  const shots = state.scenes.flatMap(scene => (scene.plannedShots ?? []).map(shot => ({ scene, shot })));
+  if (shots.length) {
+    const finished = shots.filter(({ scene, shot }) => {
+      const selectedId = state.selectedShotVideos?.[JSON.stringify([scene.id, shot.id])];
+      return state.shotVideoTakes?.some(take =>
+        take.id === selectedId &&
+        take.sceneId === scene.id &&
+        take.shotId === shot.id &&
+        take.status === "complete" &&
+        !take.stale &&
+        take.requirementsCurrent !== false,
+      );
+    });
+    const stale = shots.filter(({ scene, shot }) => {
+      const selectedId = state.selectedShotVideos?.[JSON.stringify([scene.id, shot.id])];
+      return state.shotVideoTakes?.some(take =>
+        take.id === selectedId &&
+        (take.stale || take.requirementsCurrent === false),
+      );
+    });
+    const outstanding = shots.length - finished.length;
+    return {
+      fraction: ratio(finished.length, shots.length),
+      remaining: outstanding ? [`Generate or select current videos for ${outstanding} planned shot(s)`] : [],
+      invalidated: stale.length
+        ? `${stale.length} selected shot video(s) no longer match their approved storyboard or current requirements.`
+        : undefined,
+    };
+  }
   const finished = state.scenes.filter((scene) =>
     scene.takes.some(
       (take) =>
@@ -186,11 +221,10 @@ export function filmProgress(state: StudioState): FilmProgress {
 
 /** A one-line summary for the compact indicator. */
 export function progressSummary(progress: FilmProgress, state: StudioState) {
-  const language = filmLanguage(state.language);
   const blocked = progress.steps.find((step) => step.invalidated);
   if (blocked) return blocked.invalidated as string;
-  if (!language.available && state.scenes.length)
-    return language.note;
+  const unavailable = generationBlockedReason(state.language);
+  if (unavailable && state.scenes.length) return unavailable;
   const next = progress.steps.find((step) => step.remaining.length);
   return next?.remaining[0] ?? "Your story is finished and exported.";
 }

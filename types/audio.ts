@@ -6,8 +6,8 @@
  * deliberately not among it: scene description guides the picture and is never
  * spoken, so there is no narrator voice to model.
  *
- * `FilmVoiceProfile` in `types/studio.ts` is what the four-step workflow
- * stores; this is the richer shape the ElevenLabs layer resolves it into.
+ * The legacy Deepgram path uses these richer voice records; the active film
+ * workflow generates speech natively in each video take.
  */
 export type MovieCharacterVoice = {
   /** Stable character identity. The display name stays separately editable. */

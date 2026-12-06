@@ -24,6 +24,7 @@ export function characterReferences(character: StudioCharacter) {
 export function identityProfile(character: StudioCharacter): StudioIdentity {
   const referenceIds = characterReferences(character).map((item) => item.id);
   return {
+    ...(character.generation ? { generation: character.generation } : {}),
     characterId: character.id,
     name: character.name,
     appearance: character.appearance,
@@ -33,6 +34,7 @@ export function identityProfile(character: StudioCharacter): StudioIdentity {
       appearance: character.appearance,
       locked: character.locked,
       referenceIds,
+      ...(character.generation?.source === "trained" ? { generation: { source: "trained", characterId: character.generation.characterId, artifactId: character.generation.artifactId, artifactVersion: character.generation.artifactVersion } } : {}),
     }),
   };
 }
@@ -113,7 +115,8 @@ export function sceneRequirements(state: StudioState, scene: StudioScene) {
     visualStyle: state.visualStyle,
     creativeBrief: state.creativeBrief,
     continuityContext: precedingSceneContext(state, scene),
-    // Spoken language routes to a different pipeline entirely.
+    // Language changes invalidate old takes, including during explicit
+    // conversion of a historical workspace to English.
     language: state.language ?? "en",
     scene: {
       id: scene.id,

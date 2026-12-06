@@ -1,17 +1,14 @@
 # Native LTX-2.5 video and MP4 assembly
 
-OmniNarrative submits text-to-video, image-and-text-to-video, or audio-conditioned jobs to an authenticated Modal CPU API. LTX generates video and a single native soundtrack (speech, music and effects); the MP4 keeps both streams. Voice cloning is not implemented.
+The application submits text-to-video and image-and-text-to-video jobs to an authenticated Modal CPU API. LTX generates video and a single native soundtrack (English dialogue, music and effects); the MP4 keeps both streams. Voice cloning is not implemented.
 
-## Audio-conditioned (lip-synced) generation
+## Legacy audio-conditioned endpoint (deferred)
 
-Supplying `audio_url` routes the job to `A2VidPipelineTwoStage` instead of the distilled pipeline. The supplied speech is frozen conditioning, so the model animates to it rather than regenerating it, and the pipeline derives the clip length from the audio. This is used for Urdu, where dialogue is synthesised with ElevenLabs first and then sent for lip-sync.
+The worker still accepts `audio_url` and routes it to `A2VidPipelineTwoStage`. The application no longer submits this payload: its A2Vid integration was removed with the retired language-specific workflow. The endpoint remains in the worker because external deployment consumers have not been verified; remove it only after that contract is audited. The old application flag `STUDIO_LTX_AUDIO_PIPELINE` is no longer read.
 
-**One take carries one speaking turn.** A clip has a single mixed soundtrack and a single lip-synced performance, so a scene with several speakers must be split into separate shots before submission.
+This path is not a supported product feature. Initial live attempts preserved supplied audio but produced unusable video; contract tests are not evidence of usable output.
 
-This mode is off unless both are true:
-
-- `/models/ltx25/audio-ready` exists, written by `prepare_models(download=True, audio=True)`.
-- The app sets `STUDIO_LTX_AUDIO_PIPELINE="a2vid"` (alongside `STUDIO_VIDEO_BACKEND="modal-ltx"`).
+The worker's separate audio model cache and `LTX_A2V_*` tuning settings remain for the deferred endpoint. No remote worker deployment was changed as part of the English-only application cleanup.
 
 It needs two weight files beyond the distilled set, because both diffusion stages load the base transformer and stage 2 adds the distilled LoRA:
 
@@ -40,9 +37,13 @@ Frame 0 reproduces the reference image, so image conditioning and audio conditio
 
 Upstream community guidance for LTX-2.5 custom-audio lip-sync is to use **CFG 1 for both video and audio and to disable modality guidance**. The defaults here came from the documented LTX-2.3/2.4 preset (cfg 3.0, stg 1.0, modality 3.0), which is the opposite. Retune via `LTX_A2V_CFG_SCALE=1`, `LTX_A2V_STG_SCALE=0`, `LTX_A2V_MODALITY_SCALE=1`, `LTX_A2V_RESCALE_SCALE=0` before changing any code - these are deploy-time env values, so no code change is needed to test it.
 
-**Lip-sync quality remains unverified**: no usable video has been produced, so there is nothing to judge. Upstream notes the dubbing pipeline is still tuned for LTX 2.3 and that 2.5 is stricter about what it will say, so passing the contract tests is not evidence that lip-sync works.
-
 ## Deployment
+
+For the owner's independent `alishakeel2101` / `main` Distilled-only deployment,
+use [the prepared independent deployment runbook](../../docs/INDEPENDENT_MODAL_DISTILLED.md).
+It binds `omni-huggingface`, `omni-ltx-models` and separate API/artifact/job resources,
+with a CPU-only downloader and explicit cost-approval guards. The older commands
+below retain their original defaults; the independent wrapper supplies the overrides.
 
 Run from the repository root in PowerShell. Python and Modal stay in `.venv-modal`; model weights stay on Modal.
 
@@ -52,14 +53,14 @@ Run from the repository root in PowerShell. Python and Modal stay in `.venv-moda
 2. Check access, then populate the persistent model cache:
 
    ```powershell
-   .\.venv-modal\Scripts\python.exe -X utf8 -m modal run workers/video/app.py
-   .\.venv-modal\Scripts\python.exe -X utf8 -m modal run workers/video/app.py --download
+   .\.venv-modal\Scripts\python.exe -X utf8 -m modal run -m workers.video.app
+   .\.venv-modal\Scripts\python.exe -X utf8 -m modal run -m workers.video.app --download
    ```
 
 3. Deploy:
 
    ```powershell
-   .\.venv-modal\Scripts\python.exe -X utf8 -m modal deploy workers/video/app.py
+   .\.venv-modal\Scripts\python.exe -X utf8 -m modal deploy -m workers.video.app
    ```
 
 4. Set `.env.local`, then restart Next.js **and** the scene worker:

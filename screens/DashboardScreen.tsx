@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { Route } from "next";
-import { Film, Loader2, Plus, Trash2 } from "lucide-react";
+import { ArrowUpRight, BookOpen, Film, Loader2, Plus, Trash2 } from "lucide-react";
 import { ProtectedRoute } from "@/components/protected-route";
 import { clearProjectBrowserData, readStudioEntry, removeStudioEntry, linkStudioEntry } from "@/lib/studio/entry";
 import type { StudioProject } from "@/types/studio";
@@ -20,6 +20,9 @@ export default function DashboardScreen() {
   const [loadFailed, setLoadFailed] = useState(false);
   const [handoff, setHandoff] = useState(false);
   const claimed = useRef(false);
+  const creatingRef = useRef(false);
+  const navigationTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (navigationTimer.current) clearTimeout(navigationTimer.current); }, []);
 
   /**
    * The landing demo's handoff.
@@ -61,7 +64,7 @@ export default function DashboardScreen() {
         const patch: Record<string, unknown> = { step: trial?.state?.scenes?.length ? "script" : "setup" };
         if (entry?.text?.trim()) patch.premise = entry.text.trim();
         if (entry?.setup?.assist) patch.assist = entry.setup.assist;
-        if (entry?.setup?.language) patch.language = entry.setup.language;
+        if (entry?.setup?.language === "en") patch.language = "en";
         if (entry?.setup?.visualStyle) patch.visualStyle = entry.setup.visualStyle;
         if (entry?.setup?.clipSeconds) patch.clipSeconds = entry.setup.clipSeconds;
         if (entry?.setup?.sourceScript) patch.sourceScript = entry.setup.sourceScript;
@@ -107,16 +110,28 @@ export default function DashboardScreen() {
   }, [attempt]);
 
   const create = useCallback(async () => {
+    if (creatingRef.current) return;
+    creatingRef.current = true;
     setCreating(true);
     setError("");
+    let created = false;
     try {
-      const response = await fetch("/api/studio", { method: "POST" });
+      const response = await fetch("/api/studio", { method: "POST", signal: AbortSignal.timeout(45000) });
       const body = await response.json();
       if (!response.ok) throw new Error(body.error || "The project could not be created.");
+      created = true;
       router.push(`/story/${body.id}` as Route);
+      navigationTimer.current = setTimeout(() => {
+        creatingRef.current = false;
+        setCreating(false);
+        setError("Your story was created, but the editor did not open. Open it from the list below.");
+        setAttempt(value => value + 1);
+      }, 15000);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "The project could not be created.");
+      setError(created ? "Your story was created, but the editor did not open. Open it from the list below." : cause instanceof DOMException && (cause.name === "TimeoutError" || cause.name === "AbortError") ? "The request timed out. The story may have been created; check the list before trying again." : cause instanceof Error ? cause.message : "The project could not be created.");
       setCreating(false);
+      creatingRef.current = false;
+      setAttempt(value => value + 1);
     }
   }, [router]);
 
@@ -161,15 +176,12 @@ export default function DashboardScreen() {
 
   return (
     <ProtectedRoute>
-      <main className="mx-auto max-w-6xl px-4 py-6 sm:px-6">
-        <header className="flex flex-wrap items-end justify-between gap-4">
+      <main className="dashboard-page mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <header className="dashboard-heading">
           <div>
-            <h1 className="text-3xl font-semibold tracking-tight text-[var(--ink)]">
-              Your stories
-            </h1>
-            <p className="mt-1.5 text-sm text-[var(--muted)]">
-              Open a story to pick up where you left off.
-            </p>
+            <p className="dashboard-eyebrow">YOUR CREATIVE WORKSPACE</p>
+            <h1>My stories</h1>
+            <p>Pick up where you left off, or begin a new film.</p>
           </div>
           <button
             type="button"
@@ -182,7 +194,7 @@ export default function DashboardScreen() {
             ) : (
               <Plus className="h-4 w-4" aria-hidden />
             )}
-            {creating ? "Creating story…" : "New story"}
+            {creating ? "Creating story…" : "Create a story"}
           </button>
         </header>
 
@@ -203,46 +215,49 @@ export default function DashboardScreen() {
         ) : null}
 
         {projects === null ? (
-          <p className="mt-10 flex items-center gap-2 text-sm text-[var(--muted)]">
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-            Loading your projects…
-          </p>
+          <div className="dashboard-loading" role="status">
+            <Loader2 className="h-5 w-5 animate-spin" aria-hidden />
+            <span>Loading your stories…</span>
+          </div>
         ) : loadFailed ? (
-          <p className="mt-6 text-sm text-[var(--muted)]">Your stories could not be loaded. Retry the connection to see your saved projects.</p>
+          <div className="dashboard-empty" role="status">
+            <BookOpen size={24} aria-hidden />
+            <h2>Your stories are temporarily unavailable</h2>
+            <p>Reconnect to load your saved workspaces. Nothing has been changed.</p>
+            <button type="button" onClick={() => setAttempt((value) => value + 1)}>Try again</button>
+          </div>
         ) : projects.length === 0 ? (
-          <div className="mt-10 rounded-2xl border border-dashed border-[var(--line)] px-6 py-16 text-center">
-            <Film className="mx-auto h-7 w-7 text-[var(--ink)]" aria-hidden />
-            <h2 className="mt-4 text-lg font-semibold text-[var(--ink)]">
-              No stories yet
-            </h2>
-            <p className="mx-auto mt-2 max-w-sm text-sm leading-6 text-[var(--muted)]">
-              Start with an idea or paste a script you already have, and work
-              through setup, script, generation and editing.
-            </p>
+          <div className="dashboard-empty">
+            <span className="dashboard-empty-icon"><Film size={24} aria-hidden /></span>
+            <h2>Your first story starts here.</h2>
+            <p>Begin with an idea or paste in a script. Shape it, plan independent shots, and finish the edit in one workspace.</p>
             <button
               type="button"
               onClick={create}
               disabled={creating}
-              className="mt-6 inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--ink)] transition hover:opacity-90 disabled:opacity-60"
+              className="dashboard-primary-button"
             >
               <Plus className="h-4 w-4" aria-hidden />
               Create your first story
             </button>
           </div>
         ) : (
-          <ul className="mt-8 divide-y divide-[var(--line)] rounded-2xl border border-[var(--line)]">
+          <ul className="dashboard-project-grid">
             {projects.map((project) => (
-              <li key={project.id} className="flex items-center gap-4 px-5 py-4">
+              <li key={project.id} className="dashboard-project-card">
                 <button
                   type="button"
                   onClick={() => router.push(`/story/${project.id}` as Route)}
-                  className="flex-1 text-left"
+                  className="dashboard-project-open"
                 >
-                  <span className="block text-sm font-semibold text-[var(--ink)]">
-                    {project.title}
+                  <span className="dashboard-project-art" aria-hidden="true">
+                    <span className="dashboard-project-art-mark"><Film size={24} /></span>
+                    <span>STORY WORKSPACE</span>
+                    <ArrowUpRight size={17} />
                   </span>
-                  <span className="mt-0.5 block text-xs text-[var(--muted)]">
-                    Edited {formatWhen(project.updatedAt)}
+                  <span className="dashboard-project-info">
+                    <span className="dashboard-project-title">{project.title}</span>
+                    <span className="dashboard-project-date">Edited {formatWhen(project.updatedAt)}</span>
                   </span>
                 </button>
                 <button
@@ -250,7 +265,7 @@ export default function DashboardScreen() {
                   onClick={() => setConfirmingDelete(project)}
                   disabled={deleting === project.id}
                   aria-label={`Delete ${project.title}`}
-                  className="rounded-full border border-[var(--line)] p-2 text-[var(--ink)] transition hover:border-[var(--accent)] hover:bg-[var(--accent)] disabled:opacity-60"
+                  className="dashboard-delete"
                 >
                   {deleting === project.id ? (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
@@ -263,9 +278,9 @@ export default function DashboardScreen() {
           </ul>
         )}
         {confirmingDelete ? <div className="fixed inset-0 z-50 grid place-items-center bg-black/40 p-4" role="presentation">
-          <section role="dialog" aria-modal="true" aria-labelledby="delete-story-title" className="w-full max-w-md rounded-2xl border border-[var(--ink)] bg-white p-6 shadow-2xl">
+          <section role="dialog" aria-modal="true" aria-labelledby="delete-story-title" className="dashboard-delete-dialog">
             <h2 id="delete-story-title" className="text-xl font-semibold">Delete “{confirmingDelete.title}”?</h2>
-            <p className="mt-3 text-sm leading-6 text-[var(--muted)]">This permanently removes the story, its scenes, generated media records, jobs, and saved progress from this browser.</p>
+            <p className="mt-3 text-sm leading-6 text-[var(--muted)]">This permanently removes the story, its scenes, generated media records, jobs, and saved progress from your workspace.</p>
             <div className="mt-6 flex justify-end gap-3">
               <button type="button" className="rounded-full border border-[var(--line)] px-4 py-2 text-sm font-semibold" disabled={deleting === confirmingDelete.id} onClick={() => setConfirmingDelete(null)}>Keep story</button>
               <button type="button" className="rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[var(--ink)]" disabled={deleting === confirmingDelete.id} onClick={() => void remove(confirmingDelete)}>{deleting === confirmingDelete.id ? "Deleting…" : "Delete story"}</button>

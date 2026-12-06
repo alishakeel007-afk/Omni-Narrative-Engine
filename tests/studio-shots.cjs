@@ -1,5 +1,5 @@
 // One source video per scene: continuous or internally cut. Covers the prompt
-// shape, the Urdu-only single-turn rule, and shot/dialogue assignment.
+// English-only prompts and shot/dialogue assignment.
 const assert = require("node:assert/strict");
 const { loadTs } = require("../scripts/test-studio.cjs");
 
@@ -25,12 +25,12 @@ function scene(overrides = {}) {
 }
 
 (async () => {
-  const { beatProblem, urduShotProblem, clipProblem, MAX_BEATS } = loadTs("lib/film/shots.ts");
+  const { beatProblem, clipProblem, MAX_BEATS } = loadTs("lib/film/shots.ts");
   const { buildFilmPrompt, resolveBeats, shortDescriptor } = loadTs("lib/film/prompt.ts");
   const state = { world: "", visualStyle: "Muted neon, handheld", characters: CAST };
 
   // --- a continuous shot --------------------------------------------------
-  let prompt = buildFilmPrompt({ state, scene: scene(), language: "en", clipSeconds: 8 });
+  let prompt = buildFilmPrompt({ state, scene: scene(), clipSeconds: 8 });
   assert.match(prompt, /ONE continuous 8\.0-second take/);
   assert.match(prompt, /with no cuts/);
   assert.doesNotMatch(prompt, /CUT TO/, "A single take has no cut markers");
@@ -44,7 +44,7 @@ function scene(overrides = {}) {
       { id: "b2", visualAction: "Close on Bilal under the awning, unmoving.", dialogueIds: ["d2"] },
     ],
   });
-  prompt = buildFilmPrompt({ state, scene: sequence, language: "en", clipSeconds: 12 });
+  prompt = buildFilmPrompt({ state, scene: sequence, clipSeconds: 12 });
   assert.match(prompt, /ONE continuous 12\.0-second video/, "One video, not several");
   assert.match(prompt, /cut internally into 2 shots/);
   assert.match(prompt, /single unbroken piece of footage/);
@@ -72,7 +72,7 @@ function scene(overrides = {}) {
   assert.match(prompt, /It was never yours to take/);
 
   // Beat times tile the clip exactly.
-  const beats = resolveBeats(sequence, "en", 12);
+  const beats = resolveBeats(sequence, 12);
   assert.equal(beats.length, 2);
   assert.equal(beats[0].startSeconds, 0);
   assert.equal(beats[1].endSeconds, 12, "The last shot ends exactly at the clip length");
@@ -85,7 +85,6 @@ function scene(overrides = {}) {
         { id: "b2", visualAction: "She speaks.", dialogueIds: ["d1", "d2"] },
       ],
     }),
-    "en",
     10,
   );
   assert.ok(mixed[0].endSeconds > 0.2, "A wordless shot is still on screen");
@@ -94,7 +93,6 @@ function scene(overrides = {}) {
   const silent = buildFilmPrompt({
     state,
     scene: scene({ dialogues: [] }),
-    language: "en",
     clipSeconds: 5,
   });
   assert.match(silent, /contains NO speech of any kind/);
@@ -111,24 +109,10 @@ function scene(overrides = {}) {
   const narratorOnly = buildFilmPrompt({
     state,
     scene: scene({ dialogues: [{ id: "s1-narration", character: "Narrator", text: "The city forgot her." }] }),
-    language: "en",
     clipSeconds: 5,
   });
   assert.match(narratorOnly, /NO speech of any kind/);
   assert.doesNotMatch(narratorOnly, /The city forgot her/);
-
-  // --- supplied speech (Urdu) is preserved, never regenerated -------------
-  const urdu = buildFilmPrompt({
-    state,
-    scene: scene({ dialogues: [{ id: "d1", character: "Ayesha", text: "میں واپس آئی ہوں۔" }] }),
-    language: "ur",
-    clipSeconds: 6,
-    suppliedSpeech: true,
-  });
-  assert.match(urdu, /speech track is supplied and must be preserved exactly/);
-  assert.match(urdu, /do not re-speak, re-time, translate, extend or add to it/);
-  assert.match(urdu, /Match mouth movement to the supplied speech/);
-  assert.match(urdu, /says exactly in Urdu/);
 
   // --- shot/dialogue assignment ------------------------------------------
   assert.equal(beatProblem(scene()), null, "No beats is always valid");
@@ -163,30 +147,25 @@ function scene(overrides = {}) {
     new RegExp(`up to ${MAX_BEATS} shots`),
   );
 
-  // --- the single-turn rule is Urdu-only ---------------------------------
-  assert.match(urduShotProblem(scene()), /one speaking turn per clip/);
-  assert.equal(urduShotProblem(scene({ dialogues: [{ id: "d1", character: "Ayesha", text: "ایک" }] })), null);
-  assert.match(
-    urduShotProblem(scene({ dialogues: [{ id: "d1", character: "Ayesha", text: "ایک" }], beats: [
-      { id: "b1", visualAction: "x", dialogueIds: ["d1"] },
-      { id: "b2", visualAction: "y", dialogueIds: [] },
-    ] })),
-    /cannot cut inside a clip/,
-  );
-
-  // English is NOT subject to it: two speakers in one clip is fine.
+  // Multiple English speakers may share one clip, and non-ASCII names remain valid.
   assert.equal(
-    clipProblem({ scene: scene(), language: "en", clipSeconds: 20 }),
+    clipProblem({ scene: scene(), clipSeconds: 20 }),
     null,
     "Two English speakers share one clip",
   );
-  assert.equal(clipProblem({ scene: sequence, language: "en", clipSeconds: 20 }), null);
-  assert.match(
-    clipProblem({ scene: scene(), language: "ur", clipSeconds: 20 }),
-    /one speaking turn per clip/,
+  assert.equal(clipProblem({ scene: sequence, clipSeconds: 20 }), null);
+  assert.equal(
+    clipProblem({ scene: scene({ dialogues: [{ id: "d1", character: "Zoë 李", text: "I came back." }] }), clipSeconds: 20 }),
+    null,
+    "International character names do not make an English scene invalid",
   );
+  const unsupported = clipProblem({
+    scene: scene({ dialogues: [{ id: "d1", character: "Ayesha", text: "میں واپس آئی ہوں۔" }] }),
+    clipSeconds: 20,
+  });
+  assert.match(unsupported, /English production only/);
   // Over-budget names the measurement and the fix, never truncates.
-  const over = clipProblem({ scene: scene(), language: "en", clipSeconds: 1.5 });
+  const over = clipProblem({ scene: scene(), clipSeconds: 1.5 });
   assert.match(over, /"Doorway" has about/);
   assert.match(over, /more than the/);
   assert.match(over, /Shorten a line, split the scene, or raise the clip length/);
@@ -196,7 +175,7 @@ function scene(overrides = {}) {
   assert.ok(shortDescriptor("x".repeat(400)).length <= 141);
 
   console.log(
-    "PASS: prose multi-shot prompts with explicit cuts and no pipes, recurring character details, audio continuity, unconditional silence, supplied-speech preservation, shot/line assignment, and the Urdu-only single-turn rule.",
+    "PASS: English-only video prompts, multi-shot assignment, character continuity, native audio direction, unsupported-script validation, and dialogue timing.",
   );
 })().catch((error) => {
   console.error(error);

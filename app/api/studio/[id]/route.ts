@@ -1,7 +1,9 @@
+import { registeredCharacter, sameCharacterGeneration } from "@/lib/film/character-generation";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createClient } from "@/lib/supabase/server";
+import { assertGeneratedMediaStorage } from "@/lib/supabase-storage";
 import { prisma } from "@/lib/prisma";
 import { loadStudio, saveStudio, StudioError } from "@/lib/studio/store";
 import { directorReply } from "@/lib/studio/ai";
@@ -14,7 +16,7 @@ import {
   startChatImage,
 } from "@/lib/studio/media";
 import { generateSceneMusic } from "@/lib/audio/music-service";
-import { DEFAULT_STUDIO_EDIT, MAX_STORY_CHARACTERS, MAX_STORY_SCENES, sceneEdit, type StudioMessage } from "@/types/studio";
+import { DEFAULT_STUDIO_EDIT, MAX_STORY_CHARACTERS, MAX_STORY_SCENES, sceneEdit, type StudioImageRequest, type StudioMessage } from "@/types/studio";
 import {
   characterReferences,
   continuityProblem,
@@ -22,7 +24,14 @@ import {
 } from "@/lib/studio/identity";
 import { reviewTake } from "@/lib/studio/continuity";
 import { pollQwenImage } from "@/lib/studio/qwen";
-import { pollLtxVideo, nativeVideoEnabled } from "@/lib/studio/ltx";
+import { imageBackend } from "@/lib/studio/image-backend";
+import { readOwnedPortrait } from "@/lib/studio/portrait-asset";
+import { archiveRetainedCloudflareImage } from "@/lib/studio/cloudflare";
+import { assertStoryboardSpoolCapacity, inspectPortraitRetention, markStoryboardPublished, RecoverySpoolError } from "@/lib/studio/storyboard-spool";
+import { pollLtxVideo, nativeVideoEnabled, mediaSource } from "@/lib/studio/ltx";
+import { previewPreparationRepair } from "@/lib/film/preparation-repair";
+import { resolveVisualBible } from "@/lib/film/visual-bible";
+import { shotVideoCurrent } from "@/lib/studio/shot-video-state";
 import { studioEditSchema, textOverlaySchema } from "@/lib/studio/edits";
 import {
   applyFilmScript,
@@ -40,8 +49,16 @@ import {
   generationLockMs,
 } from "@/lib/film/duration";
 import { beatProblem } from "@/lib/film/shots";
+import { plannedShotProblem, plannedShotRequirements, prepareMissingShotPlans } from "@/lib/film/planned-shots";
+import { storyboardApprovalCurrent } from "@/lib/studio/storyboard-approval";
+import { verifyStoryboardAsset } from "@/lib/studio/storyboard-asset";
+import { verifyShotVideoAsset } from "@/lib/studio/shot-video-asset";
+import { appendSelectedShots } from "@/lib/film/shot-timeline";
 import { assembleClips, filmGeneration } from "@/lib/film/generate";
-import { generationBlockedReason } from "@/lib/film/language";
+import {
+  generationBlockedReason,
+  unsupportedProductionTextProblem,
+} from "@/lib/film/language";
 import {
   deleteClip,
   markStaleClips,
@@ -52,6 +69,7 @@ import {
   relinkClips,
   splitClip,
   trimClip,
+  trimReviewKey,
   undo as undoEdit,
 } from "@/lib/film/edit";
 import { listSceneJobs } from "@/lib/studio/scene-jobs";
@@ -62,7 +80,7 @@ export const maxDuration = 180;
 type Context = { params: Promise<{ id: string }> };
 const editSchema = studioEditSchema;
 const creativeBriefSchema = z.object({
-  audience: z.string().max(500).optional(), purpose: z.string().max(500).optional(),
+  setting: z.string().max(1000).optional(), audience: z.string().max(500).optional(), purpose: z.string().max(500).optional(),
   tone: z.string().max(500).optional(), genre: z.string().max(500).optional(), ending: z.string().max(1500).optional(),
 }).strict();
 const directionSchema = z.object({
@@ -75,13 +93,26 @@ const directionSchema = z.object({
   expression: z.record(z.string().max(100), z.string().max(1000)).optional(),
 }).strict();
 const actionSchema = z.discriminatedUnion("action", [
-  z.object({ action: z.literal("detectCast") }),
+  z.object({ action: z.literal("visualBible"), expectedRevision: z.number().int().nonnegative(), visualBible: z.object({ version: z.literal(1), medium: z.string().max(1000), artisticTreatment: z.string().max(2000), colorPalette: z.string().max(1000), lighting: z.string().max(1000), environment: z.string().max(4000), characterGuidance: z.string().max(2000), wardrobeGuidance: z.string().max(2000) }).strict() }).strict(),
+  z.object({ action: z.literal("repairPreparation"), expectedRevision: z.number().int().nonnegative() }).strict(),
+  z.object({ action: z.literal("planMissingShots"), sceneId: z.string().min(1).max(100).optional(), expectedRevision: z.number().int().nonnegative() }).strict(),
+  z.object({ action: z.literal("shotTimeline"), operation: z.enum(["append", "appendAvailable", "relink"]), sceneId: z.string().min(1).max(100).optional(), shotId: z.string().min(1).max(300).optional(), clipId: z.string().min(1).max(100).optional(), expectedRevision: z.number().int().nonnegative() }).strict(),
+  z.object({ action: z.literal("shotVideoSelection"), sceneId: z.string().min(1).max(100), shotId: z.string().min(1).max(300), takeId: z.string().min(1).max(100), expectedRevision: z.number().int().nonnegative() }).strict(),
+  z.object({ action: z.literal("storyboardSelection"), operation: z.enum(["select", "approve", "revoke"]), sceneId: z.string().min(1).max(100), shotId: z.string().min(1).max(300), storyboardId: z.string().min(1).max(100), expectedRevision: z.number().int().nonnegative() }).strict(),
+  z.object({ action: z.literal("plannedShots"), sceneId: z.string().min(1).max(100), expectedRevision: z.number().int().nonnegative(), shots: z.array(z.object({
+    id: z.string().min(1).max(300), sceneId: z.string().min(1).max(100), visualAction: z.string().trim().min(1).max(4000),
+    dialogueIds: z.array(z.string().max(100)).max(12), characterIds: z.array(z.string().max(100)).max(12), expectedSeconds: z.number().finite().min(0.5).max(180), recommendedSeconds: z.number().finite().min(0.5).max(180).optional(), durationRationale: z.string().max(300).optional(),
+    camera: z.string().max(1000), wardrobe: z.record(z.string().max(100), z.string().max(1000)), wardrobeResetIds: z.array(z.string().max(100)).max(12).optional(), referenceIds: z.array(z.string().max(100)).max(12), requirementsRevision: z.string().max(80).optional(), promptRecipe: z.enum(["film-bible-2", "film-bible-3", "film-bible-4", "film-bible-5", "film-bible-6"]).optional(), startingFrame: z.string().max(4000).optional(), locationOverride: z.string().max(1000).optional(), castReview: z.boolean().optional(), narrativeReview: z.boolean().optional(),
+    purpose: z.string().max(1000).optional(), shotType: z.string().max(200).optional(), framing: z.string().max(1000).optional(), movement: z.string().max(1000).optional(), composition: z.string().max(1000).optional(), continuity: z.string().max(1000).optional(),
+  }).strict()).min(1).max(8) }).strict(),
+  z.object({ action: z.literal("detectCast"), expectedRevision: z.number().int().nonnegative() }),
   z.object({ action: z.literal("autoDirect"), requestId: z.string().uuid() }),
   z.object({ action: z.literal("answerGenerateAll"), offerId: z.string().uuid() }),
-  z.object({ action: z.literal("createCharacter"), name: z.string().trim().min(1).max(100), appearance: z.string().max(5000).default("") }),
-  z.object({ action: z.literal("removeCharacter"), characterId: z.string().max(100) }),
-  z.object({ action: z.literal("lockCharacters") }),
-  z.object({ action: z.literal("generatePortrait"), characterId: z.string().max(100), requestId: z.string().uuid() }),
+  z.object({ action: z.literal("createCharacter"), expectedRevision: z.number().int().nonnegative(), name: z.string().trim().min(1).max(100), appearance: z.string().max(5000).default("") }),
+  z.object({ action: z.literal("removeCharacter"), expectedRevision: z.number().int().nonnegative(), characterId: z.string().max(100) }),
+  z.object({ action: z.literal("lockCharacters"), expectedRevision: z.number().int().nonnegative() }),
+  z.object({ action: z.literal("generatePortrait"), characterId: z.string().max(100), requestId: z.string().uuid(), expectedRevision: z.number().int().nonnegative().optional() }),
+  z.object({ action: z.literal("recoverPortrait"), characterId: z.string().max(100), requestId: z.string().uuid(), expectedRevision: z.number().int().nonnegative() }).strict(),
   z.object({ action: z.literal("sceneList"), operation: z.enum(["add", "remove", "move", "undo"]),
     sceneId: z.string().max(100).optional(), toIndex: z.number().int().min(0).max(23).optional() }),
   z.object({ action: z.literal("undoScript") }),
@@ -105,6 +136,7 @@ const actionSchema = z.discriminatedUnion("action", [
     characterId: z.string(),
     referenceId: z.string(),
     operation: z.enum(["primary", "remove"]),
+    expectedRevision: z.number().int().nonnegative(),
   }),
   z.object({ action: z.literal("applyEdits"), messageId: z.string() }),
   z.object({ action: z.literal("undoEdits") }),
@@ -112,6 +144,7 @@ const actionSchema = z.discriminatedUnion("action", [
     action: z.literal("character"),
     characterId: z.string(),
     name: z.string().trim().min(1, "Give this character a name.").max(100),
+    expectedRevision: z.number().int().nonnegative(),
     // Step 2 shows this field directly, so the message has to read as advice.
     appearance: z
       .string()
@@ -120,6 +153,8 @@ const actionSchema = z.discriminatedUnion("action", [
     locked: z.boolean(),
     motivation: z.string().max(1500).optional(),
     relationships: z.string().max(1500).optional(),
+    wardrobeDefault: z.string().max(1000).optional(),
+    temporaryAppearance: z.string().max(1000).optional(),
   }),
   z.object({
     action: z.literal("scene"),
@@ -214,6 +249,7 @@ const actionSchema = z.discriminatedUnion("action", [
         sourceIn: z.number().min(0).max(600).optional(),
         sourceOut: z.number().min(0).max(600).optional(),
       }),
+      z.object({ kind: z.literal("reviewTrim"), clipId: z.string().max(100) }),
       z.object({
         kind: z.literal("split"),
         clipId: z.string().max(100),
@@ -270,37 +306,29 @@ const actionSchema = z.discriminatedUnion("action", [
       z.object({ kind: z.literal("reorder"), dialogueIds: z.array(z.string().max(100)).max(12) }),
     ]),
   }),
-  // Urdu only: English speech is generated natively and is not selectable.
-  z.object({
-    action: z.literal("voice"),
-    characterId: z.string().max(100),
-    voice: z
-      .object({
-        archetype: z.string().trim().min(1).max(60),
-        gender: z.string().trim().max(30),
-        label: z.string().trim().max(100),
-      })
-      .nullable(),
-  }),
   z.object({
     action: z.literal("workflow"),
+    expectedRevision: z.number().int().nonnegative().optional(),
     patch: z
       .object({
         step: z.enum(["setup", "script", "generate", "edit"]).optional(),
-        language: z.enum(["en", "ur"]).optional(),
+        language: z.literal("en").optional(),
         assist: z.enum(["guided", "custom"]).optional(),
         format: z.literal("landscape").optional(),
         title: z.string().trim().min(1).max(160).optional(),
         premise: z.string().max(5000).optional(),
         visualStyle: z.string().max(4000).optional(),
         sourceScript: z.string().max(24000).optional(),
+        storyInputMode: z.enum(["idea", "script"]).optional(),
         creativeBrief: creativeBriefSchema.optional(),
+        setupCharacters: z.array(z.object({ trainedCharacterId: z.string().min(1).max(100).optional(), id: z.string().uuid(), name: z.string().trim().min(1).max(100), appearance: z.string().max(4000), narrativeRole: z.string().max(1000), personality: z.string().max(1500), motivation: z.string().max(1500), background: z.string().max(1500), relationships: z.string().max(1500), wardrobeDefault: z.string().max(1000) }).strict()).max(MAX_STORY_CHARACTERS).optional(),
         directionMode: z.enum(["omni", "director"]).optional(),
         // null clears a count so Omni decides it again.
         storyPlan: z
           .object({
             sceneCount: z.number().int().min(1).max(MAX_STORY_SCENES).nullable().optional(),
             characterCount: z.number().int().min(1).max(MAX_STORY_CHARACTERS).nullable().optional(),
+            targetSeconds: z.number().finite().min(1).max(180).nullable().optional(),
           })
           .strict()
           .optional(),
@@ -311,7 +339,7 @@ const actionSchema = z.discriminatedUnion("action", [
       .strict(),
   }),
 ]);
-function failure(error: unknown) {
+function failure(error: unknown, portraitNotSubmitted = false) {
   if (error instanceof z.ZodError)
     return NextResponse.json(
       { error: error.issues[0]?.message || "Invalid request." },
@@ -319,6 +347,7 @@ function failure(error: unknown) {
     );
   return NextResponse.json(
     {
+      ...(portraitNotSubmitted ? { portraitSubmission: "not_submitted" } : {}),
       error:
         error instanceof StudioError
           ? error.message
@@ -326,6 +355,10 @@ function failure(error: unknown) {
     },
     { status: error instanceof StudioError ? error.status : 500 },
   );
+}
+// Portrait spool keys must survive jsonb object-key reordering across reloads.
+function portraitRecoveryRequest(request: StudioImageRequest): StudioImageRequest {
+  return JSON.parse(JSON.stringify(request, (_key, value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b))) : value)) as StudioImageRequest;
 }
 export async function GET(_req: Request, context: Context) {
   try {
@@ -362,12 +395,16 @@ export async function DELETE(_req: Request, context: Context) {
   }
 }
 export async function POST(req: Request, context: Context) {
+  let portraitPhase: "not_submitted" | "may_have_submitted" | undefined;
+  let portraitRequestKey: string | undefined;
+  let portraitRecoveryStage: "request_lookup" | "spool_lookup" | "storage" | "workspace_publication" | undefined;
   try {
     const {
       data: { user },
     } = await (await createClient()).auth.getUser();
     if (!user) throw new StudioError("Unauthorized", 401);
     const body = actionSchema.parse(await req.json());
+    if (body.action === "generatePortrait") { portraitPhase = "not_submitted"; portraitRequestKey = createHash("sha256").update(body.requestId).digest("hex").slice(0, 12); }
     let loaded = await loadStudio(user.id, (await context.params).id);
     if (
       body.action !== "assist" && loaded.state.operation &&
@@ -379,6 +416,7 @@ export async function POST(req: Request, context: Context) {
         409,
       );
     let state = structuredClone(loaded.state);
+    if ((body.action === "detectCast" || body.action === "createCharacter" || body.action === "removeCharacter" || body.action === "lockCharacters") && body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before changing characters.", 409);
     // An assistant turn returns a proposal alongside the unchanged project.
     let assist: AssistReply | undefined;
     // Things the user must be told but which are not failures.
@@ -411,27 +449,61 @@ export async function POST(req: Request, context: Context) {
           "This image is already being generated or is ready.",
           409,
         );
+      await assertGeneratedMediaStorage("image");
+      const isPortrait = Boolean(message.portraitCharacterId);
+      const recoverable = isPortrait && imageBackend().cloudflare && !!message.requestId;
+      if (recoverable) await assertStoryboardSpoolCapacity();
+      message.imageRequest.variation = (message.imageRequest.variation || 0) + 1;
       state.operation = {
         id: randomUUID(),
         startedAt: new Date().toISOString(),
       };
       // Persist the conversation and reserve the revision before a billable call.
       await saveStudio(loaded, state);
+      if (isPortrait) console.info("[studio-portrait]", JSON.stringify({ event: "request_reserved", requestKey: portraitRequestKey }));
       loaded = await loadStudio(user.id, loaded.project.id);
       state.revision = loaded.state.revision;
       delete message.imageError;
-      message.imageRequest.variation =
-        (message.imageRequest.variation || 0) + 1;
+      const generationStartedAt = Date.now();
+      if (isPortrait) {
+        console.info("[studio-portrait]", JSON.stringify({
+          event: "provider_preparation_started",
+          requestKey: portraitRequestKey,
+          referenceCount: message.imageRequest.referenceIds.length,
+          attempt: message.imageRequest.variation,
+        }));
+      }
       try {
+        if (isPortrait) portraitPhase = "may_have_submitted";
         message.image = await startChatImage(
           loaded.project.id,
-          message.imageRequest,
+          recoverable ? portraitRecoveryRequest(message.imageRequest) : message.imageRequest,
+          isPortrait ? "Character portrait" : "Director image",
+          recoverable ? { jobId: `portrait:${message.requestId}` } : undefined,
         );
+        if (isPortrait) {
+          console.info("[studio-portrait]", JSON.stringify({
+            event: "result_ready",
+            requestKey: portraitRequestKey,
+            durationMs: Date.now() - generationStartedAt,
+            status: message.image.status,
+            stored: message.image.stored === true,
+          }));
+        }
       } catch (cause) {
         message.imageError =
           cause instanceof StudioError
             ? cause.message
             : "Image generation could not start. Please try again.";
+        if (isPortrait) {
+          console.warn("[studio-portrait]", JSON.stringify({
+            event: "request_failed",
+            requestKey: portraitRequestKey,
+            durationMs: Date.now() - generationStartedAt,
+            category: cause instanceof StudioError ? "provider_or_storage_error" : "unclassified_error",
+            status: cause instanceof StudioError ? cause.status : undefined,
+          }));
+        }
       }
       delete state.operation;
     };
@@ -462,6 +534,8 @@ export async function POST(req: Request, context: Context) {
       delete state.operation;
     };
     if (body.action === "chat") {
+      const unavailable = generationBlockedReason(state.language);
+      if (unavailable) throw new StudioError(unavailable, 409);
       state.mode = body.mode || state.mode || "discover";
       if (state.messages.length >= 200)
         throw new StudioError(
@@ -538,6 +612,8 @@ export async function POST(req: Request, context: Context) {
         delete assistant.choices;
       }
     } else if (body.action === "generateChatImage") {
+      const unavailable = generationBlockedReason(state.language);
+      if (unavailable) throw new StudioError(unavailable, 409);
       const message = state.messages.find(
         (item) => item.id === body.messageId && item.role === "assistant",
       );
@@ -554,6 +630,7 @@ export async function POST(req: Request, context: Context) {
       if (!take) throw new StudioError("Take not found.", 404);
       await checkAppearance(take);
     } else if (body.action === "reference") {
+      if (body.expectedRevision !== undefined && body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before changing references.", 409);
       const character = state.characters.find(
         (item) => item.id === body.characterId,
       );
@@ -616,6 +693,8 @@ export async function POST(req: Request, context: Context) {
       delete state.undoTimeline;
       delete state.undoEdits;
     } else if (body.action === "autoDirect") {
+      const unavailable = generationBlockedReason(state.language);
+      if (unavailable) throw new StudioError(unavailable, 409);
       if (!state.scenes.length) throw new StudioError("Build the script first, then Omni can fill in the scene details.");
       if (state.autoDirected?.requestId === body.requestId) {
         notices.push("Omni already filled in these scene details.");
@@ -644,7 +723,11 @@ export async function POST(req: Request, context: Context) {
       // the question for good. A stale offer id changes nothing.
       if (state.generateAllOffer?.id === body.offerId) delete state.generateAllOffer;
     } else if (body.action === "detectCast") {
+      const unavailable = generationBlockedReason(state.language);
+      if (unavailable) throw new StudioError(unavailable, 409);
       if ((state.sourceScript ?? "").trim().length < 40) throw new StudioError("Paste your script first, then Omni can find its characters.");
+      const unsupportedText = unsupportedProductionTextProblem([state.sourceScript ?? ""]);
+      if (unsupportedText) throw new StudioError(unsupportedText, 422);
       const found = await detectScriptCast(state.sourceScript as string);
       const taken = new Set(state.characters.map((item) => item.name.toLowerCase()));
       const added: string[] = [];
@@ -665,7 +748,7 @@ export async function POST(req: Request, context: Context) {
     } else if (body.action === "createCharacter") {
       if (state.characters.length >= 12) throw new StudioError("A story supports up to 12 characters.");
       if (state.characters.some(item => item.name.toLowerCase() === body.name.toLowerCase())) throw new StudioError("Choose a unique character name.");
-      state.characters.push({ id: randomUUID(), name: body.name, appearance: body.appearance, locked: false, origin: "user" });
+      state.characters.push({ id: randomUUID(), name: body.name, appearance: body.appearance, generation: { source: "custom" }, locked: false, origin: "user" });
       // A named character is part of the cast, so the planned count grows with it.
       if (state.storyPlan?.characterCount !== undefined && state.storyPlan.characterCount < state.characters.length)
         state.storyPlan.characterCount = state.characters.length;
@@ -678,6 +761,9 @@ export async function POST(req: Request, context: Context) {
       state.characters = state.characters.filter(item => item.id !== character.id);
       notices.push("Character removed. Undo script change restores the character and references.");
     } else if (body.action === "generatePortrait") {
+      if (body.expectedRevision !== undefined && body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before generating a portrait.", 409);
+      const unavailable = generationBlockedReason(state.language);
+      if (unavailable) throw new StudioError(unavailable, 409);
       const character = state.characters.find(item => item.id === body.characterId);
       if (!character) throw new StudioError("Character not found.", 404);
       const existing = state.messages.find(item => item.requestId === body.requestId);
@@ -686,16 +772,41 @@ export async function POST(req: Request, context: Context) {
         const message = makeMessage(`Concept portrait for ${character.name}. Review it before adding it as a reference.`, "assistant", "plan");
         message.requestId = body.requestId;
         message.portraitCharacterId = character.id;
-        message.imageRequest = { prompt: `Character reference portrait, clear face and silhouette, neutral background, no text. ${character.name}: ${character.appearance}. Visual style: ${state.visualStyle || state.world}.`,
+        message.portraitStorageRequired = true;
+        message.imageRequest = { prompt: `Individual character reference, close three-quarter portrait from head to upper thighs; face large and sharply visible, hair and characteristic clothing clearly visible, neutral even lighting, minimal unobtrusive background, no text. ${character.name}: ${character.appearance}${character.wardrobeDefault ? `; wardrobe: ${character.wardrobeDefault}` : ""}. Visual style: ${state.visualStyle || state.world}.`,
           referenceIds: characterReferences(character).map(item => item.id) };
         state.messages.push(message);
         await submitChatImage(message);
       }
+    } else if (body.action === "recoverPortrait") {
+      portraitRecoveryStage = "request_lookup";
+      if (body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before recovering the portrait.", 409);
+      const message = state.messages.find(item => item.requestId === body.requestId && item.portraitCharacterId === body.characterId);
+      if (!message?.imageRequest || !state.characters.some(character => character.id === body.characterId)) { console.warn("[studio-portrait-recovery]", JSON.stringify({ stage: "request_lookup", outcome: "request_not_found" })); throw new StudioError("Portrait request not found in this project.", 404); }
+      if (message.image?.status === "complete" && message.image.stored) { await readOwnedPortrait(loaded.project.id, message); console.info("[studio-portrait-recovery]", JSON.stringify({ stage: "stored_image_check", outcome: "already_published" })); return NextResponse.json({ state, capability: clipCapability() }); }
+      const recoveryId = `portrait:${body.requestId}`;
+      const recoveryRequest = portraitRecoveryRequest(message.imageRequest);
+      portraitRecoveryStage = "spool_lookup";
+      try {
+        if (!await inspectPortraitRetention(loaded.project.id, recoveryId, recoveryRequest)) { console.warn("[studio-portrait-recovery]", JSON.stringify({ stage: "spool_lookup", outcome: "metadata_missing_or_request_mismatch" })); throw new StudioError("No retained output matches this saved request in the recovery directory. Review saved requests and provider history before requesting another image.", 409); }
+      } catch (error) {
+        if (error instanceof RecoverySpoolError) { console.warn("[studio-portrait-recovery]", JSON.stringify({ stage: "spool_lookup", outcome: error.code })); throw new StudioError(error.code === "directory_unavailable" ? "The recovery directory is unavailable. Check the configured persistent volume." : error.code === "association_mismatch" ? "The retained output does not match this saved request. It was not published." : error.code === "image_missing" ? "Retained metadata exists but its image bytes are missing. The file was preserved." : "Retained image metadata or integrity verification failed. The file was preserved.", 409); }
+        throw error;
+      }
+      console.info("[studio-portrait-recovery]", JSON.stringify({ stage: "spool_lookup", outcome: "matched" }));
+      portraitRecoveryStage = "storage";
+      await assertGeneratedMediaStorage("image");
+      message.image = await archiveRetainedCloudflareImage(loaded.project.id, recoveryId, recoveryRequest);
+      delete message.imageError;
     } else if (body.action === "character") {
+      if (body.expectedRevision !== undefined && body.expectedRevision !== loaded.state.revision)
+        throw new StudioError("This project changed. Reload before saving the character.", 409);
       const character = state.characters.find(
         (item) => item.id === body.characterId,
       );
       if (!character) throw new StudioError("Character not found.", 404);
+      if (character.locked && (character.name !== body.name || character.appearance !== body.appearance))
+        throw new StudioError("Unlock this character before changing their identity.", 409);
       if (body.locked && !characterReferences(character).length)
         throw new StudioError(
           "Add at least one reference image before locking this character.",
@@ -732,6 +843,8 @@ export async function POST(req: Request, context: Context) {
         origin: "user",
         ...(body.motivation !== undefined ? { motivation: body.motivation } : {}),
         ...(body.relationships !== undefined ? { relationships: body.relationships } : {}),
+        ...(body.wardrobeDefault !== undefined ? { wardrobeDefault: body.wardrobeDefault } : {}),
+        ...(body.temporaryAppearance !== undefined ? { temporaryAppearance: body.temporaryAppearance } : {}),
       });
     } else if (body.action === "lockCharacters") {
       const referenced = state.characters.filter((character) => characterReferences(character).length);
@@ -764,6 +877,10 @@ export async function POST(req: Request, context: Context) {
         outdated: true,
       });
     } else if (body.action === "generate") {
+      const unavailable = generationBlockedReason(state.language);
+      if (unavailable) throw new StudioError(unavailable, 409);
+      if (body.kind === "image" || body.kind === "video")
+        await assertGeneratedMediaStorage(body.kind);
       if (nativeVideoEnabled() && ["voice", "music"].includes(body.kind))
         throw new StudioError("Videos now include their own speech, music and sound effects. Describe the sound in your scene request.");
       // Reserve this project before any billable request. A simultaneous request
@@ -833,7 +950,7 @@ export async function POST(req: Request, context: Context) {
         ),
         ...state.messages.flatMap((message) =>
           message.image
-            ? [{ sceneId: `chat-${message.id}`, take: message.image }]
+            ? [{ sceneId: `chat-${message.id}`, take: message.image, validatePortrait: message.portraitStorageRequired === true }]
             : [],
         ),
       ].filter(
@@ -843,13 +960,13 @@ export async function POST(req: Request, context: Context) {
           !take.stored,
       );
       await Promise.all(
-        pending.map(async ({ sceneId, take }) => {
+        pending.map(async ({ sceneId, take, ...metadata }) => {
           if (take.provider === "modal-ltx") {
             await pollLtxVideo(loaded.project.id, sceneId, take);
             return;
           }
           if (take.provider === "qwen") {
-            await pollQwenImage(loaded.project.id, take);
+            await pollQwenImage(loaded.project.id, take, { validatePortrait: "validatePortrait" in metadata && metadata.validatePortrait === true });
             return;
           }
           const details = await magicHour(
@@ -863,7 +980,7 @@ export async function POST(req: Request, context: Context) {
               "The provider could not generate this take. Please try a revised prompt.";
           if (take.status === "complete" && take.url) {
             try {
-              await archiveTake(loaded.project.id, sceneId, take);
+              await archiveTake(loaded.project.id, sceneId, take, { validatePortrait: "validatePortrait" in metadata && metadata.validatePortrait === true });
             } catch {
               take.error =
                 "This take is ready, but a permanent copy could not be saved. Refresh media status to retry storage.";
@@ -972,10 +1089,12 @@ export async function POST(req: Request, context: Context) {
         }
       }
     } else if (body.action === "script") {
+      const unavailable = generationBlockedReason(state.language);
+      if (unavailable) throw new StudioError(unavailable, 409);
       const script = await generateFilmScript({
-        state,
+        state: state.storyInputMode === "idea" ? { ...state, sourceScript: undefined } : state,
         idea: state.premise || state.title,
-        sourceScript: state.sourceScript,
+        sourceScript: state.storyInputMode === "idea" ? undefined : state.sourceScript,
       });
       // Shared with the landing page's preview, so a visitor sees the same
       // structure the signed-in product builds.
@@ -983,6 +1102,8 @@ export async function POST(req: Request, context: Context) {
       // The offer named the old scenes; a rebuilt script must be directed again.
       delete state.generateAllOffer;
         } else if (body.action === "assist") {
+      const unavailable = generationBlockedReason(state.language);
+      if (unavailable) throw new StudioError(unavailable, 409);
       const scene = body.sceneId
         ? state.scenes.find((item) => item.id === body.sceneId)
         : undefined;
@@ -1007,6 +1128,85 @@ export async function POST(req: Request, context: Context) {
       // Do not save this old snapshot after a slow model turn: blur-saves and
       // scene jobs may have advanced the revision while the assistant thought.
       return NextResponse.json({ assist, state: (await loadStudio(user.id, loaded.project.id)).state, capability: clipCapability() });
+    } else if (body.action === "shotVideoSelection") {
+      if (body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before selecting a take.", 409);
+      const take = state.shotVideoTakes?.find(item => item.id === body.takeId && item.sceneId === body.sceneId && item.shotId === body.shotId && item.status === "complete");
+      if (!take || !shotVideoCurrent(state, take)) throw new StudioError("This take is unavailable or stale.", 409);
+      const source = mediaSource(take.assetUrl);
+      const url = new URL(source.url);
+      if (url.host !== new URL(process.env.NEXT_PUBLIC_SUPABASE_URL!).host || !url.pathname.endsWith(`/studio/${encodeURIComponent(loaded.project.id)}/${encodeURIComponent(take.sceneId)}/${encodeURIComponent(take.assetId)}.mp4`)) throw new StudioError("Video asset does not belong to this workspace.", 403);
+      const response = await fetch(source.url, { headers: { ...source.headers, Range: "bytes=0-15" }, signal: AbortSignal.timeout(15000), redirect: "error" });
+      if (!response.ok || !/^video\/mp4(?:;|$)/i.test(response.headers.get("content-type") ?? "")) throw new StudioError("Video asset is unavailable.", 404);
+      await response.body?.cancel();
+      state.selectedShotVideos = { ...state.selectedShotVideos, [JSON.stringify([body.sceneId, body.shotId])]: take.id };
+    } else if (body.action === "shotTimeline") {
+      if (body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before editing the timeline.", 409);
+      if (body.operation === "append") {
+        if (body.shotId && !body.sceneId) throw new StudioError("Choose a scene for the shot.");
+        const result = appendSelectedShots(state, body.sceneId, body.shotId);
+        if ("problem" in result) throw new StudioError(result.problem);
+        for (const take of result.takes) {
+          if (!shotVideoCurrent(state, take)) throw new StudioError(`Shot ${take.shotId} has stale requirements or approval.`, 409);
+          await verifyShotVideoAsset(loaded.project.id, take);
+        }
+        state = pushHistory(state, result.clips); state.timeline = [...new Set(result.clips.map(clip => clip.sceneId))]; state.step = "edit";
+      } else if (body.operation === "appendAvailable") {
+        let clips = state.clips ?? [];
+        let added = 0, skipped = 0;
+        for (const scene of state.scenes) for (const shot of scene.plannedShots ?? []) {
+          if (clips.some(clip => clip.sceneId === scene.id && (clip.shotId === shot.id || !clip.shotId))) { skipped++; continue; }
+          const take = state.shotVideoTakes?.find(item => item.id === state.selectedShotVideos?.[JSON.stringify([scene.id, shot.id])] && item.sceneId === scene.id && item.shotId === shot.id);
+          if (!take || !shotVideoCurrent(state, take)) { skipped++; continue; }
+          try { await verifyShotVideoAsset(loaded.project.id, take); } catch { skipped++; continue; }
+          const result = appendSelectedShots({ ...state, clips }, scene.id, shot.id);
+          if ("problem" in result) { skipped++; continue; }
+          clips = result.clips; added++;
+        }
+        if (!added) throw new StudioError("No available selected shots can be added. Existing timeline clips were preserved.", 409);
+        state = pushHistory(state, clips); state.timeline = [...new Set(clips.map(clip => clip.sceneId))]; state.step = "edit";
+        notices.push(`Added ${added} selected shot${added === 1 ? "" : "s"}; ${skipped} unavailable or already present.`);
+      } else {
+        const clip = state.clips?.find(item => item.id === body.clipId && item.shotId);
+        if (!clip?.shotId) throw new StudioError("Shot clip not found.", 404);
+        const take = state.shotVideoTakes?.find(item => item.id === state.selectedShotVideos?.[JSON.stringify([clip.sceneId, clip.shotId])] && item.sceneId === clip.sceneId && item.shotId === clip.shotId);
+        if (!take || !shotVideoCurrent(state, take)) throw new StudioError("Select a current shot take before relinking.", 409);
+        await verifyShotVideoAsset(loaded.project.id, take);
+        const outcome = relinkClips(state, [{ ...clip, stale: true }]);
+        if (!outcome.relinked) throw new StudioError(outcome.notes.join(" ") || "Shot clip cannot be relinked.");
+        state = pushHistory(state, (state.clips ?? []).map(item => item.id === clip.id ? outcome.clips[0] : item));
+        notices.push(...outcome.notes);
+      }
+    } else if (body.action === "storyboardSelection") {
+      if (body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before changing storyboard approval.", 409);
+      const scene = state.scenes.find(item => item.id === body.sceneId);
+      const shot = scene?.plannedShots?.find(item => item.id === body.shotId);
+      const board = state.storyboards?.find(item => item.id === body.storyboardId && item.sceneId === body.sceneId && item.shotId === body.shotId);
+      if (!scene || !shot || !board) throw new StudioError("Storyboard not found.", 404);
+      const selectionKey = JSON.stringify([scene.id, shot.id]);
+      if (body.operation === "select") state.selectedStoryboards = { ...state.selectedStoryboards, [selectionKey]: board.id };
+      else if (body.operation === "revoke") { delete board.approvedAt; delete board.approvedFingerprint; }
+      else {
+        if (state.selectedStoryboards?.[selectionKey] !== board.id) throw new StudioError("Select this storyboard before approving it.");
+        if (!storyboardApprovalCurrent({ state, scene, shot, storyboard: board, approval: { storyboardId: board.id, fingerprint: board.fingerprint } })) throw new StudioError("This storyboard is stale or unavailable. Generate a current version before approval.", 409);
+        await verifyStoryboardAsset(loaded.project.id, board);
+        board.approvedAt = new Date().toISOString(); board.approvedFingerprint = board.fingerprint;
+      }
+    } else if (body.action === "planMissingShots") {
+      if (body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before planning shots.", 409);
+      if (body.sceneId && !state.scenes.some(scene => scene.id === body.sceneId)) throw new StudioError("Scene not found.", 404);
+      const result = prepareMissingShotPlans(state, clipCapability().options, body.sceneId);
+      for (const scene of result.prepared) for (const shot of scene.plannedShots ?? [])
+        shot.requirementsRevision = `v1:${createHash("sha256").update(plannedShotRequirements(state, scene, shot)).digest("hex")}`;
+      notices.push(`${result.prepared.length} scene(s) planned.${result.skipped.length ? ` ${result.skipped.map(item => `${state.scenes.find(scene => scene.id === item.sceneId)?.title}: ${item.reason}`).join(" ")}` : ""}`);
+    } else if (body.action === "plannedShots") {
+      if (body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload it before saving the shot plan.", 409);
+      const scene = state.scenes.find(item => item.id === body.sceneId);
+      if (!scene) throw new StudioError("Scene not found.", 404);
+      const problem = plannedShotProblem(scene, body.shots, clipCapability().options);
+      if (problem) throw new StudioError(problem);
+      const knownReferences = new Set(state.characters.flatMap(character => (character.references ?? []).map(reference => reference.id).concat(character.referenceId ? [character.referenceId] : [])));
+      if (body.shots.some(shot => shot.referenceIds.some(id => !knownReferences.has(id)))) throw new StudioError("Shot references must belong to this project.");
+      scene.plannedShots = body.shots.map(shot => ({ ...shot, requirementsRevision: `v1:${createHash("sha256").update(plannedShotRequirements(state, scene, shot)).digest("hex")}` }));
     } else if (body.action === "scenePatch") {
       const scene = state.scenes.find((item) => item.id === body.sceneId);
       if (!scene) throw new StudioError("Scene not found.", 404);
@@ -1049,6 +1249,7 @@ export async function POST(req: Request, context: Context) {
       }
       if (JSON.stringify(scene) !== JSON.stringify(loaded.state.scenes.find(item => item.id === scene.id))) scene.outdated = true;
     } else if (body.action === "assemble") {
+      if (state.clips?.some(clip => clip.shotId)) throw new StudioError("The timeline contains shot videos. Remove them explicitly before assembling legacy scene videos.", 409);
       // One clip per scene, in scene order. A scene with internal cuts stays a
       // single clip here; splitting it is the editor's job, not generation's.
       //
@@ -1058,12 +1259,12 @@ export async function POST(req: Request, context: Context) {
       // not looking at.
       // Enforced on the server as well as in the interface, so the rule cannot
       // be bypassed by calling the API directly.
-      const unavailable = generationBlockedReason(state.language);
-      if (unavailable) throw new StudioError(unavailable, 503);
       const { jobs } = await listSceneJobs(user.id, loaded.project.id);
       // Prisma widens the enum columns to `string`; the shape is otherwise the
       // one the client sees, so this narrows rather than reinterprets.
-      const generation = filmGeneration(state, jobs as unknown as SceneJob[]);
+      const generation = filmGeneration(state, jobs as unknown as SceneJob[], undefined, {
+        allowExistingTakes: state.language === "ur",
+      });
       // Work in flight is reported first: a scene mid-render is not "missing a
       // video", and saying so would read as though nothing were happening.
       if (generation.working)
@@ -1100,6 +1301,11 @@ export async function POST(req: Request, context: Context) {
         // has since been superseded.
         state.clips = markStaleClips(state, state.clips ?? []);
       } else if (operation.kind === "relink") {
+        for (const clip of current.filter(item => item.stale && item.shotId)) {
+          const take = state.shotVideoTakes?.find(item => item.id === state.selectedShotVideos?.[JSON.stringify([clip.sceneId, clip.shotId])] && item.sceneId === clip.sceneId && item.shotId === clip.shotId);
+          if (!take || !shotVideoCurrent(state, take)) throw new StudioError("A selected shot video is unavailable or stale. Review it before relinking.", 409);
+          await verifyShotVideoAsset(loaded.project.id, take);
+        }
         const outcome = relinkClips(state, current);
         if (!outcome.relinked && !outcome.notes.length)
           throw new StudioError("Nothing needs relinking.");
@@ -1116,6 +1322,11 @@ export async function POST(req: Request, context: Context) {
         notices.push(
           `Removed ${removed.length} clip${removed.length > 1 ? "s" : ""} whose video is gone. The scenes are untouched.`,
         );
+      } else if (operation.kind === "reviewTrim") {
+        const clip = current.find(item => item.id === operation.clipId);
+        const take = clip?.shotId ? state.shotVideoTakes?.find(item => item.id === clip.sourceTakeId) : undefined;
+        if (!clip || !take?.requiresTrimReview || clip.stale) throw new StudioError("This clip does not have a current trim to review.");
+        state = pushHistory(state, current.map(item => item.id === clip.id ? { ...item, trimReview: trimReviewKey(item) } : item));
       } else {
         const result =
           operation.kind === "trim"
@@ -1137,11 +1348,7 @@ export async function POST(req: Request, context: Context) {
       if (!scene) throw new StudioError("Scene not found.", 404);
       if (!body.beats?.length) delete scene.beats;
       else {
-        if ((state.language ?? "en") === "ur")
-          throw new StudioError(
-            "Urdu clips are lip-synced from one supplied speech track and cannot cut inside themselves. Split the scene instead.",
-          );
-        scene.beats = body.beats.map((beat, index) => ({
+          scene.beats = body.beats.map((beat, index) => ({
           id: beat.id || `${scene.id}-beat-${index + 1}`,
           visualAction: beat.visualAction,
           dialogueIds: beat.dialogueIds,
@@ -1187,25 +1394,54 @@ export async function POST(req: Request, context: Context) {
         scene.dialogues = operation.dialogueIds.map((id) => existing.get(id)!);
       }
       scene.outdated = true;
-    } else if (body.action === "voice") {
-      if ((state.language ?? "en") !== "ur")
-        throw new StudioError(
-          "Voices are selectable only for Urdu. English speech is generated with each clip.",
-        );
-      const character = state.characters.find((item) => item.id === body.characterId);
-      if (!character) throw new StudioError("Character not found.", 404);
-      if (body.voice) character.voice = body.voice;
-      else delete character.voice;
+    } else if (body.action === "repairPreparation") {
+      if (body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before applying preparation fixes.", 409);
+      const queue = await listSceneJobs(user.id, loaded.project.id);
+      const active = queue.jobs.filter(job => ["queued", "waiting", "running", "needs_attention"].includes(job.status)).flatMap(job => [job.storyboardShotId, job.shotVideoShotId].filter((id): id is string => Boolean(id)));
+      const repair = previewPreparationRepair(state, active);
+      if (repair.synopsis) state.premise = repair.synopsis;
+      for (const item of repair.shots) { const scene = state.scenes.find(value => value.id === item.sceneId); const shot = scene?.plannedShots?.find(value => value.id === item.shotId); if (scene && shot) { shot.camera = item.framing; shot.requirementsRevision = `v1:${createHash("sha256").update(plannedShotRequirements(state, scene, shot)).digest("hex")}`; } }
+      notices.push(`Applied ${repair.shots.length} supported framing changes${repair.synopsis ? " and a synopsis from saved scene descriptions" : ""}. Existing media and active jobs were not changed.`);
+    } else if (body.action === "visualBible") {
+      if (body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before saving the visual bible.", 409);
+      state.visualBible = body.visualBible;
+      state.visualBibleSource = "manual";
     } else if (body.action === "workflow") {
       const { patch } = body;
+      if (patch.setupCharacters) {
+        if (body.expectedRevision === undefined || body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before saving setup characters.", 409);
+        const names = patch.setupCharacters.map(character => character.name.trim().toLowerCase());
+        if (new Set(names).size !== names.length || new Set(patch.setupCharacters.map(character => character.id)).size !== patch.setupCharacters.length) throw new StudioError("Each setup character must have a unique name and ID.");
+        const supplied = new Set(patch.setupCharacters.map(character => character.id));
+        const characterUsed = (character: typeof state.characters[number]) => [...state.scenes, ...(state.archivedScenes ?? [])].some(scene => scene.characterIds.includes(character.id) || scene.dialogues.some(line => line.character.trim().toLowerCase() === character.name.trim().toLowerCase()));
+        const removed = state.characters.filter(character => character.setupDefined && !supplied.has(character.id));
+        if (removed.some(character => character.locked || characterReferences(character).length || characterUsed(character))) throw new StudioError("A saved character is in use or has references. Manage it in Script & Characters.", 409);
+        const others = state.characters.filter(character => !character.setupDefined);
+        if (others.length + patch.setupCharacters.length > MAX_STORY_CHARACTERS || others.some(character => names.includes(character.name.trim().toLowerCase()))) throw new StudioError("Character names must be unique and the cast cannot exceed 12.");
+        const existing = new Map(state.characters.map(character => [character.id, character]));
+        const updates = patch.setupCharacters.map(character => {
+          const previous = existing.get(character.id);
+          const library = character.trainedCharacterId ? (() => { try { return registeredCharacter(character.trainedCharacterId); } catch (error) { throw new StudioError(error instanceof Error ? error.message : "This trained character is unavailable.", 409); } })() : undefined;
+          const generation = library ? { source: "trained" as const, characterId: library.id, artifactId: library.artifactId, artifactVersion: library.artifactVersion } : previous?.generation ?? { source: "custom" as const };
+          if (previous && library && !sameCharacterGeneration(previous.generation, generation) && (previous.locked || characterReferences(previous).length || characterUsed(previous))) throw new StudioError("This character is in use. Add the trained character separately instead of changing its model association.", 409);
+          if (previous && (!previous.setupDefined || previous.locked || characterReferences(previous).length || characterUsed(previous))) {
+            if (!previous.setupDefined || previous.name !== character.name || previous.appearance !== character.appearance || (previous.narrativeRole ?? "") !== character.narrativeRole || (previous.personality ?? "") !== character.personality || (previous.motivation ?? "") !== character.motivation || (previous.background ?? "") !== character.background || (previous.relationships ?? "") !== character.relationships || (previous.wardrobeDefault ?? "") !== character.wardrobeDefault) throw new StudioError("This character is in use or locked. Edit it in Script & Characters.", 409);
+            return previous;
+          }
+          const { trainedCharacterId: _libraryId, ...details } = character;
+          void _libraryId;
+          return { ...previous, ...details, generation, origin: "user" as const, setupDefined: true, locked: previous?.locked ?? false };
+        });
+        state.characters = [...others, ...updates];
+      }
       if (patch.premise !== undefined) state.roughIdea = patch.premise;
-      // Changing language invalidates authored dialogue and any voice mapping,
-      // so existing scenes are flagged rather than silently carried over.
+      // An explicit switch invalidates generated takes, but never rewrites
+      // the authored script or dialogue.
       if (patch.language && patch.language !== state.language && state.scenes.length) {
         state.scenes = state.scenes.map((scene) => ({ ...scene, outdated: true }));
       }
       // `world` is the stored field the generation prompt already reads.
-      if (patch.visualStyle !== undefined) state.world = patch.visualStyle;
+      if (patch.visualStyle !== undefined && !state.scenes.length) state.world = patch.visualStyle;
       if (patch.clipSeconds !== undefined) {
         // An unavailable length is REFUSED, not quietly shortened: a project
         // that asked for 20s and silently received 5s is worse than being told
@@ -1215,12 +1451,19 @@ export async function POST(req: Request, context: Context) {
         if (problem) throw new StudioError(problem);
       }
       const brief = patch.creativeBrief ? { ...state.creativeBrief, ...patch.creativeBrief } : state.creativeBrief;
-      const { storyPlan, ...rest } = patch;
+      const { storyPlan, setupCharacters: _setupCharacters, ...rest } = patch;
+      void _setupCharacters;
       Object.assign(state, rest);
       if (brief) state.creativeBrief = brief;
+      if (!state.scenes.length && (!state.visualBible || state.visualBibleSource === "setup") && (state.visualStyle?.trim() || state.creativeBrief?.setting?.trim())) {
+        // Recompute setup-derived defaults while the brief is still being edited;
+        // an explicitly edited bible is never replaced.
+        state.visualBible = resolveVisualBible({ ...state, visualBible: undefined });
+        state.visualBibleSource = "setup";
+      }
       if (storyPlan) {
         const plan = { ...state.storyPlan };
-        for (const key of ["sceneCount", "characterCount"] as const) {
+        for (const key of ["sceneCount", "characterCount", "targetSeconds"] as const) {
           if (storyPlan[key] === null) delete plan[key];
           else if (storyPlan[key] !== undefined) plan[key] = storyPlan[key];
         }
@@ -1268,7 +1511,12 @@ export async function POST(req: Request, context: Context) {
             throw error;
         }
       }
-    } else state = await saveStudio(loaded, state);
+    } else { if (body.action === "recoverPortrait") portraitRecoveryStage = "workspace_publication"; state = await saveStudio(loaded, state); }
+    if (body.action === "generatePortrait" || body.action === "recoverPortrait") console.info("[studio-portrait]", JSON.stringify({ event: "workspace_published", requestKey: createHash("sha256").update(body.requestId).digest("hex").slice(0, 12), outcome: state.messages.find(item => item.requestId === body.requestId && item.portraitCharacterId === body.characterId)?.image?.stored ? "stored" : "not_stored" }));
+    if ((body.action === "generatePortrait" || body.action === "recoverPortrait")) {
+      const message = state.messages.find(item => item.requestId === body.requestId && item.portraitCharacterId === body.characterId);
+      if (message?.image?.stored && message.imageRequest) await markStoryboardPublished(loaded.project.id, `portrait:${body.requestId}`, portraitRecoveryRequest(message.imageRequest)).catch(() => {});
+    }
     return NextResponse.json({
       state,
       capability: clipCapability(),
@@ -1276,6 +1524,9 @@ export async function POST(req: Request, context: Context) {
       ...(notices.length ? { notices } : {}),
     });
   } catch (error) {
-    return failure(error);
+    if (portraitRecoveryStage) console.warn("[studio-portrait-recovery]", JSON.stringify({ stage: portraitRecoveryStage, outcome: "failed", status: error instanceof StudioError ? error.status : 500 }));
+    if (portraitPhase) console.warn("[studio-portrait]", JSON.stringify({ event: "request_not_completed", requestKey: portraitRequestKey, phase: portraitPhase, status: error instanceof StudioError ? error.status : 500 }));
+    if (portraitRecoveryStage === "workspace_publication" && !(error instanceof StudioError && error.status === 409)) return failure(new StudioError("The image may be stored, but workspace publication could not be confirmed. The retained output is preserved; refresh before retrying storage recovery.", 503));
+    return failure(error, portraitPhase === "not_submitted");
   }
 }

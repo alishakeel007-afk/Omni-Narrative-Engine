@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "contractVersion": {
+      "type": "string",
+      "const": "identity-inference-v1"
+    },
+    "requestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "characterId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "shotId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 300
+    },
+    "takeId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "referenceFingerprint": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "expectedModelVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "preprocessingVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "references": {
+      "minItems": 1,
+      "maxItems": 4,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "part": {
+            "type": "string",
+            "pattern": "^(reference|frame)_[0-9]+$"
+          },
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp"
+            ]
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 8388608
+          },
+          "frameTimeMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "assetId",
+          "part",
+          "contentType",
+          "sizeBytes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "candidates": {
+      "minItems": 1,
+      "maxItems": 3,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "part": {
+            "type": "string",
+            "pattern": "^(reference|frame)_[0-9]+$"
+          },
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "image/jpeg",
+              "image/png",
+              "image/webp"
+            ]
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 8388608
+          },
+          "frameTimeMs": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "assetId",
+          "part",
+          "contentType",
+          "sizeBytes",
+          "frameTimeMs"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "contractVersion",
+    "requestId",
+    "characterId",
+    "shotId",
+    "takeId",
+    "referenceFingerprint",
+    "expectedModelVersion",
+    "preprocessingVersion",
+    "references",
+    "candidates"
+  ],
+  "additionalProperties": false
+}

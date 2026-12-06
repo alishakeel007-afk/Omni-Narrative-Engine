@@ -22,6 +22,7 @@ export function FieldAssist({ projectId, state, field, label, value = "", sceneI
   const depends = JSON.stringify([context, sceneId, characterId, dialogueId, value]);
   useEffect(() => { assist.cancel(); setResult(undefined); }, [depends, assist.cancel]);
   const ask = async () => {
+    if (!window.confirm(`Ask Omni to ${label}? This sends an AI request that may incur a charge. Your current content remains editable.`)) return;
     setOpen(true); setAcceptError("");
     const response = await assist.ask({ field, language: state.language ?? "en", assist: state.assist ?? "guided", depends },
       { field, currentValue: value, sceneId, characterId, dialogueId, message: message.trim() || undefined, context }, { refresh: true });
@@ -61,6 +62,14 @@ export function AssistedInput({ value = "", onSave, inputLabel, rows = 3, ...pro
   const [saveError, setSaveError] = useState("");
   const saveNumber = useRef(0);
   useEffect(() => setDraft(value), [value]);
+  useEffect(() => {
+    if (draft === value) return;
+    const warn = (event: Event) => event.preventDefault();
+    const beforeUnload = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("studio:unsaved-check", warn);
+    window.addEventListener("beforeunload", beforeUnload);
+    return () => { window.removeEventListener("studio:unsaved-check", warn); window.removeEventListener("beforeunload", beforeUnload); };
+  }, [draft, value]);
   const persist = async (next: string) => {
     if (next === value) return true;
     const request = ++saveNumber.current;

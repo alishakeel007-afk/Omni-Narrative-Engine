@@ -1,0 +1,1 @@
+study_pair_id,blind_version_id,condition_code,source_story_study_id,workspace_snapshot_sha256,snapshot_path,evaluator_type,provider,model_id,model_version,policy_version,rubric_version,request_timestamp_utc,request_count,status,error_code,correction_ids,selection_reason,exclusion_reason

@@ -49,5 +49,5 @@ class StudioError extends Error{constructor(message,status=400){super(message);t
   // Another Groq failure is not reported as a rate limit.
   let other;await limited(()=>geminiLimited('8s'),()=>new Response('{}',{status:500})).askModel('Help').catch(error=>{other=error;});
   assert.equal(other.status,502);assert.match(other.message,/backup AI provider is unavailable \(500\)/);
-  console.log('PASS: contextual field assistance, no snapshot writes during concurrent saves, help during media work, scoped ownership/IDs, text fallback on network failure, visual checks falling back to a vision model with every image, and plain rate-limit messages with the provider's retry time. No provider calls were made.');
+  console.log("PASS: contextual field assistance, no snapshot writes during concurrent saves, help during media work, scoped ownership/IDs, text fallback on network failure, visual checks falling back to a vision model with every image, and plain rate-limit messages with the provider's retry time. No provider calls were made.");
 })().catch(error=>{console.error(error);process.exitCode=1;});

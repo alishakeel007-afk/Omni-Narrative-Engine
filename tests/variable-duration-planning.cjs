@@ -1,0 +1,17 @@
+const assert=require('node:assert/strict');
+const {loadTs}=require('../scripts/test-studio.cjs');
+const {initialShotPlan,plannedShotProblem,plannedShotRequirements}=loadTs('lib/film/planned-shots.ts');
+const {clipCapability,clipLengthProblem}=loadTs('lib/film/duration.ts');
+const {validateStoryDeterministically}=loadTs('lib/film/story-quality.ts');
+const lengths=[1,2,7,12,15];
+const scene={id:'s',title:'Sequence',description:'A clock rings',visualAction:'A clock rings',characterIds:['c'],dialogues:[{id:'d',character:'Adam',text:'We have enough time to walk through the room and consider our next step.'}],takes:[],beats:lengths.map((durationSeconds,i)=>({id:`b${i}`,visualAction:`Action ${i}`,dialogueIds:i===4?['d']:[],durationSeconds,durationRationale:`Pacing ${i}`}))};
+const shots=initialShotPlan(scene,5);scene.plannedShots=shots;
+assert.deepEqual(shots.map(s=>s.expectedSeconds),lengths);assert.deepEqual(shots.map(s=>s.recommendedSeconds),lengths);
+assert.equal(plannedShotProblem(scene,shots,[5]),null,'cinematic planning must not be limited by provider options');
+const state={scenes:[scene],characters:[{id:'c',name:'Adam',appearance:'',locked:false}],title:'Film',premise:'Story',world:'Room'};
+const original=plannedShotRequirements(state,scene,shots[0]);shots[0].durationRationale='Edited explanation';assert.equal(plannedShotRequirements(state,scene,shots[0]),original);
+shots[0].expectedSeconds=2;assert.notEqual(plannedShotRequirements(state,scene,shots[0]),original);shots[0].expectedSeconds=1;
+assert(clipLengthProblem(1,clipCapability()));assert(clipLengthProblem(7,clipCapability()));assert(clipLengthProblem(181,clipCapability()));
+shots[4].expectedSeconds=1;assert.match(plannedShotProblem(scene,shots,[5]),/dialogue exceeds/i);assert(validateStoryDeterministically(state).some(f=>f.code==='dialogue.duration.exceeds-budget'));
+shots[4].expectedSeconds=15;shots[3].expectedSeconds=181;assert.match(plannedShotProblem(scene,shots,[5]),/between/);
+console.log('PASS: distinct AI-recommended 1, 2, 7, 12 and 15 second shot plans, overrides, dialogue validation and provider refusal.');

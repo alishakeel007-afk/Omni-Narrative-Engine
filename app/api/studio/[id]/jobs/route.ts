@@ -1,14 +1,23 @@
+import { GenerationRoutingError } from "@/lib/film/character-generation";
 import { NextResponse } from "next/server";
 import { z } from "zod";
+import { createHash } from "node:crypto";
 import { createClient } from "@/lib/supabase/server";
 import { loadStudio, StudioError } from "@/lib/studio/store";
+import { storyboardApprovalCurrent, storyboardRequirements } from "@/lib/studio/storyboard-approval";
+import { shotVideoCurrent, selectedShotVideosInOrder } from "@/lib/studio/shot-video-state";
+import { sceneBatchEligibility } from "@/lib/film/batch-eligibility";
+import { buildShotPrompt } from "@/lib/film/shot-prompt";
+import { assertGeneratedMediaStorage } from "@/lib/supabase-storage";
 import {
   changeSceneJob,
   enqueueSceneJob,
   listSceneJobs,
+  requestedKind,
 } from "@/lib/studio/scene-jobs";
 export const runtime = "nodejs";
 const schema = z.discriminatedUnion("action", [
+  z.object({ action: z.literal("batch"), kind: z.enum(["storyboard", "video"]), sceneId: z.string().min(1).max(100), shotIds: z.array(z.string().min(1).max(300)).max(8).optional(), expectedRevision: z.number().int().nonnegative() }).strict(),
   z.object({
     action: z.literal("submit"),
     requestId: z.string().uuid(),
@@ -22,6 +31,9 @@ const schema = z.discriminatedUnion("action", [
     // false submits the scene as written, skipping the director's rewrite.
     // The four-step workflow builds its own prompt from the stored scene.
     plan: z.boolean().optional(),
+    storyboard: z.object({ shotId: z.string().min(1).max(300), expectedRevision: z.number().int().nonnegative() }).strict().optional(),
+    shotVideo: z.object({ shotId: z.string().min(1).max(300), storyboardId: z.string().min(1).max(100), expectedRevision: z.number().int().nonnegative(), providerSeconds: z.number().finite().positive().optional() }).strict().optional(),
+    correction: z.object({ takeId: z.string().min(1).max(100), evaluationId: z.string().min(1).max(100), characterId: z.string().min(1).max(100) }).strict().optional(),
   }),
   z.object({ action: z.enum(["cancel", "retry"]), jobId: z.string().uuid() }),
 ]);
@@ -31,13 +43,13 @@ function failure(error: unknown) {
       error:
         error instanceof z.ZodError
           ? error.issues[0]?.message
-          : error instanceof StudioError
+          : (error instanceof StudioError || error instanceof GenerationRoutingError)
             ? error.message
             : "Scene jobs couldn't be updated. Check the worker and database connection.",
     },
     {
       status:
-        error instanceof StudioError
+        (error instanceof StudioError || error instanceof GenerationRoutingError)
           ? error.status
           : error instanceof z.ZodError
             ? 400
@@ -55,12 +67,15 @@ export async function GET(
     } = await (await createClient()).auth.getUser();
     if (!user) throw new StudioError("Unauthorized", 401);
     const id = (await context.params).id;
-    const [queue, loaded] = await Promise.all([
-      listSceneJobs(user.id, id),
-      loadStudio(user.id, id),
-    ]);
+    const loaded = await loadStudio(user.id, id);
+    const queue = await listSceneJobs(user.id, id, loaded);
+    const storyboardFresh = Object.fromEntries((loaded.state.storyboards ?? []).map(board => {
+      const scene = loaded.state.scenes.find(item => item.id === board.sceneId);
+      const shot = scene?.plannedShots?.find(item => item.id === board.shotId);
+      return [board.id, !!scene && !!shot && storyboardApprovalCurrent({ state: loaded.state, scene, shot, storyboard: board, approval: { storyboardId: board.id, fingerprint: board.fingerprint } })];
+    }));
     return NextResponse.json(
-      { ...queue, state: loaded.state },
+      { ...queue, state: loaded.state, storyboardFresh, shotVideoFresh: Object.fromEntries((loaded.state.shotVideoTakes ?? []).map(take => [take.id, shotVideoCurrent(loaded.state, take)])), selectedShotVideos: selectedShotVideosInOrder(loaded.state) },
       { headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
@@ -78,7 +93,45 @@ export async function POST(
     if (!user) throw new StudioError("Unauthorized", 401);
     const id = (await context.params).id;
     const input = schema.parse(await request.json());
+    if (input.action === "batch") {
+      const loaded = await loadStudio(user.id, id);
+      if (loaded.state.revision !== input.expectedRevision) throw new StudioError("This project changed. Reload before starting a batch.", 409);
+      const scene = loaded.state.scenes.find(item => item.id === input.sceneId);
+      if (!scene) throw new StudioError("Scene not found.", 404);
+      if (input.shotIds && (new Set(input.shotIds).size !== input.shotIds.length || input.shotIds.some(shotId => !scene.plannedShots?.some(shot => shot.id === shotId)))) throw new StudioError("Selected shots do not belong to this scene.", 400);
+      await assertGeneratedMediaStorage(input.kind === "storyboard" ? "image" : "video");
+      const results: { shotId: string; status: "submitted" | "skipped" | "failed"; message?: string }[] = [];
+      for (const shot of scene.plannedShots ?? []) {
+        if (input.shotIds && !input.shotIds.includes(shot.id)) continue;
+        try {
+          const current = await loadStudio(user.id, id);
+          const currentScene = current.state.scenes.find(item => item.id === scene.id);
+          const currentShot = currentScene?.plannedShots?.find(item => item.id === shot.id);
+          if (!currentScene || !currentShot) throw new StudioError("Shot no longer exists.", 409);
+          const requestKey = (state: typeof current.state, currentScene: typeof scene, currentShot: typeof shot) => JSON.stringify([id, currentScene.id, currentShot.id, input.kind, storyboardRequirements(state, currentScene, currentShot).fingerprint, input.kind === "video" ? state.selectedStoryboards?.[JSON.stringify([currentScene.id, currentShot.id])] : null, input.kind === "video" ? buildShotPrompt({ state, scene: currentScene, shot: currentShot, provider: "modal-ltx", kind: "video" }).provenance : null]);
+          const key = requestKey(current.state, currentScene, currentShot);
+          if (current.state.revision !== input.expectedRevision && key !== requestKey(loaded.state, scene, shot)) throw new StudioError("Shot requirements changed during the batch; review them before continuing.", 409);
+          const queue = await listSceneJobs(user.id, id, current);
+          const fresh = Object.fromEntries((current.state.storyboards ?? []).map(board => {
+            const s = current.state.scenes.find(item => item.id === board.sceneId); const p = s?.plannedShots?.find(item => item.id === board.shotId);
+            return [board.id, !!s && !!p && storyboardApprovalCurrent({ state: current.state, scene: s, shot: p, storyboard: board, approval: { storyboardId: board.id, fingerprint: board.fingerprint } })];
+          }));
+          const videoFresh = Object.fromEntries((current.state.shotVideoTakes ?? []).map(take => [take.id, shotVideoCurrent(current.state, take)]));
+          const eligibility = sceneBatchEligibility(current.state, currentScene, queue.jobs, fresh, videoFresh, input.kind).find(item => item.shotId === shot.id);
+          if (!eligibility || eligibility.reason) { results.push({ shotId: shot.id, status: "skipped", message: eligibility?.reason ?? "Shot unavailable" }); continue; }
+          const boardId = current.state.selectedStoryboards?.[JSON.stringify([scene.id, shot.id])];
+          const hash = createHash("sha256").update(key).digest("hex");
+          const requestId = `${hash.slice(0,8)}-${hash.slice(8,12)}-4${hash.slice(13,16)}-a${hash.slice(17,20)}-${hash.slice(20,32)}`;
+          const job = await enqueueSceneJob(user.id, id, { requestId, sceneId: scene.id, text: currentShot.visualAction, kind: input.kind === "storyboard" ? "image" : "video", plan: false, ...(input.kind === "storyboard" ? { storyboard: { shotId: shot.id, expectedRevision: current.state.revision } } : { shotVideo: { shotId: shot.id, storyboardId: boardId!, expectedRevision: current.state.revision } }) });
+          results.push(["queued", "waiting", "running"].includes(job.status) ? { shotId: shot.id, status: "submitted" } : { shotId: shot.id, status: "skipped", message: `Existing job is ${job.status}; review its status before retrying.` });
+        } catch (error) { results.push({ shotId: shot.id, status: (error instanceof StudioError || error instanceof GenerationRoutingError) && [400, 403, 404].includes(error.status) ? "skipped" : "failed", message: error instanceof Error ? error.message : "Unable to enqueue this shot." }); }
+      }
+      return NextResponse.json({ results });
+    }
     if (input.action === "submit") {
+      const kind = input.kind ?? requestedKind(input.text);
+      await loadStudio(user.id, id);
+      if (kind !== "chat") await assertGeneratedMediaStorage(kind);
       const job = await enqueueSceneJob(user.id, id, input);
       return NextResponse.json({ job }, { status: 202 });
     }

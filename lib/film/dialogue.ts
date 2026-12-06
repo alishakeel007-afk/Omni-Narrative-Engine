@@ -1,21 +1,17 @@
-import type { FilmLanguage, StudioScene } from "@/types/studio";
+import type { StudioScene } from "@/types/studio";
 import { spokenDialogue } from "@/types/studio";
 
 /**
  * Pre-generation speech estimates.
  *
  * These rates are a heuristic only. Label anything derived from them as
- * estimated: the real number arrives from the synthesised audio on the Urdu
- * path, and from the generated take's measured duration on the English one.
+ * estimated: the real number arrives from the generated take's measured duration.
  *
  * Nothing here carries its own clip-length constant. The limit is always passed
  * in, because it depends on what the project asked for and on what this
  * deployment is configured for — see `lib/film/duration.ts`.
  */
-const WORDS_PER_SECOND: Record<FilmLanguage, number> = {
-  en: 2.6,
-  ur: 2.2,
-};
+const WORDS_PER_SECOND = 2.6;
 
 /**
  * Share of a clip that can be speech. A line that fills the entire clip leaves
@@ -30,8 +26,8 @@ export function wordCount(text: string) {
 }
 
 /** Estimated spoken length. Never present this as a measurement. */
-export function estimateSpokenSeconds(text: string, language: FilmLanguage) {
-  return wordCount(text) / WORDS_PER_SECOND[language];
+export function estimateSpokenSeconds(text: string) {
+  return wordCount(text) / WORDS_PER_SECOND;
 }
 
 /** Seconds of a `clipSeconds` clip that may be speech. */
@@ -40,8 +36,8 @@ export function speechBudgetSeconds(clipSeconds: number) {
 }
 
 /** Roughly how many words fit, used to steer generated dialogue. */
-export function wordBudget(language: FilmLanguage, clipSeconds: number) {
-  return Math.max(4, Math.floor(speechBudgetSeconds(clipSeconds) * WORDS_PER_SECOND[language]));
+export function wordBudget(clipSeconds: number) {
+  return Math.max(4, Math.floor(speechBudgetSeconds(clipSeconds) * WORDS_PER_SECOND));
 }
 
 export type DialogueFit = {
@@ -54,17 +50,14 @@ export type DialogueFit = {
 /**
  * Whether one line fits the time available to it.
  *
- * `limitSeconds` is the budget for this line alone. On the Urdu path that is
- * the whole clip's speech budget, because a lip-synced clip carries one
- * speaking turn. On the English path a clip can hold several turns, so the
- * caller divides the budget — see `sceneSpeechFit`.
+ * `limitSeconds` is the budget for this line alone. A clip can hold several
+ * turns, so the caller divides the budget — see `sceneSpeechFit`.
  */
 export function dialogueFit(
   text: string,
-  language: FilmLanguage,
   limitSeconds: number,
 ): DialogueFit {
-  const estimatedSeconds = estimateSpokenSeconds(text, language);
+  const estimatedSeconds = estimateSpokenSeconds(text);
   return {
     words: wordCount(text),
     estimatedSeconds,
@@ -83,18 +76,14 @@ export type SceneSpeechFit = {
 
 /**
  * Whether a scene's whole exchange fits one generated clip.
- *
- * This is the English check: several speakers may share one clip, so what
- * matters is the total, not any single line.
  */
 export function sceneSpeechFit(
   scene: Pick<StudioScene, "dialogues">,
-  language: FilmLanguage,
   clipSeconds: number,
 ): SceneSpeechFit {
   const spoken = spokenDialogue(scene);
   const estimatedSeconds = spoken.reduce(
-    (total, line) => total + estimateSpokenSeconds(line.text, language),
+    (total, line) => total + estimateSpokenSeconds(line.text),
     0,
   );
   const budgetSeconds = speechBudgetSeconds(clipSeconds);

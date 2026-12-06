@@ -1,0 +1,701 @@
+[
+  {
+    "id": "sqb-001",
+    "narrative": "Mara finds a brass key, then opens the lighthouse.",
+    "labelStatus": "actionable",
+    "labelCategory": "object-continuity",
+    "expectedIssueCode": "object.used-after-destruction",
+    "expectedPositive": true,
+    "explanation": "The object is destroyed before it is used.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "object.used-after-destruction"
+    ],
+    "actionableIssueCodes": [
+      "object.used-after-destruction"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 3.251
+  },
+  {
+    "id": "sqb-002",
+    "narrative": "A valid linear key sequence.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "The key is established, used, and never destroyed.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.328
+  },
+  {
+    "id": "sqb-003",
+    "narrative": "A destroyed key is later restored explicitly.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "An explicit restore event changes the unavailable state.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.344
+  },
+  {
+    "id": "sqb-004",
+    "narrative": "A linear character is wounded and later treated before active action.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "The treatment precedes later use and is explicitly structured.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.287
+  },
+  {
+    "id": "sqb-005",
+    "narrative": "A character is wounded and later declared fully recovered with a conflicting structured precondition.",
+    "labelStatus": "actionable",
+    "labelCategory": "character-continuity",
+    "expectedIssueCode": "character.state.contradiction",
+    "expectedPositive": true,
+    "explanation": "The later character precondition does not match the prior explicit health state.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "character.state.contradiction"
+    ],
+    "actionableIssueCodes": [
+      "character.state.contradiction"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.294
+  },
+  {
+    "id": "sqb-006",
+    "narrative": "Unknown character in the scene cast.",
+    "labelStatus": "actionable",
+    "labelCategory": "invalid-character",
+    "expectedIssueCode": "scene.character.invalid",
+    "expectedPositive": true,
+    "explanation": "The scene names a character ID absent from the cast.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "scene.character.invalid"
+    ],
+    "actionableIssueCodes": [
+      "scene.character.invalid"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.068
+  },
+  {
+    "id": "sqb-007",
+    "narrative": "Dialogue is assigned to an unknown speaker.",
+    "labelStatus": "actionable",
+    "labelCategory": "invalid-character",
+    "expectedIssueCode": "dialogue.character.invalid",
+    "expectedPositive": true,
+    "explanation": "The dialogue speaker is neither a saved character nor a narrator.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "dialogue.character.invalid"
+    ],
+    "actionableIssueCodes": [
+      "dialogue.character.invalid"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.065
+  },
+  {
+    "id": "sqb-008",
+    "narrative": "Missing character list entry.",
+    "labelStatus": "actionable",
+    "labelCategory": "missing-structured",
+    "expectedIssueCode": "character.name.missing",
+    "expectedPositive": true,
+    "explanation": "A character record is missing its name.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "character.name.missing"
+    ],
+    "actionableIssueCodes": [
+      "character.name.missing"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.048
+  },
+  {
+    "id": "sqb-009",
+    "narrative": "Duplicate scene identifier.",
+    "labelStatus": "actionable",
+    "labelCategory": "duplicate-identifier",
+    "expectedIssueCode": "scene.id.duplicate",
+    "expectedPositive": true,
+    "explanation": "The stable scene ID is reused.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "scene.id.duplicate"
+    ],
+    "actionableIssueCodes": [
+      "scene.id.duplicate"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.066
+  },
+  {
+    "id": "sqb-010",
+    "narrative": "Duplicate character identifier.",
+    "labelStatus": "actionable",
+    "labelCategory": "duplicate-identifier",
+    "expectedIssueCode": "character.id.duplicate",
+    "expectedPositive": true,
+    "explanation": "Two character records share the same stable ID.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "character.id.duplicate"
+    ],
+    "actionableIssueCodes": [
+      "character.id.duplicate"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.057
+  },
+  {
+    "id": "sqb-011",
+    "narrative": "Duplicate event identifier.",
+    "labelStatus": "actionable",
+    "labelCategory": "duplicate-identifier",
+    "expectedIssueCode": "event.id.duplicate",
+    "expectedPositive": true,
+    "explanation": "Two events reuse the same stable event ID.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "event.id.duplicate"
+    ],
+    "actionableIssueCodes": [
+      "event.id.duplicate"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.064
+  },
+  {
+    "id": "sqb-012",
+    "narrative": "An event depends on a missing event.",
+    "labelStatus": "actionable",
+    "labelCategory": "invalid-dependency",
+    "expectedIssueCode": "event.dependency.missing",
+    "expectedPositive": true,
+    "explanation": "A dependency ID does not exist.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "event.dependency.missing",
+      "object.state.insufficient-evidence"
+    ],
+    "actionableIssueCodes": [
+      "event.dependency.missing"
+    ],
+    "insufficientIssueCodes": [
+      "object.state.insufficient-evidence"
+    ],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.159
+  },
+  {
+    "id": "sqb-013",
+    "narrative": "A dependency cycle.",
+    "labelStatus": "actionable",
+    "labelCategory": "invalid-dependency",
+    "expectedIssueCode": "event.dependency.cycle",
+    "expectedPositive": true,
+    "explanation": "Two events depend on each other.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "event.dependency.cycle"
+    ],
+    "actionableIssueCodes": [
+      "event.dependency.cycle"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.134
+  },
+  {
+    "id": "sqb-014",
+    "narrative": "A linear dependency points backward in presentation.",
+    "labelStatus": "actionable",
+    "labelCategory": "invalid-dependency",
+    "expectedIssueCode": "event.dependency.order",
+    "expectedPositive": true,
+    "explanation": "A later event explicitly depends on an event presented after it.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "event.dependency.order"
+    ],
+    "actionableIssueCodes": [
+      "event.dependency.order"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.115
+  },
+  {
+    "id": "sqb-015",
+    "narrative": "An event references an unknown character.",
+    "labelStatus": "actionable",
+    "labelCategory": "invalid-character",
+    "expectedIssueCode": "event.character.invalid",
+    "expectedPositive": true,
+    "explanation": "The event entity ID is absent from character records.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "event.character.invalid"
+    ],
+    "actionableIssueCodes": [
+      "event.character.invalid"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.045
+  },
+  {
+    "id": "sqb-016",
+    "narrative": "Scene count requirement is violated.",
+    "labelStatus": "actionable",
+    "labelCategory": "requirement",
+    "expectedIssueCode": "requirement.scene-count",
+    "expectedPositive": true,
+    "explanation": "The workspace plan requires three scenes but state has two.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "requirement.scene-count"
+    ],
+    "actionableIssueCodes": [
+      "requirement.scene-count"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.069
+  },
+  {
+    "id": "sqb-017",
+    "narrative": "Character count requirement is violated.",
+    "labelStatus": "actionable",
+    "labelCategory": "requirement",
+    "expectedIssueCode": "requirement.character-count",
+    "expectedPositive": true,
+    "explanation": "The plan requires two characters but one exists.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "requirement.character-count"
+    ],
+    "actionableIssueCodes": [
+      "requirement.character-count"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.033
+  },
+  {
+    "id": "sqb-018",
+    "narrative": "Scene action is missing.",
+    "labelStatus": "actionable",
+    "labelCategory": "missing-structured",
+    "expectedIssueCode": "scene.action.missing",
+    "expectedPositive": true,
+    "explanation": "A scene has neither visualAction nor description.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "scene.action.missing"
+    ],
+    "actionableIssueCodes": [
+      "scene.action.missing"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.035
+  },
+  {
+    "id": "sqb-019",
+    "narrative": "Scene title is missing.",
+    "labelStatus": "actionable",
+    "labelCategory": "missing-structured",
+    "expectedIssueCode": "scene.title.missing",
+    "expectedPositive": true,
+    "explanation": "The scene title is empty.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "scene.title.missing"
+    ],
+    "actionableIssueCodes": [
+      "scene.title.missing"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.033
+  },
+  {
+    "id": "sqb-020",
+    "narrative": "An event lacks a stable identifier.",
+    "labelStatus": "actionable",
+    "labelCategory": "missing-structured",
+    "expectedIssueCode": "event.id.missing",
+    "expectedPositive": true,
+    "explanation": "A narrative event has no ID.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "event.id.missing"
+    ],
+    "actionableIssueCodes": [
+      "event.id.missing"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.034
+  },
+  {
+    "id": "sqb-021",
+    "narrative": "A character lacks a stable identifier.",
+    "labelStatus": "actionable",
+    "labelCategory": "missing-structured",
+    "expectedIssueCode": "character.id.missing",
+    "expectedPositive": true,
+    "explanation": "The character record has no stable ID.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "character.id.missing"
+    ],
+    "actionableIssueCodes": [
+      "character.id.missing"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.083
+  },
+  {
+    "id": "sqb-022",
+    "narrative": "A scene lacks a stable identifier.",
+    "labelStatus": "actionable",
+    "labelCategory": "missing-structured",
+    "expectedIssueCode": "scene.id.missing",
+    "expectedPositive": true,
+    "explanation": "The scene stable ID is empty.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "scene.id.missing"
+    ],
+    "actionableIssueCodes": [
+      "scene.id.missing"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.053
+  },
+  {
+    "id": "sqb-023",
+    "narrative": "A speaker is known but not included in the scene cast.",
+    "labelStatus": "actionable",
+    "labelCategory": "invalid-character",
+    "expectedIssueCode": "dialogue.character.not-in-scene",
+    "expectedPositive": true,
+    "explanation": "Mara speaks although only Nia is listed in characterIds.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "dialogue.character.not-in-scene"
+    ],
+    "actionableIssueCodes": [
+      "dialogue.character.not-in-scene"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.065
+  },
+  {
+    "id": "sqb-024",
+    "narrative": "Duplicate character reference in one scene.",
+    "labelStatus": "actionable",
+    "labelCategory": "invalid-character",
+    "expectedIssueCode": "scene.character.duplicate",
+    "expectedPositive": true,
+    "explanation": "The scene repeats the same character ID.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "scene.character.duplicate"
+    ],
+    "actionableIssueCodes": [
+      "scene.character.duplicate"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.042
+  },
+  {
+    "id": "sqb-025",
+    "narrative": "Empty dialogue text.",
+    "labelStatus": "actionable",
+    "labelCategory": "dialogue",
+    "expectedIssueCode": "dialogue.text.missing",
+    "expectedPositive": true,
+    "explanation": "A dialogue entry contains no spoken text.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "dialogue.text.missing"
+    ],
+    "actionableIssueCodes": [
+      "dialogue.text.missing"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.073
+  },
+  {
+    "id": "sqb-026",
+    "narrative": "Dialogue exceeds a 5-second scene budget.",
+    "labelStatus": "actionable",
+    "labelCategory": "dialogue-duration",
+    "expectedIssueCode": "dialogue.duration.exceeds-budget",
+    "expectedPositive": true,
+    "explanation": "The repeated dialogue estimate exceeds the scene's speech budget.",
+    "actualPositive": true,
+    "actualIssueCodes": [
+      "dialogue.duration.exceeds-budget"
+    ],
+    "actionableIssueCodes": [
+      "dialogue.duration.exceeds-budget"
+    ],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.064
+  },
+  {
+    "id": "sqb-027",
+    "narrative": "Brief dialogue fits a 20-second scene.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "The speech estimate is within the allocated budget.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.038
+  },
+  {
+    "id": "sqb-028",
+    "narrative": "Flashback shows the key being lost and later the current key remains available.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "The flashback is explicitly marked and does not contradict the current scene.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.063
+  },
+  {
+    "id": "sqb-029",
+    "narrative": "A non-linear dream sequence intentionally reverses time.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "Non-linear time context and intentional change exception avoid false chronology.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.061
+  },
+  {
+    "id": "sqb-030",
+    "narrative": "An intentional character transformation from human to star.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "Character transformation is intentional and is not treated as a contradiction.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.057
+  },
+  {
+    "id": "sqb-031",
+    "narrative": "Supernatural repair restores a shattered amulet.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "Restoration is a supported exception for fictional magic.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.082
+  },
+  {
+    "id": "sqb-032",
+    "narrative": "A robot intentionally changes a damaged state.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "Intentional character transformation/reconfiguration is explicit.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.035
+  },
+  {
+    "id": "sqb-033",
+    "narrative": "Ambiguous object state with no before or explicit dependencies.",
+    "labelStatus": "insufficient",
+    "labelCategory": "insufficient-evidence",
+    "expectedIssueCode": "object.state.insufficient-evidence",
+    "expectedPositive": false,
+    "explanation": "There is not enough evidence to call a contradiction.",
+    "actualPositive": false,
+    "actualIssueCodes": [
+      "object.state.insufficient-evidence"
+    ],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [
+      "object.state.insufficient-evidence"
+    ],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.068
+  },
+  {
+    "id": "sqb-034",
+    "narrative": "Ambiguous character health after a generic fall.",
+    "labelStatus": "insufficient",
+    "labelCategory": "insufficient-evidence",
+    "expectedIssueCode": "character.state.insufficient-evidence",
+    "expectedPositive": false,
+    "explanation": "The fall and later movement do not establish a contradicted state.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.073
+  },
+  {
+    "id": "sqb-035",
+    "narrative": "Valid no-event story with complete scene data.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "No unsupported state claim is made.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.146
+  },
+  {
+    "id": "sqb-036",
+    "narrative": "A valid narrator-only line.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "Narrator dialogue is not assigned to a cast character.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.089
+  },
+  {
+    "id": "sqb-037",
+    "narrative": "Object state is established and intentionally consumed.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "Consumption is explicit and later use is not asserted.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.21
+  },
+  {
+    "id": "sqb-038",
+    "narrative": "Intentional reveal changes a locked-room interpretation.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "A reveal is marked intentional and has no contradictory dependencies.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.154
+  },
+  {
+    "id": "sqb-039",
+    "narrative": "A valid character change with explicit before and after.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "The character identity remains the same and the state change is explicit.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.235
+  },
+  {
+    "id": "sqb-040",
+    "narrative": "Valid complete two-scene plot with matching dialogue and cast.",
+    "labelStatus": "valid",
+    "labelCategory": "none",
+    "expectedIssueCode": null,
+    "expectedPositive": false,
+    "explanation": "It satisfies scene, character, cast, dialogue and event requirements.",
+    "actualPositive": false,
+    "actualIssueCodes": [],
+    "actionableIssueCodes": [],
+    "insufficientIssueCodes": [],
+    "expectedLabelSeparation": "developer-authored-synthetic",
+    "latencyMs": 0.212
+  }
+]

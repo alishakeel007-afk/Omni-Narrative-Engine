@@ -23,8 +23,6 @@ import { clipProblem } from "./shots";
  * derivation of scenes into separate shot records, because that would turn one
  * source file into several and break exactly the thing the beats are for.
  *
- * On the Urdu lip-sync path a clip carries one speaking turn, so a scene with
- * more than one line is refused at authoring time rather than silently split.
  */
 
 export const MAX_FILM_CLIPS = 24;
@@ -91,14 +89,14 @@ export function sceneGeneration(
    * would under-report a project configured for longer clips.
    */
   capability: ClipCapability = clipCapability(),
+  allowExistingTakes = false,
 ): SceneGeneration {
-  const language = state.language ?? "en";
   const requestedSeconds = scene.requestedSeconds ?? state.clipSeconds ?? capability.defaultSeconds;
   const takes = scene.takes.filter(
     (take) => take.kind === "video" && take.status === "complete" && take.url,
   );
   const selected = takes.find((take) => take.id === scene.selectedVideoId);
-  const mine = jobs.filter((job) => job.sceneId === scene.id && job.kind !== "chat");
+  const mine = jobs.filter((job) => job.sceneId === scene.id && job.kind !== "chat" && !job.storyboardShotId && !job.shotVideoShotId);
   const job =
     mine.find((item) => ACTIVE_JOB.includes(item.status)) ??
     mine.find((item) => item.status !== "complete") ??
@@ -119,13 +117,14 @@ export function sceneGeneration(
       measuredSeconds: selected?.duration,
     };
 
-  const problem =
-    // Language first: if this project cannot be generated at all, saying so is
-    // more useful than listing what a scene is missing.
-    generationBlockedReason(language) ??
-    clipLengthProblem(scene.requestedSeconds ?? state.clipSeconds, capability) ??
-    castProblem(state, scene) ??
-    clipProblem({ scene, language, clipSeconds: resolveClipSeconds(requestedSeconds, capability) });
+  const canReuseExistingTake =
+    allowExistingTakes && selected?.status === "complete" && Boolean(selected.url);
+  const problem = canReuseExistingTake
+    ? null
+    : generationBlockedReason(state.language) ??
+      clipLengthProblem(scene.requestedSeconds ?? state.clipSeconds, capability) ??
+      castProblem(state, scene) ??
+      clipProblem({ scene, clipSeconds: resolveClipSeconds(requestedSeconds, capability) });
   if (problem) return { ...base, status: "blocked", problem, take: selected };
 
   if (!selected) return takes.length ? { ...base, status: "review", take: takes.at(-1),
@@ -168,9 +167,10 @@ export function filmGeneration(
   state: StudioState,
   jobs: SceneJob[],
   capability: ClipCapability = clipCapability(),
+  options: { allowExistingTakes?: boolean } = {},
 ): FilmGeneration {
   const scenes = state.scenes.map((scene, index) =>
-    sceneGeneration(state, scene, index, jobs, capability),
+    sceneGeneration(state, scene, index, jobs, capability, options.allowExistingTakes),
   );
   const counted = (status: SceneStatus) => scenes.filter((item) => item.status === status).length;
   const measuredSeconds = scenes.reduce((total, item) => total + (item.measuredSeconds ?? 0), 0);

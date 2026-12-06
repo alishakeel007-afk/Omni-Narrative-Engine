@@ -96,9 +96,24 @@ function scene(overrides = {}) {
     });
 
   const statusOf = (state, jobs = []) => sceneGeneration(state, state.scenes[0], 0, jobs).status;
+  assert.notEqual(statusOf(project(), [{ sceneId: 's1', kind: 'image', status: 'running', storyboardShotId: 'shot' }]), 'working', 'Storyboard jobs must not replace scene generation status');
 
   // --- status ------------------------------------------------------------
   assert.equal(statusOf(project()), "pending", "A locked cast with no take is ready to generate");
+
+  const legacyAsset = project({
+    language: "ur",
+    scenes: [scene({
+      dialogues: [{ id: "d1", character: "Ayesha", text: "میں واپس آئی ہوں۔" }],
+      takes: [checked()],
+      selectedVideoId: "t1",
+    })],
+  });
+  assert.equal(statusOf(legacyAsset), "blocked", "Legacy projects cannot queue new takes by default");
+  const legacyAssembly = filmGeneration(legacyAsset, [], undefined, { allowExistingTakes: true });
+  assert.equal(legacyAssembly.complete, true, "Existing checked media remains assemblable");
+  assert.equal(assembleClips(legacyAsset).length, 1);
+  assert.equal(legacyAsset.scenes[0].dialogues[0].text, "میں واپس آئی ہوں۔", "Legacy dialogue remains unchanged");
 
   // A written character is enough for a first take. A reference becomes an
   // optional continuity anchor only once the writer locks it.
@@ -381,6 +396,17 @@ function scene(overrides = {}) {
   assert.equal(state.clips[0].sourceOut, 4.9);
   assert.deepEqual(state.timeline, ["s1", "s2"], "The v1 field stays in step for export");
 
+  // A legacy-language project may assemble its selected, checked existing
+  // takes without enabling any new generation.
+  saved = project({
+    language: "ur",
+    scenes: [scene({ takes: [checked()], selectedVideoId: "t1" })],
+  });
+  response = await assemble();
+  assert.equal(response.status, 200);
+  state = (await response.json()).state;
+  assert.equal(state.clips.length, 1, "Existing legacy media remains assemblable");
+
   // An unfinished scene refuses, naming what is missing.
   saved = project();
   response = await assemble();
@@ -411,15 +437,22 @@ function scene(overrides = {}) {
   assert.equal(response.status, 400);
   assert.match((await response.json()).error, new RegExp(`over the ${MAX_FILM_SECONDS}s`));
 
-  // --- Urdu generation is refused rather than mis-generated ---------------
+  // --- retired-language workspaces cannot submit new media ---------------
   let startedNative = 0;
+  let startedImage = 0;
   const media = loadTs("lib/studio/media.ts", {
     "./ltx": {
       nativeVideoEnabled: () => true,
-      audioVideoEnabled: () => false,
       startLtxVideo: async (input) => {
         startedNative += 1;
         return input;
+      },
+    },
+    "./image-backend": { imageBackend: () => ({ cloudflare: true }) },
+    "./cloudflare": {
+      startCloudflareImage: async (draftId, request) => {
+        startedImage += 1;
+        return { id: "image", kind: "image", status: "queued", prompt: request.prompt };
       },
     },
     "./store": { StudioError },
@@ -427,21 +460,38 @@ function scene(overrides = {}) {
       scenePrompt: (state) => ({
         scene: state.scenes[0],
         cast: [],
-        prompt: "A doorway in rain.",
+        prompt: `A doorway in rain. ${state.world ?? ""}`,
         continuityKey: "one",
       }),
     },
   });
-  const urduProject = project({
+  const legacyProject = project({
     language: "ur",
     characters: [],
     scenes: [scene({ characterIds: [], dialogues: [{ id: "d1", character: "Ayesha", text: "میں واپس آئی ہوں۔" }] })],
   });
   await assert.rejects(
-    () => media.startMedia(urduProject, "project", "s1", "video", true, {}),
-    (error) => /Urdu video generation is not available yet/.test(error.message) && error.status === 503,
+    () => media.startMedia(legacyProject, "project", "s1", "video", true, {}),
+    (error) => /retired production language/.test(error.message) && error.status === 503,
   );
-  assert.equal(startedNative, 0, "Urdu text never reaches the native-audio pipeline");
+  assert.equal(startedNative, 0, "Legacy media is blocked before the native video worker");
+  assert.equal(legacyProject.scenes[0].dialogues[0].text, "میں واپس آئی ہوں۔", "Refusing new media does not alter saved dialogue");
+
+  const arabicWorld = project({
+    characters: [],
+    world: "عالم خيالي",
+    scenes: [scene({ characterIds: [] })],
+  });
+  await assert.rejects(
+    () => media.startMedia(arabicWorld, "project", "s1", "image", true, {}),
+    (error) => /English production only/.test(error.message) && error.status === 422,
+  );
+  await assert.rejects(
+    () => media.startMedia(arabicWorld, "project", "s1", "video", true, {}),
+    (error) => /English production only/.test(error.message) && error.status === 422,
+  );
+  assert.equal(startedImage, 0, "Unsupported image prompts are rejected before the image provider");
+  assert.equal(startedNative, 0, "Unsupported video prompts are rejected before the video worker");
 
   // English still generates, and asks for the configured length.
   const english = project({ characters: [], scenes: [scene({ characterIds: [] })] });
@@ -452,7 +502,7 @@ function scene(overrides = {}) {
   assert.match(started.prompt, /I came back\./);
 
   console.log(
-    "PASS: assemble gates on finished scenes, appearance checks and the export length; Urdu is refused on the native path instead of generating the wrong speech.",
+    "PASS: assemble gates on finished scenes, appearance checks and export length; legacy-language takes remain assemblable while new media requests stay blocked.",
   );
 })().catch((error) => {
   console.error(error);

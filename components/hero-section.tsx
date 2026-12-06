@@ -12,17 +12,21 @@ export function HeroSection() {
         <div className="public-hero-copy">
           <span className="public-eyebrow light">
             <span className="public-live-dot" />
-            YOUR CREATIVE DIRECTOR PARTNER
+            STORYTELLING, WITH A FILMMAKING PARTNER
           </span>
           <h1 id="public-hero-heading">
-            Your story. <em>Ready for the screen.</em>
+            Your story, <em>on screen.</em>
           </h1>
           <p>
-            From first idea to final story. Create with a director by your side.
+            Bring a first idea or an original script. Shape the story, plan
+            cinematic shots, generate video takes, and edit the film you imagined.
           </p>
           <div className="public-hero-actions">
-            <a href="#trial-conversation" className="public-button public-button-lime">
-              Start your story
+            <a href="#start-story" className="public-button public-button-lime">
+              Create your first film
+            </a>
+            <a href="#how-it-works" className="public-hero-secondary">
+              See how it works <span aria-hidden="true">↓</span>
             </a>
           </div>
         </div>
@@ -31,13 +35,15 @@ export function HeroSection() {
         </div>
       </div>
       <div className="public-hero-bottom">
-        <span>From first spark to final frame.</span>
+        <span>One idea. Four creative stages.</span>
         <div>
-          <span>YOUR IDEAS</span>
+          <span>SETUP</span>
           <i />
-          <span>YOUR CHARACTERS</span>
+          <span>STORY</span>
           <i />
-          <span>YOUR CALL</span>
+          <span>PRODUCTION</span>
+          <i />
+          <span>EDIT</span>
         </div>
       </div>
     </section>

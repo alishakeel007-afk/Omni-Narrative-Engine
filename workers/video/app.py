@@ -1,4 +1,4 @@
-"""Deploy: .venv-modal/Scripts/python.exe -m modal deploy workers/video/app.py.
+"""Deploy from the repository root: python -m modal deploy -m workers.video.app.
 
 CPU API and export service; one GPU container for native audiovisual generation.
 Importing/deploying does not invoke generation or download model weights.
@@ -6,17 +6,20 @@ Importing/deploying does not invoke generation or download model weights.
 from pathlib import Path
 import os
 import modal
+from workers.video.deployment_config import deployment_config
 
-APP_NAME = "ltx25-fyp-api"
+config = deployment_config()
+APP_NAME = config.app_name
 UPSTREAM = "be6d6d0a69d11a0a399c462ed92606692e5f8697"
 MODEL_REVISION = "49b093a39c19169a8a81721dcc541e07e945232f"
 folder = Path(__file__).parent
-hf_secret = modal.Secret.from_name(os.getenv("LTX_HF_SECRET", "my-huggingface-secret"))
-api_secret = modal.Secret.from_name("ltx25-api-secret")
+hf_secret = modal.Secret.from_name(config.hf_secret, required_keys=["HF_TOKEN"])
+api_secret = modal.Secret.from_name(config.api_secret, required_keys=["STUDIO_LTX_TOKEN"])
 base_image = (
     modal.Image.debian_slim(python_version="3.12")
-    .env({"LTX_MAX_VIDEO_FRAMES": os.getenv("LTX_MAX_VIDEO_FRAMES", "121"),
-          "LTX_MAX_AUDIO_SECONDS": os.getenv("LTX_MAX_AUDIO_SECONDS", "10")})
+    .env({**config.container_environment(), "LTX_MAX_VIDEO_FRAMES": os.getenv("LTX_MAX_VIDEO_FRAMES", "121"),
+          "LTX_MAX_AUDIO_SECONDS": os.getenv("LTX_MAX_AUDIO_SECONDS", "10"),
+          "LTX_DISTILLED_ONLY": "1" if config.distilled_only else "0"})
     .apt_install("ffmpeg", "fonts-dejavu-core")
     .pip_install_from_requirements(str(folder / "requirements.txt"))
 )
@@ -24,7 +27,9 @@ api_image = (
     base_image
     .add_local_file(str(folder / "service.py"), "/root/ltx_service.py", copy=True)
     .add_local_file(str(folder / "exporter.py"), "/root/ltx_exporter.py", copy=True)
+    .add_local_file(str(folder / "model_cache.py"), "/root/ltx_model_cache.py", copy=True)
     .add_local_file(str(folder.parent.parent / "public/fonts/Manrope.ttf"), "/root/Manrope.ttf", copy=True)
+    .add_local_python_source("workers")
 )
 gpu_image = (
     base_image.apt_install("git", "libglib2.0-0", "libgl1")
@@ -33,15 +38,17 @@ gpu_image = (
     .pip_install(f"git+https://github.com/Lightricks/LTX-2.git@{UPSTREAM}#subdirectory=packages/ltx-core", f"git+https://github.com/Lightricks/LTX-2.git@{UPSTREAM}#subdirectory=packages/ltx-pipelines")
     .run_commands("python -c 'from ltx_pipelines.distilled import DistilledPipeline; from ltx_pipelines.a2vid_two_stage import A2VidPipelineTwoStage; print(\"LTX import ready\")'")
     .env({"HF_HOME": "/models/hf", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+          **({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"} if config.distilled_only else {}),
           "LTX_A2V_STEPS": os.getenv("LTX_A2V_STEPS", "30"),
           "LTX_MAX_AUDIO_SECONDS": os.getenv("LTX_MAX_AUDIO_SECONDS", "10")})
     .add_local_file(str(folder / "service.py"), "/root/ltx_service.py", copy=True)
     .add_local_file(str(folder / "inference.py"), "/root/ltx_inference.py")
+    .add_local_python_source("workers")
 )
 app = modal.App(APP_NAME)
-models = modal.Volume.from_name("omninarrative-ltx25-models", create_if_missing=True)
-artifacts = modal.Volume.from_name("omninarrative-ltx25-artifacts", create_if_missing=True)
-jobs = modal.Dict.from_name("omninarrative-ltx25-jobs", create_if_missing=True)
+models = modal.Volume.from_name(config.models_volume, create_if_missing=not bool(os.getenv("LTX_MODELS_VOLUME")))
+artifacts = modal.Volume.from_name(config.artifacts_volume, create_if_missing=True)
+jobs = modal.Dict.from_name(config.jobs_dict, create_if_missing=True)
 
 
 @app.function(image=api_image, secrets=[hf_secret, api_secret], volumes={"/models": models}, timeout=7200)
@@ -51,40 +58,15 @@ def prepare_models(download: bool = False, audio: bool = False):
     distilled LoRA that the audio-conditioned pipeline needs. That is a large,
     separate download, so it is opt-in and tracked by its own marker file.
     """
-    import os
-    from huggingface_hub import HfApi, hf_hub_url, get_hf_file_metadata, snapshot_download
-    from ltx_service import AUDIO_MODEL_FILES, MODEL_FILES
-    token = os.getenv("HF_TOKEN")
-    if not token or not os.getenv("STUDIO_LTX_TOKEN"):
-        raise RuntimeError("HF_TOKEN or STUDIO_LTX_TOKEN is missing from the configured Modal secrets.")
-    wanted = MODEL_FILES + (AUDIO_MODEL_FILES if audio else [])
-    info = HfApi().model_info("Lightricks/LTX-2.5", revision=MODEL_REVISION, token=token)
-    sizes = {}
-    for name in wanted:
-        metadata = get_hf_file_metadata(hf_hub_url(info.id, name, revision=MODEL_REVISION), token=token)
-        sizes[name] = metadata.size
-    if download:
-        snapshot_download(info.id, revision=MODEL_REVISION, allow_patterns=wanted, token=token, local_dir="/models/ltx25")
-        Path("/models/ltx25/ready").write_text(MODEL_REVISION)
-        if audio:
-            Path("/models/ltx25/audio-ready").write_text(MODEL_REVISION)
-        models.commit()
-    return {
-        "secrets_present": True,
-        "model_access": True,
-        "downloaded": download,
-        "audio": audio,
-        "revision": MODEL_REVISION,
-        "bytes": sizes,
-        "total_gib": round(sum(size for size in sizes.values() if size) / 1024**3, 2),
-    }
+    from ltx_model_cache import prepare_model_cache
+    return prepare_model_cache(models, download=download, audio=audio)
 
 
 @app.cls(image=gpu_image, gpu=os.getenv("LTX_GPU", "A100-80GB"),
          memory=int(os.getenv("LTX_GPU_MEMORY_MB", "98304")),
          timeout=int(os.getenv("LTX_GPU_TIMEOUT", "1200")), startup_timeout=900,
          min_containers=0, max_containers=1, scaledown_window=30,
-         volumes={"/models": models, "/artifacts": artifacts}, secrets=[hf_secret])
+         volumes={"/models": models, "/artifacts": artifacts}, secrets=[] if config.distilled_only else [hf_secret])
 class VideoWorker:
     @modal.enter()
     def load(self):

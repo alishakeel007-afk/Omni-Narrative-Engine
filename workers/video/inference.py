@@ -64,12 +64,24 @@ def _reference_images(payload: dict, directory: str):
     if not payload.get("image_base64"):
         return []
     from PIL import Image, ImageOps
-    from ltx_pipelines.utils.types import ImageConditioningInput
+    from ltx_pipelines.utils import types as pipeline_types
     path = Path(directory) / "reference.png"
     path.write_bytes(base64.b64decode(payload["image_base64"], validate=True))
     with Image.open(path) as image:
         ImageOps.exif_transpose(image).convert("RGB").save(path)
-    return [ImageConditioningInput(str(path), 0, 1.0)]
+    # Upstream replaced (path, frame_idx, strength) with an explicit binding.
+    # Retain compatibility with our pinned baseline without treating a real
+    # constructor error as a reason to silently change conditioning semantics.
+    if hasattr(pipeline_types, "ImageReplace"):
+        conditioning = pipeline_types.ImageConditioningInput(
+            path=str(path), strength=1.0,
+            binding=pipeline_types.ImageReplace(frame_idx=0),
+        )
+    else:
+        conditioning = pipeline_types.ImageConditioningInput(
+            path=str(path), frame_idx=0, strength=1.0,
+        )
+    return [conditioning]
 
 
 def _conditioning_audio(payload: dict) -> str:
@@ -201,6 +213,8 @@ class AudioEngine:
 
 
 def engine_kind(payload: dict) -> str:
+    if os.getenv("LTX_DISTILLED_ONLY") == "1" and (payload.get("audio_path") or payload.get("audio_url")):
+        raise ValueError("This deployment is Distilled-only; supplied-audio Dev generation is disabled.")
     return "audio" if payload.get("audio_path") or payload.get("audio_url") else "distilled"
 
 

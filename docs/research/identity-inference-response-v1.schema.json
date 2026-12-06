@@ -1,0 +1,151 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "properties": {
+    "contractVersion": {
+      "type": "string",
+      "const": "identity-inference-v1"
+    },
+    "requestId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "executionStatus": {
+      "type": "string",
+      "enum": [
+        "completed",
+        "uncertain",
+        "not_applicable",
+        "unavailable"
+      ]
+    },
+    "modelVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "preprocessingVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "score": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "raw": {
+              "type": "number"
+            },
+            "semantics": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120
+            },
+            "range": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "items": false,
+              "minItems": 2,
+              "maxItems": 2
+            },
+            "direction": {
+              "type": "string",
+              "enum": [
+                "higher_is_better",
+                "lower_is_better"
+              ]
+            },
+            "calibrated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "raw",
+            "semantics",
+            "range",
+            "direction",
+            "calibrated"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "frames": {
+      "maxItems": 3,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "assetId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "usable": {
+            "type": "boolean"
+          },
+          "subjectCount": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "targetAssociated": {
+            "type": "boolean"
+          },
+          "score": {
+            "type": "number"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "assetId",
+          "usable",
+          "subjectCount",
+          "targetAssociated"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "reason": {
+      "type": "string",
+      "maxLength": 500
+    },
+    "durationMs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 600000
+    }
+  },
+  "required": [
+    "contractVersion",
+    "requestId",
+    "executionStatus",
+    "modelVersion",
+    "preprocessingVersion",
+    "score",
+    "frames"
+  ],
+  "additionalProperties": false
+}

@@ -32,14 +32,6 @@ export const VALIDATED_MAX_FRAMES = 121;
  */
 export const EXTENDED_MAX_FRAMES = 481;
 
-/**
- * Audio-conditioned (Urdu lip-sync) clips take their length from the supplied
- * speech, bounded separately by the worker's `LTX_MAX_AUDIO_SECONDS`. This path
- * is paused pending validation; the constant mirrors the worker so the app can
- * reject over-long speech before paying for a GPU start.
- */
-export const AUDIO_MAX_FRAMES = 241;
-
 /** Frames covering `seconds`, snapped up onto the grid and clamped. */
 export function snapFrames(seconds: number, maxFrames: number) {
   const target = Math.max(1, Math.round(seconds * FILM_FPS));
@@ -85,6 +77,8 @@ export type ClipCapability = {
   choices: ClipChoice[];
   /** Just the requestable lengths, shortest first. */
   options: number[];
+  /** Operator-authorized continuous duration ceiling; absent for legacy capabilities. */
+  continuousMaxSeconds?: number;
   /** The length used when a project does not name one. */
   defaultSeconds: number;
 };
@@ -107,12 +101,12 @@ export function clipCapability(): ClipCapability {
   // dependency there breaks the browser bundle. In the browser the variables
   // are absent and this returns the validated default — safe, and not relied
   // on, because the UI is handed the authoritative capability by the API.
-  const configured = (process.env.STUDIO_CLIP_SECONDS || "")
+  const configured = ((typeof process !== "undefined" ? process.env.STUDIO_CLIP_SECONDS : undefined) || "")
     .split(",")
     .map((value) => Number(value.trim()))
     .filter((value) => Number.isFinite(value) && value > 0);
   // A single cap is still honoured, so an existing deployment keeps working.
-  const cap = Number(process.env.STUDIO_CLIP_MAX_SECONDS);
+  const cap = Number(typeof process !== "undefined" ? process.env.STUDIO_CLIP_MAX_SECONDS : undefined);
   const validated = framesToSeconds(VALIDATED_MAX_FRAMES);
 
   const choices: ClipChoice[] = CLIP_CHOICES.map((seconds) => {
@@ -136,7 +130,8 @@ export function clipCapability(): ClipCapability {
   });
 
   const available = choices.filter((choice) => choice.available);
-  const maxFrames = Math.max(...available.map((choice) => choice.frames), MIN_FRAMES);
+  const rangeFrames = Number.isFinite(cap) && cap > 5 ? snapFrames(Math.min(cap, 20), EXTENDED_MAX_FRAMES) : MIN_FRAMES;
+  const maxFrames = Math.max(...available.map((choice) => choice.frames), rangeFrames, MIN_FRAMES);
   return {
     maxFrames,
     maxSeconds: framesToSeconds(maxFrames),
@@ -145,6 +140,7 @@ export function clipCapability(): ClipCapability {
     extended: maxFrames > VALIDATED_MAX_FRAMES,
     choices,
     options: available.map((choice) => choice.seconds),
+    ...(Number.isFinite(cap) && cap > 5 ? { continuousMaxSeconds: Math.min(cap, 20) } : {}),
     defaultSeconds: available[0]?.seconds ?? validated,
   };
 }
@@ -153,11 +149,23 @@ export function clipCapability(): ClipCapability {
 export function clipLengthProblem(seconds: number | undefined, capability = clipCapability()) {
   if (seconds === undefined) return null;
   const choice = capability.choices.find((item) => Math.abs(item.seconds - seconds) < 0.01 || Math.abs(item.actualSeconds - seconds) < 0.01);
-  // Names all four, because an off-list value is a different mistake from
-  // choosing one that is not enabled yet.
+  // A continuous range is available only when the operator explicitly sets
+  // a maximum. A staged list authorizes only its named lengths.
+  if (!choice && Number.isFinite(seconds) && seconds >= 5 && capability.continuousMaxSeconds !== undefined && seconds <= capability.continuousMaxSeconds && snapFrames(seconds, EXTENDED_MAX_FRAMES) <= capability.maxFrames) return null;
   if (!choice)
-    return `Clip length must be one of ${CLIP_CHOICES.map((value) => `${value}s`).join(", ")}.`;
+    return `Clip length is not enabled. Standard choices: ${CLIP_CHOICES.map((value) => `${value}s`).join(", ")}; enabled: ${capability.options.map((value) => `${value}s`).join(", ")}${capability.continuousMaxSeconds ? `, or an operator-configured duration from 5s to ${capability.continuousMaxSeconds}s` : ""}.`;
   return choice.available ? null : choice.reason ?? null;
+}
+
+/** Resolve only configured provider choices. A shorter intended shot needs explicit review. */
+export function shotProviderDuration(intended: number, capability = clipCapability()) {
+  if (!Number.isFinite(intended) || intended <= 0) return null;
+  const direct = capability.choices.find(choice => choice.available && Math.abs(choice.seconds - intended) < 0.01);
+  if (direct) return { intendedSeconds: intended, providerSeconds: direct.seconds, frames: direct.frames, fps: FILM_FPS, requiresTrimReview: false };
+  if (intended >= 5 && !clipLengthProblem(intended, capability)) return { intendedSeconds: intended, providerSeconds: intended, frames: snapFrames(intended, capability.maxFrames), fps: FILM_FPS, requiresTrimReview: false };
+  const shortest = capability.choices.filter(choice => choice.available).sort((a, b) => a.seconds - b.seconds)[0];
+  if (!shortest || intended >= shortest.seconds) return null;
+  return { intendedSeconds: intended, providerSeconds: shortest.seconds, frames: shortest.frames, fps: FILM_FPS, requiresTrimReview: true };
 }
 
 /**
