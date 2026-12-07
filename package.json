@@ -53,6 +53,8 @@
     "test:training": ".venv-modal/Scripts/python.exe tests/training-config.py",
     "test:studio:entry:browser": "node tests/studio-guided-browser.cjs",
     "test:studio:story-quality:browser": "node tests/story-quality-browser.cjs",
+    "test:admin": "node tests/admin-dashboard.cjs",
+    "test:admin:browser": "node tests/admin-dashboard-browser.cjs",
     "research:story-quality:benchmark": "node scripts/research/story-quality-benchmark.cjs",
     "research:story-quality:known-metrics": "node scripts/research/story-quality-known-metrics.cjs",
     "research:story-quality:mock-pilot": "node scripts/research/story-quality-live-pilot.cjs",

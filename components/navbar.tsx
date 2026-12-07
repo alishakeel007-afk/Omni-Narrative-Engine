@@ -134,6 +134,7 @@ export function Navbar() {
   const router = useRouter();
   const { currentUser, loading, logout } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [adminAccess, setAdminAccess] = useState(false);
   const hiddenHeaderPaths = [
     "/",
     "/guide",
@@ -145,6 +146,16 @@ export function Navbar() {
     "/reset-password",
     "/verify-email",
   ];
+
+  useEffect(() => {
+    if (!currentUser) { setAdminAccess(false); return; }
+    const controller = new AbortController();
+    fetch("/api/admin/access", { cache: "no-store", signal: controller.signal })
+      .then(response => response.ok ? response.json() : { admin: false })
+      .then(result => setAdminAccess(result.admin === true))
+      .catch(() => setAdminAccess(false));
+    return () => controller.abort();
+  }, [currentUser]);
 
   if (hiddenHeaderPaths.includes(pathname)) {
     return null;
@@ -160,6 +171,7 @@ export function Navbar() {
   // A film page belongs to the project list it was opened from.
   const isActive = (href: string) =>
     (href.includes("?") ? false : pathname === href || (href === "/research" && pathname.startsWith("/research/")) || (href === "/dashboard" && (pathname.startsWith("/story/") || pathname.startsWith("/film/"))));
+  const visibleLinks = adminAccess ? [...navLinks, { href: "/admin" as Route, label: "Admin" }] : navLinks;
 
   return (
     <header className="sticky top-0 z-30 border-b border-[var(--line)] bg-white/92 backdrop-blur-2xl shadow-card">
@@ -168,7 +180,7 @@ export function Navbar() {
 
         <nav className="hidden items-center gap-3 md:flex">
           <div className="mr-4 flex items-center gap-2">
-            {navLinks.map((item) => (
+            {visibleLinks.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
@@ -225,7 +237,7 @@ export function Navbar() {
       {menuOpen ? (
         <div className="border-t border-[var(--line)] px-4 pb-4 md:hidden">
           <nav aria-label="Primary navigation" className="mx-auto mt-4 grid max-w-7xl gap-2">
-            {navLinks.map((item) => (
+            {visibleLinks.map((item) => (
               <Link
                 key={item.href}
                 href={item.href}
