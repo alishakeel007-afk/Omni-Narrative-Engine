@@ -57,7 +57,7 @@ import { plannedShotProblem, plannedShotRequirements, prepareMissingShotPlans } 
 import { storyboardApprovalCurrent } from "@/lib/studio/storyboard-approval";
 import { verifyStoryboardAsset } from "@/lib/studio/storyboard-asset";
 import { verifyShotVideoAsset } from "@/lib/studio/shot-video-asset";
-import { appendSelectedShots } from "@/lib/film/shot-timeline";
+import { appendSelectedShots, storyOrder } from "@/lib/film/shot-timeline";
 import { assembleClips, filmGeneration } from "@/lib/film/generate";
 import {
   generationBlockedReason,
@@ -122,7 +122,7 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("plannedShots"), sceneId: z.string().min(1).max(100), expectedRevision: z.number().int().nonnegative(), shots: z.array(z.object({
     id: z.string().min(1).max(300), sceneId: z.string().min(1).max(100), visualAction: z.string().trim().min(1).max(4000),
     dialogueIds: z.array(z.string().max(100)).max(12), characterIds: z.array(z.string().max(100)).max(12), expectedSeconds: z.number().finite().min(0.5).max(180), recommendedSeconds: z.number().finite().min(0.5).max(180).optional(), durationRationale: z.string().max(300).optional(),
-    camera: z.string().max(1000), wardrobe: z.record(z.string().max(100), z.string().max(1000)), wardrobeResetIds: z.array(z.string().max(100)).max(12).optional(), referenceIds: z.array(z.string().max(100)).max(12), requirementsRevision: z.string().max(80).optional(), promptRecipe: z.enum(["film-bible-2", "film-bible-3", "film-bible-4", "film-bible-5", "film-bible-6"]).optional(), startingFrame: z.string().max(4000).optional(), locationOverride: z.string().max(1000).optional(), castReview: z.boolean().optional(), narrativeReview: z.boolean().optional(),
+    camera: z.string().max(1000), wardrobe: z.record(z.string().max(100), z.string().max(1000)), wardrobeResetIds: z.array(z.string().max(100)).max(12).optional(), referenceIds: z.array(z.string().max(100)).max(12), requirementsRevision: z.string().max(80).optional(), promptRecipe: z.enum(["film-bible-2", "film-bible-3", "film-bible-4", "film-bible-5", "film-bible-6", "film-bible-7", "film-bible-8"]).optional(), startingFrame: z.string().max(4000).optional(), locationOverride: z.string().max(1000).optional(), castReview: z.boolean().optional(), narrativeReview: z.boolean().optional(),
     purpose: z.string().max(1000).optional(), shotType: z.string().max(200).optional(), framing: z.string().max(1000).optional(), movement: z.string().max(1000).optional(), composition: z.string().max(1000).optional(), continuity: z.string().max(1000).optional(),
   }).strict()).min(1).max(8) }).strict(),
   z.object({ action: z.literal("detectCast"), expectedRevision: z.number().int().nonnegative() }),
@@ -301,6 +301,7 @@ const actionSchema = z.discriminatedUnion("action", [
       // Replacing a clip's source is only ever this, never a side effect.
       z.object({ kind: z.literal("relink") }),
       z.object({ kind: z.literal("removeStale") }),
+      z.object({ kind: z.literal("restoreStoryOrder"), expectedRevision: z.number().int().min(0) }),
       z.object({ kind: z.literal("undo") }),
       z.object({ kind: z.literal("redo") }),
     ]),
@@ -1208,14 +1209,16 @@ export async function POST(req: Request, context: Context) {
       if (body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before editing the timeline.", 409);
       if (body.operation === "append") {
         if (body.shotId && !body.sceneId) throw new StudioError("Choose a scene for the shot.");
+        const automaticOrder = !state.clips?.length || state.timelineOrder === "story";
         const result = appendSelectedShots(state, body.sceneId, body.shotId);
         if ("problem" in result) throw new StudioError(result.problem);
         for (const take of result.takes) {
           if (!shotVideoCurrent(state, take)) throw new StudioError(`Shot ${take.shotId} has stale requirements or approval.`, 409);
           await verifyShotVideoAsset(loaded.project.id, take);
         }
-        state = pushHistory(state, result.clips); state.timeline = [...new Set(result.clips.map(clip => clip.sceneId))]; state.step = "edit";
+        state = pushHistory(state, result.clips); if (automaticOrder) state.timelineOrder = "story"; state.timeline = [...new Set(result.clips.map(clip => clip.sceneId))]; state.step = "edit";
       } else if (body.operation === "appendAvailable") {
+        const automaticOrder = !state.clips?.length || state.timelineOrder === "story";
         let clips = state.clips ?? [];
         let added = 0, skipped = 0;
         for (const scene of state.scenes) for (const shot of scene.plannedShots ?? []) {
@@ -1223,12 +1226,12 @@ export async function POST(req: Request, context: Context) {
           const take = state.shotVideoTakes?.find(item => item.id === state.selectedShotVideos?.[JSON.stringify([scene.id, shot.id])] && item.sceneId === scene.id && item.shotId === shot.id);
           if (!take || !shotVideoCurrent(state, take)) { skipped++; continue; }
           try { await verifyShotVideoAsset(loaded.project.id, take); } catch { skipped++; continue; }
-          const result = appendSelectedShots({ ...state, clips }, scene.id, shot.id);
+          const result = appendSelectedShots({ ...state, clips, ...(automaticOrder ? {timelineOrder: "story" as const} : {}) }, scene.id, shot.id);
           if ("problem" in result) { skipped++; continue; }
           clips = result.clips; added++;
         }
         if (!added) throw new StudioError("No available selected shots can be added. Existing timeline clips were preserved.", 409);
-        state = pushHistory(state, clips); state.timeline = [...new Set(clips.map(clip => clip.sceneId))]; state.step = "edit";
+        state = pushHistory(state, clips); if (automaticOrder) state.timelineOrder = "story"; state.timeline = [...new Set(clips.map(clip => clip.sceneId))]; state.step = "edit";
         notices.push(`Added ${added} selected shot${added === 1 ? "" : "s"}; ${skipped} unavailable or already present.`);
       } else {
         const clip = state.clips?.find(item => item.id === body.clipId && item.shotId);
@@ -1367,6 +1370,10 @@ export async function POST(req: Request, context: Context) {
         // Re-checked after the jump: an undone clip may point at a take that
         // has since been superseded.
         state.clips = markStaleClips(state, state.clips ?? []);
+      } else if (operation.kind === "restoreStoryOrder") {
+        if (operation.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before restoring story order.", 409);
+        state = pushHistory(state, storyOrder(state, current));
+        state.timelineOrder = "story";
       } else if (operation.kind === "relink") {
         for (const clip of current.filter(item => item.stale && item.shotId)) {
           const take = state.shotVideoTakes?.find(item => item.id === state.selectedShotVideos?.[JSON.stringify([clip.sceneId, clip.shotId])] && item.sceneId === clip.sceneId && item.shotId === clip.shotId);
@@ -1407,6 +1414,7 @@ export async function POST(req: Request, context: Context) {
                   : patchClip(current, operation.clipId, operation.patch);
         if ("problem" in result) throw new StudioError(result.problem);
         state = pushHistory(state, result.clips);
+        if (operation.kind === "move") state.timelineOrder = "manual";
       }
       // Kept in step so the legacy export path and the scene list agree.
       state.timeline = [...new Set((state.clips ?? []).map((clip) => clip.sceneId))];
@@ -1533,7 +1541,10 @@ export async function POST(req: Request, context: Context) {
       if (!state.scenes.length && (!state.visualBible || state.visualBibleSource === "setup") && (state.visualStyle?.trim() || state.creativeBrief?.setting?.trim())) {
         // Recompute setup-derived defaults while the brief is still being edited;
         // an explicitly edited bible is never replaced.
-        state.visualBible = resolveVisualBible({ ...state, visualBible: undefined });
+        // Historical projects may retain a style-in-world alias. It is not a
+        // location and must not become a persistent environment default.
+        const settingWorld = state.world?.trim().toLowerCase() === state.visualStyle?.trim().toLowerCase() ? "" : state.world;
+        state.visualBible = resolveVisualBible({ ...state, world: settingWorld, visualBible: undefined });
         state.visualBibleSource = "setup";
       }
       if (storyPlan) {

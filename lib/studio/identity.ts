@@ -61,12 +61,16 @@ export function boundImagePrompt(request: {
   prompt: string;
   referenceIds: string[];
   identity?: StudioIdentity[];
-}) {
+}, options: { referenceIndexBase?: 0 | 1; authoredPromptFirst?: boolean } = {}) {
   if (!request.identity?.length) return request.prompt;
-  return `Create a NEW composition from the authored scene below. The character images are identity references, NOT a background or composition to preserve. Replace their scenery, lighting, camera framing and pose with the requested scene. Preserve only each assigned person's identity and their own clothing unless the scene specifies a change.\n${request.prompt}\nReference input mapping (one-based image numbers, do not blend characters): ${request.referenceIds.map((id, index) => `image ${index + 1} = ${request.identity!.find((item) => item.referenceIds.includes(id))?.name || "scene reference (composition only, not an additional person)"}`).join("; ")}. ${request.identity.map(person => {
-    const numbers = request.referenceIds.flatMap((id, index) => person.referenceIds.includes(id) ? [index + 1] : []);
-    return `${person.name} is the distinct person from image ${numbers.join(" and image ")}. Use only those images for ${person.name}'s face, hair and identity. ${person.sceneWardrobe ? `${person.name} wears ${person.sceneWardrobe} in this scene; replace only this person's reference clothing.` : `Preserve ${person.name}'s own reference outfit, never the outfit of another reference person.`}`;
+  const base = options.referenceIndexBase ?? 1;
+  const composition = "Create a NEW composition from the authored scene. The character images are identity references, NOT a background or composition to preserve. Replace their scenery, lighting, camera framing and pose with the requested scene. Preserve each assigned person's identity; authored wardrobe takes priority over reference clothing.";
+  const mapping = `Reference input mapping (${base === 0 ? "zero" : "one"}-based image numbers, do not blend characters): ${request.referenceIds.map((id, index) => `image ${index + base} = ${request.identity!.find((item) => item.referenceIds.includes(id))?.name || "scene reference (composition only, not an additional person)"}`).join("; ")}. ${request.identity.flatMap(person => {
+    const numbers = request.referenceIds.flatMap((id, index) => person.referenceIds.includes(id) ? [index + base] : []);
+    if (!numbers.length) return [];
+    return [`${person.name} is the distinct person from image ${numbers.join(" and image ")}. Use only those images for ${person.name}'s face, hair and identity. ${person.sceneWardrobe ? `${person.name} wears ${person.sceneWardrobe} in this scene; replace only this person's reference clothing.` : `Follow ${person.name}'s authored wardrobe; where unspecified, preserve this person's own reference outfit, never another person's outfit.`}`];
   }).join(" ")} Multiple images with the same name show ONE person from different views, not extra cast members. Compose all requested people together in the authored scene. Keep every person's face and outfit assigned to that person.`;
+  return options.authoredPromptFirst ? `${request.prompt}\n${composition}\n${mapping}` : `${composition}\n${request.prompt}\n${mapping}`;
 }
 export function sceneIdentity(state: StudioState, scene: StudioScene) {
   return state.characters

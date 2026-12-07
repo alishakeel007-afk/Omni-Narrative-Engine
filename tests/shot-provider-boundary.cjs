@@ -13,7 +13,7 @@ class StudioError extends Error { constructor(message,status=400){super(message)
   const prepare=loadTs('lib/studio/shot-request.ts',{'./store':store,'./ltx':{imageBytes:async()=>image}});
   const flux=await prepare.prepareFluxShot({userId:'owner',workspaceId:'w',sceneId:'s',shotId:'p'});
   let sent=0;
-  const cloud=loadTs('lib/studio/cloudflare.ts',{'./store':store,'@/lib/env':{getEnvValue:n=>({CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),CLOUDFLARE_API_TOKEN:'token'})[n[0]]||''},'@/lib/supabase-storage':{uploadToSupabaseStorage:async()=>({publicUrl:'https://storage.example/result.png'})},fetch:async(_url,init)=>{sent++;assert.ok(init.body.get('input_image_0'));assert.ok(init.body.get('input_image_1'));assert.match(init.body.get('prompt'),/image 1 = Ada/);return new Response(JSON.stringify({result:{image:image.toString('base64')}}),{headers:{'content-type':'application/json'}})}});
+  const cloud=loadTs('lib/studio/cloudflare.ts',{'./store':store,'@/lib/env':{getEnvValue:n=>({CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),CLOUDFLARE_API_TOKEN:'token'})[n[0]]||''},'@/lib/supabase-storage':{uploadToSupabaseStorage:async()=>({publicUrl:'https://storage.example/result.png'})},fetch:async(_url,init)=>{sent++;assert.ok(init.body.get('input_image_0'));assert.ok(init.body.get('input_image_1'));assert.match(init.body.get('prompt'),/image 0 = Ada/);return new Response(JSON.stringify({result:{image:image.toString('base64')}}),{headers:{'content-type':'application/json'}})}});
   await cloud.startCloudflareImage('w',flux.request); assert.equal(sent,1); assert.equal(flux.provenance.status,'planned');
   const prepared=await prepare.prepareLtxShot({userId:'owner',workspaceId:'w',sceneId:'s',shotId:'p',startingImageTakeId:'t'});
   let body;

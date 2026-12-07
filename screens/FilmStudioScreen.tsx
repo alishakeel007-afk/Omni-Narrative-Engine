@@ -15,7 +15,7 @@ import { ScriptStep } from "@/components/film/script-step";
 import { GenerateStep } from "@/components/film/generate-step";
 import { EditStep } from "@/components/film/edit-step";
 import type { ClipCapability } from "@/lib/film/duration";
-import type { FilmBeat, FilmStep, StudioState } from "@/types/studio";
+import type { FilmBeat, FilmStep, StudioState, SceneJob } from "@/types/studio";
 
 type SaveState = "idle" | "saving" | "saved" | "failed";
 
@@ -32,6 +32,7 @@ export default function FilmStudioScreen() {
   const id = params?.id;
 
   const [state, setState] = useState<StudioState | null>(null);
+  const [sceneJobs, setSceneJobs] = useState<SceneJob[]>([]);
   // Resolved server-side: the browser cannot read the deployment's limits, and
   // offering a length the worker refuses is worse than offering none.
   const [capability, setCapability] = useState<ClipCapability | undefined>();
@@ -81,7 +82,7 @@ export default function FilmStudioScreen() {
     if (!saved.current || next.revision >= saved.current.revision) saved.current = next;
     setState(current => current && current.revision > next.revision ? current : next);
   }, []);
-  const act = useCallback((body: Record<string, unknown>): Promise<boolean> => {
+  const act = useCallback((body: Record<string, unknown>, rethrow = false): Promise<boolean> => {
     const run = async () => {
       if (!id) return false;
       setSaveState("saving"); setError("");
@@ -99,6 +100,7 @@ export default function FilmStudioScreen() {
         savedTimer.current = setTimeout(() => setSaveState("idle"), 2000);
         return true;
       } catch (cause) {
+        if (rethrow) { setSaveState("failed"); throw cause; }
         setError(cause instanceof Error ? cause.message : "That change could not be saved.");
         setSaveState("failed"); return false;
       }
@@ -227,8 +229,8 @@ export default function FilmStudioScreen() {
 
   return (
     <ProtectedRoute>
-      <StepIndicator state={state} onSelect={goToStep} />
-      <main className="studio-workspace-main mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+      <StepIndicator state={state} jobs={sceneJobs} onSelect={goToStep} />
+      <main className={`studio-workspace-main mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 ${current === "edit" ? "studio-editor-mode" : ""}`}>
         <header className="studio-project-header">
           <div>
             <button
@@ -274,7 +276,7 @@ export default function FilmStudioScreen() {
           </ul></details>
         ) : null}
 
-        <section className="film-stage-panel mt-5">
+        <section className={`film-stage-panel mt-5 ${current === "edit" ? "editor-stage-panel" : ""}`}>
           {previous && <button type="button" className="film-text-button" onClick={() => void goToStep(previous.id)}>← Back to {previous.title}</button>}
           <h2 className="film-stage-title">
             {FILM_STEPS[currentIndex].title}
@@ -337,8 +339,10 @@ export default function FilmStudioScreen() {
                 state={state}
                 capability={capability}
                 onState={acceptServerState}
+                onJobs={setSceneJobs}
                 onAssemble={() => act({ action: "assemble" })}
-                onSelect={(sceneId, takeId) => act({ action: "select", sceneId, takeId })}
+                onSelect={(sceneId, takeId, skipCheck, acceptRevision) => act({ action: "select", sceneId, takeId, ...(skipCheck ? { skipCheck: true } : {}), ...(acceptRevision ? { acceptRevision: true } : {}) }, true)}
+                onScenePatch={(sceneId, patch) => act({ action: "scenePatch", sceneId, patch }, true)}
                 onReview={(sceneId, takeId) => act({ action: "reviewTake", sceneId, takeId })}
                 onGoToStep={(step) => void goToStep(step)}
                 onLockAll={() => act({ action: "lockCharacters", expectedRevision: state.revision })}
@@ -363,8 +367,9 @@ export default function FilmStudioScreen() {
   );
 }
 
-function StepIndicator({ state, onSelect }: { state: StudioState; onSelect: (step: FilmStep) => void }) {
+function StepIndicator({ state, onSelect, jobs }: { state: StudioState; jobs: SceneJob[]; onSelect: (step: FilmStep) => void }) {
   const progress = filmProgress(state);
+  const activeJobs = jobs.filter(job => ["queued", "waiting", "running"].includes(job.status)).length;
   return <nav className="story-progress" aria-label="Production stages">
     <div className="story-progress-inner"><ol className="story-progress-stages">
       {progress.steps.map((step, index) => {
@@ -375,6 +380,10 @@ function StepIndicator({ state, onSelect }: { state: StudioState; onSelect: (ste
           </button>
         </li>;
       })}
-    </ol></div>
+    </ol>
+      <div className="story-progress-track" role="progressbar" aria-label="Story completion" aria-valuenow={progress.percent} aria-valuemin={0} aria-valuemax={100}>
+        <span className="story-progress-fill" style={{ width: `${progress.percent}%` }} />
+      </div>
+    </div>
   </nav>;
 }

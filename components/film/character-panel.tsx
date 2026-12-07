@@ -11,6 +11,7 @@ import { portraitReadyForReview } from "@/lib/film/portrait-readiness";
 import { ReferenceImage } from "./reference-image";
 import { characterVisualRole } from "@/lib/film/planned-shots";
 import { CharacterDetailsEditor } from "./character-details-editor";
+import { characterAppearanceText } from "@/lib/film/character-details";
 
 type Props = {
   projectId: string;
@@ -144,7 +145,7 @@ function CharacterCard({
     window.addEventListener("beforeunload", beforeUnload);
     return () => { window.removeEventListener("studio:unsaved-check", warn); window.removeEventListener("beforeunload", beforeUnload); };
   }, [dirty]);
-  const portraitDisabled = Boolean(busy) || appearance.trim().length < 10 || dirty;
+  const portraitDisabled = Boolean(busy) || characterAppearanceText({ ...character, appearance }).trim().length < 10 || dirty;
   useEffect(() => { if (!dirty) editRevision.current = state.revision; }, [dirty, state.revision]);
 
   const generatePortrait = async () => {

@@ -48,11 +48,11 @@ assert.deepEqual([...shotsAffectedByRevision(dialogueScene,{title:scene.title,vi
   const cloud = loadTs('lib/studio/cloudflare.ts',{'./store':store,'@/lib/env':{getEnvValue:n=>({CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),CLOUDFLARE_API_TOKEN:'token'})[n[0]]||''},'@/lib/supabase-storage':{uploadToSupabaseStorage:async()=>({publicUrl:'https://storage.example/image.png'})},fetch:async(_url,init)=>{form=init.body;return new Response(JSON.stringify({result:{image:image.toString('base64')}}),{headers:{'content-type':'application/json'}})}});
   let prepared = await prepare.prepareFluxShot({userId:'owner',workspaceId:'w',sceneId:'s',shotId:shot.id});
   assert.deepEqual(prepared.request.referenceIds,['r1']); await cloud.startCloudflareImage('w',prepared.request);
-  assert.match(form.get('prompt'),/Inside the antique shop/); assert.match(form.get('prompt'),/image 1 = Victor/); assert.doesNotMatch(form.get('prompt'),/Adam features/);
+  assert.match(form.get('prompt'),/Inside the antique shop/); assert.match(form.get('prompt'),/image 0 = Victor/); assert.doesNotMatch(form.get('prompt'),/Adam features/);
   shot.characterIds=['Victor','Adam']; shot.visualAction='Victor leans toward Adam and whispers';
   prepared=await prepare.prepareFluxShot({userId:'owner',workspaceId:'w',sceneId:'s',shotId:shot.id});
   assert.deepEqual(prepared.request.referenceIds,['r1','r0']); await cloud.startCloudflareImage('w',prepared.request);
-  assert.match(form.get('prompt'),/image 1 = Victor; image 2 = Adam/); assert.match(form.get('prompt'),/antique shop/);
+  assert.match(form.get('prompt'),/image 0 = Victor; image 1 = Adam/); assert.match(form.get('prompt'),/antique shop/);
   scene.direction.location='Outdoor street'; shot.characterIds=['Adam']; shot.visualAction='Adam presses the watch then time reverses'; shot.startingFrame='Close-up of Adam’s thumb resting on the watch button'; shot.camera='Extreme close-up';
   prepared=await prepare.prepareFluxShot({userId:'owner',workspaceId:'w',sceneId:'s',shotId:shot.id}); await cloud.startCloudflareImage('w',prepared.request);
   assert.match(form.get('prompt'),/Outdoor street/); assert.match(form.get('prompt'),/thumb resting/); assert.doesNotMatch(form.get('prompt'),/time reverses|Current scene location: Inside the antique shop/);

@@ -1,5 +1,7 @@
 # Omni-Narrative Engine — current version handoff
 
+Latest local follow-up: [verified fed1418 integration review](docs/FED1418_INTEGRATION_REVIEW.md). The temporary branch is not published or merged into stable final-final.
+
 This is the historical handoff for `main-with-new-ui-landing-ltx`. For the merged
 application, use [FINAL_BRANCH_INTEGRATION.md](docs/FINAL_BRANCH_INTEGRATION.md).
 

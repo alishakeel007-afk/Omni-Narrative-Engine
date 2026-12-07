@@ -89,10 +89,21 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
   try {
     browser = await chromium.launch({ headless: true, channel: "chrome" });
     const page = await browser.newPage({ viewport: { width: 1440, height: 1300 } });
+    const revealHistorical = async (image = false) => {
+      await page.getByText(/^Legacy scene-video workflow.*for historical projects$/).click();
+      if (image) await page.getByText("Add a reference image (optional)", { exact: true }).click();
+    };
     page.setDefaultTimeout(12000);
     const errors = []; page.on("pageerror", error => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}`);
+    const accent = await page.evaluate(() => {
+      const node = document.createElement('span'); node.style.color = 'var(--accent)'; document.body.append(node);
+      const color = getComputedStyle(node).color; node.remove(); return color;
+    });
+    // Exercise preserved historical controls behind the existing legacy section.
+    await page.getByText("Legacy scene-video workflow · for historical projects", { exact: true }).click();
     await expect(page.getByText("Need to change something first?", { exact: true })).toBeVisible();
+    await page.getByText("Add a reference image (optional)", { exact: true }).click();
     const progress = page.getByRole("progressbar", { name: "Story completion", exact: true });
     assert.equal(await page.locator(".story-progress-fill").evaluate(element => parseFloat(element.style.width)), Number(await progress.getAttribute("aria-valuenow")), "Visual fill must match the actual percentage without reaching 100% early");
     assert.equal(await page.locator(".generate-change-options").getAttribute("open"), null);
@@ -108,6 +119,9 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
     assert.equal(selectRequests, 0);
     await imageStage.getByText("Saved image takes (1)", { exact: true }).click();
     await expect(bad).toBeHidden();
+    // Reference-guided video remains the default with named cast; direct mode
+    // is an explicit historical-workflow choice, never an identity replacement.
+    await videoStage.getByRole("radio", { name: "Text only (no scene image)", exact: true }).check();
     await expect(videoStage.getByRole("radio", { name: "Text only (no scene image)", exact: true })).toBeChecked();
     await expect(videoStage).toContainText("Uploaded photos are not sent in text-only mode");
     await expect(videoStage.getByRole("radio", { name: "Use selected scene image", exact: true })).toBeDisabled();
@@ -170,7 +184,7 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
     await expect(good.getByRole("button", { name: "Using this reference" })).toHaveAttribute("aria-pressed", "true");
     assert.deepEqual(deletions, ["bad-video", "bad", "bad"]);
     await expect(page.locator('a[href="/examples/ltx-durations"]')).toHaveCount(0);
-    await expect(good.getByRole("button", { name: "Using this reference" })).toHaveCSS("background-color", "rgb(193, 241, 123)");
+    await expect(good.getByRole("button", { name: "Using this reference" })).toHaveCSS("background-color", accent);
     fs.mkdirSync(".run-screenshots", { recursive: true });
     await page.screenshot({ path: ".run-screenshots/reference-first-desktop.png", fullPage: true });
     await page.setViewportSize({ width: 390, height: 1000 });
@@ -182,6 +196,7 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
     state.scenes[0].takes = [{ ...take("skip", "mismatch"), url: "/bad.jpg" }];
     delete state.scenes[0].selectedImageId; delete state.scenes[0].selectedVideoId; state.revision++;
     await page.reload();
+    await revealHistorical(state.scenes.some(scene => scene.takes.some(take => take.kind === "image")));
     const skipTake = page.locator(".scene-reference-option");
     await skipTake.getByRole("button", { name: "Skip check and use this image", exact: true }).click();
     const selectionError = skipTake.getByRole("alert").filter({ hasText: "reference selection could not be saved" });
@@ -193,18 +208,21 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
     assert.equal(state.scenes[0].takes[0].continuity.status, "failed");
     assert.ok(state.scenes[0].takes[0].reviewOverride);
     await page.reload();
+    await revealHistorical(state.scenes.some(scene => scene.takes.some(take => take.kind === "image")));
     await expect(skipTake.getByRole("button", { name: "Using this reference", exact: true })).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("button", { name: "Generate video", exact: true }).click();
     await expect(page.getByText(/Video queued using your selected/)).toBeVisible();
     assert.equal(submissions.at(-1).direct, false);
     // A character written without an uploaded reference needs no image stage.
     jobs.length = 0; stalePoll = false;
-    state = { ...state, revision: state.revision + 1, characters: [{ id: "writer", name: "Writer", appearance: "Dark hair and a blue shirt", locked: false }],
+    state = { ...state, generateAllOffer: { id: "historical-fixture", requestIds: {} }, revision: state.revision + 1, characters: [{ id: "writer", name: "Writer", appearance: "Dark hair and a blue shirt", locked: false }],
       scenes: [{ id: "s1", title: "The study", description: "A writer closes a book at a desk.", characterIds: ["writer"], dialogues: [], takes: [] }] };
     await page.reload();
+    await revealHistorical(state.scenes.some(scene => scene.takes.some(take => take.kind === "image")));
     await expect(page.getByRole("heading", { name: "1. Reference image", exact: true })).toHaveCount(0);
     await expect(page.getByText("Add a reference image (optional)", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Generate reference image", exact: true })).toBeHidden();
+    await page.getByRole("radio", { name: "Text only (no scene image)", exact: true }).check();
     failNextSubmission = true;
     const generateDirect = page.getByRole("button", { name: "Generate video", exact: true });
     await generateDirect.click();
@@ -220,6 +238,7 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
     state.scenes[0].takes = [{ ...take("old", "mismatch"), url: "/bad.jpg", sourceImageRequirements: "old scene" }];
     state.scenes[0].selectedImageId = "old"; state.revision++;
     await page.reload();
+    await revealHistorical(state.scenes.some(scene => scene.takes.some(take => take.kind === "image")));
     await page.getByRole("radio", { name: "Text only (no scene image)", exact: true }).check();
     await generateDirect.click();
     await expect(page.getByText(/Video queued directly from your scene/)).toBeVisible();
