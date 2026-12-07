@@ -666,7 +666,7 @@ class StudioError extends Error {
   assert.equal(response.status, 200);
   const persistedShot = saved.scenes[0].plannedShots[0];
   assert.match(persistedShot.requirementsRevision, /^v1:/);
-  assert.equal(persistedShot.promptRecipe, "film-bible-6");
+  assert.equal(persistedShot.promptRecipe, "film-bible-8");
   response = await post({ action: "planMissingShots", expectedRevision: saved.revision });
   assert.equal(response.status, 200);
   assert.equal(saved.scenes[0].plannedShots[0].id, persistedShot.id);
@@ -690,6 +690,16 @@ class StudioError extends Error {
   saved=normalizeStudioState({revision:8,title:"Saved",premise:"A quest",roughIdea:"A quest",characters:[],scenes:[{id:"r",title:"Room",description:"A door opens",visualAction:"A door opens",characterIds:[],dialogues:[],takes:[],plannedShots:[{id:"p",sceneId:"r",visualAction:"Close-up of a key",dialogueIds:[],characterIds:[],expectedSeconds:5,camera:"",wardrobe:{},referenceIds:[]}]}],messages:[],timeline:[],edits:{}});
   assert.equal((await post({action:"repairPreparation",expectedRevision:7})).status,409);assert.equal((await post({action:"repairPreparation",expectedRevision:8})).status,200);assert.equal(saved.scenes[0].plannedShots[0].camera,"Close-up");assert.equal(saved.premise,"A door opens");
   saved.scenes[0].plannedShots[0].camera="";saved.storyboards=[{id:"b",sceneId:"r",shotId:"p",status:"complete",assetId:"a",fingerprint:"old",referenceIds:[],identityRevisions:[],prompt:"",recipeVersion:"v1",createdAt:"now"}];const revision=saved.revision;assert.equal((await post({action:"repairPreparation",expectedRevision:revision})).status,200);assert.equal(saved.scenes[0].plannedShots[0].camera,"");assert.equal(saved.storyboards.length,1);
+
+  saved=normalizeStudioState({revision:10,title:"Style setting fixture",characters:[],scenes:[],messages:[],timeline:[],edits:{}});
+  assert.equal((await post({action:"workflow",patch:{visualStyle:"Cinematic realism"}})).status,200);
+  assert.equal(saved.world,"Cinematic realism","Legacy style alias is preserved");
+  assert.equal(saved.visualBible.environment,"","An artistic treatment is not an environment");
+  assert.equal((await post({action:"workflow",patch:{creativeBrief:{setting:"University computer lab"}}})).status,200);
+  assert.equal(saved.visualBible.environment,"University computer lab");
+  saved.visualBibleSource="manual";
+  assert.equal((await post({action:"workflow",patch:{visualStyle:"Watercolor"}})).status,200);
+  assert.equal(saved.visualBible.environment,"University computer lab","Manual bible is preserved");
   console.log("PASS: owner-scoped revision-protected missing-shot planning persists without duplicate plans.");
 })().catch((error) => {
   console.error(error);

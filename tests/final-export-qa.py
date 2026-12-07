@@ -10,7 +10,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / 'deliverables' / 'final-qa'
+OUT = ROOT / 'deliverables' / os.environ.get('EDITOR_QA_DIR', 'final-qa')
 os.environ['PATH'] = str(ROOT / '.scratch-local' / 'qa-tools') + os.pathsep + os.environ['PATH']
 os.environ['LTX_FONT_PATH'] = str(ROOT / 'public' / 'fonts' / 'Manrope.ttf')
 sys.path.insert(0, str(ROOT / 'workers' / 'video'))
@@ -44,7 +44,10 @@ else:
     expected = sum(c['end'] - c['start'] for c in clips)
     assert abs(float(info['format']['duration']) - expected) < .12
     assert {s['codec_type'] for s in info['streams']} >= {'audio', 'video'}
-    assert next(s for s in info['streams'] if s['codec_type'] == 'video')['width'] == 1024
+    video_stream = next(s for s in info['streams'] if s['codec_type'] == 'video')
+    assert (video_stream['width'], video_stream['height']) == (1024, 576)
+    numerator, denominator = map(int, video_stream['avg_frame_rate'].split('/'))
+    assert numerator / denominator == 24
     cursor = 0
     evidence = []
     for i, c in enumerate(clips):
@@ -56,6 +59,10 @@ else:
         assert abs(frequency - sources[c['url']]['frequency']) < 25, (i, frequency)
         frame = OUT / f'export-frame-{i+1}.png'
         ff('-y', '-ss', at, '-i', destination, '-frames:v', '1', frame)
+        pixel_bytes = ff('-ss', at, '-i', destination, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-')
+        observed_rgb = tuple(pixel_bytes[(288 * 1024 + 512) * 3:(288 * 1024 + 512) * 3 + 3])
+        expected_rgb = {'green': (0, 128, 0), 'red': (255, 0, 0), 'blue': (0, 0, 255), 'cyan': (0, 255, 255), 'yellow': (255, 255, 0), 'magenta': (255, 0, 255)}[sources[c['url']]['color']]
+        assert all(abs(a-b) < 30 for a, b in zip(observed_rgb, expected_rgb)), (i, observed_rgb, expected_rgb)
         cue = next((t for t in c['texts'] if (t['end'] or duration) > t['start'] + .2), None)
         if cue:
             caption_at = cursor + cue['start'] + min(.15, ((cue['end'] or duration) - cue['start']) / 2)
@@ -64,7 +71,7 @@ else:
             delta = sum(abs(a-b) for a,b in zip(pixels(destination), pixels(plain)))
             assert delta > 10000, 'Caption must visibly alter rendered pixels'
             ff('-y', '-ss', caption_at, '-i', destination, '-frames:v', '1', OUT / f'caption-frame-{i+1}.png')
-        evidence.append(dict(clip=i+1, source=sources[c['url']]['name'], timelineStart=cursor, duration=duration, expectedTone=sources[c['url']]['frequency'], measuredTone=frequency, frame=frame.name, captions=len(c['texts'])))
+        evidence.append(dict(clip=i+1, source=sources[c['url']]['name'], timelineStart=cursor, duration=duration, expectedTone=sources[c['url']]['frequency'], measuredTone=frequency, frame=frame.name, observedRGB=observed_rgb, captions=len(c['texts'])))
         cursor += duration
     # A bad source range must fail explicitly, without replacing the good film.
     with patch.object(exporter, 'download', download):
@@ -75,4 +82,4 @@ else:
             pass
     (OUT / 'ffprobe.json').write_text(json.dumps(info, indent=2), encoding='utf8')
     (OUT / 'synthetic-export-results.json').write_text(json.dumps(dict(status='PASS', verification='Real local FFmpeg exporter using browser-produced renderClips payload; no remote generation or storage', expectedSeconds=expected, observedSeconds=float(info['format']['duration']), clips=evidence, invalidRange='explicitly rejected'), indent=2), encoding='utf8')
-    print(f'PASS: actual {expected}s MP4, 1024x576, five ordered/trimmed clips, distinct native tones, visible captions, ffprobe and invalid-export handling.')
+    print(f'PASS: actual {expected}s MP4, 1024x576, {len(clips)} ordered/trimmed clips, native tones and frame colors verified, {sum(len(c['texts']) for c in clips)} caption overlays checked, ffprobe and invalid-export handling.')

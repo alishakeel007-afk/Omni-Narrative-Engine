@@ -51,7 +51,7 @@ assert.deepEqual(object.selection.referenceIds, []); assert.doesNotMatch(object.
 assert.match(object.prompt, /Speaker grille/);
 assert.doesNotMatch(build(state, scene, upgradedShot, 'video').prompt, /Sarah|tablet|alarm sounds/);
 // Existing saved recipes stay unchanged. New plans and JSON reload support v6.
-assert.equal(initialShotPlan(scene, 5)[0].promptRecipe, 'film-bible-6');
+assert.equal(initialShotPlan(scene, 5)[0].promptRecipe, 'film-bible-8');
 assert.equal(normalizeStudioState({ ...state, scenes: [{ ...scene, plannedShots: [upgradedShot] }] }).scenes[0].plannedShots[0].promptRecipe, 'film-bible-6');
 assert.equal(build().prompt, expectedV5);
 // Historical approval/video remain current until an explicit upgrade, which

@@ -227,7 +227,7 @@ export default function FilmStudioScreen() {
   return (
     <ProtectedRoute>
       <StepIndicator state={state} onSelect={goToStep} />
-      <main className="studio-workspace-main mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8">
+      <main className={`studio-workspace-main mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 ${current === "edit" ? "studio-editor-mode" : ""}`}>
         <header className="studio-project-header">
           <div>
             <button
@@ -278,7 +278,7 @@ export default function FilmStudioScreen() {
           </ul></details>
         ) : null}
 
-        <section className="film-stage-panel mt-5">
+        <section className={`film-stage-panel mt-5 ${current === "edit" ? "editor-stage-panel" : ""}`}>
           {previous && <button type="button" className="film-text-button" onClick={() => void goToStep(previous.id)}>← Back to {previous.title}</button>}
           <h2 className="film-stage-title">
             {FILM_STEPS[currentIndex].title}

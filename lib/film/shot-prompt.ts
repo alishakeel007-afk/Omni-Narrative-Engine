@@ -1,6 +1,7 @@
 import type { PlannedShot, StudioCharacter, StudioScene, StudioState } from "@/types/studio";
 import { characterReferences, identityProfile } from "@/lib/studio/identity";
 import { plannedShotRequirements } from "./planned-shots";
+import { storyboardFrame } from "./storyboard-frame";
 import { resolveVisualBible } from "./visual-bible";
 import { spokenDialogue } from "@/types/studio";
 
@@ -11,7 +12,7 @@ export type ReferenceSelection = { referenceIds: string[]; mapping: { characterI
 
 /** Empty fields introduced by the newer shot editor have no effect on older recipes. */
 export function historicalShotWithoutEmptyFields(shot: PlannedShot): PlannedShot | undefined {
-  if (shot.promptRecipe === "film-bible-5" || shot.promptRecipe === "film-bible-6") return undefined;
+  if (shot.promptRecipe === "film-bible-5" || shot.promptRecipe === "film-bible-6" || shot.promptRecipe === "film-bible-7" || shot.promptRecipe === "film-bible-8") return undefined;
   const copy = { ...shot };
   let changed = false;
   if (copy.startingFrame === "") { delete copy.startingFrame; changed = true; }
@@ -98,19 +99,33 @@ export function buildShotPrompt(input: { state: StudioState; scene: StudioScene;
   // New plans opt into this recipe explicitly. Historical plans keep their exact
   // original prompt and fingerprint so prior approvals are not invalidated.
   const bible = shot.promptRecipe === "film-bible-3" || shot.promptRecipe === "film-bible-4" ? resolveVisualBible(state) : undefined;
-  const v6 = shot.promptRecipe === "film-bible-6";
+  const v8 = shot.promptRecipe === "film-bible-8";
+  const v7 = shot.promptRecipe === "film-bible-7" || v8;
+  const v6 = shot.promptRecipe === "film-bible-6" || v7;
   const startingFrameRecipe = shot.promptRecipe === "film-bible-5" || v6;
   const visualBible = startingFrameRecipe ? resolveVisualBible(state) : undefined;
   // v6 consumes setting fields only. Never recover a location by inserting an
   // entire scene narrative, which can import another shot's cast or later action.
   // Keep v5's exact fallback below for historical prompts and approvals.
-  const environment = visualBible?.environment?.trim() || state.creativeBrief?.setting?.trim() || state.world?.trim();
+  const savedEnvironment = visualBible?.environment?.trim();
+  const treatment = visualBible?.artisticTreatment?.trim() || state.visualStyle?.trim();
+  const authoredEnvironment = [state.creativeBrief?.setting, state.world].map(value => value?.trim()).find(value => value && value.toLowerCase() !== treatment?.toLowerCase());
+  // v7 corrects a legacy style-as-location value without changing old recipes.
+  const environment = v7
+    ? savedEnvironment && savedEnvironment.toLowerCase() !== treatment?.toLowerCase() ? savedEnvironment : authoredEnvironment || ""
+    : savedEnvironment || state.creativeBrief?.setting?.trim() || state.world?.trim();
   const location = shot.locationOverride?.trim() ? `Shot location: ${shot.locationOverride.trim()}.`
     : v6 ? direction?.location?.trim() ? `Current scene location: ${direction.location.trim()}. This location takes precedence over any film-wide setting.`
       : environment ? `Film environment continuity: ${environment}. Use only setting details compatible with the shot's starting frame and visible cast.` : ""
     : direction?.location ? `Current scene location: ${direction.location}. This location takes precedence over any film-wide setting.`
       : `Current scene context: ${scene.visualAction || scene.description}. Use the location described by this scene.`;
-  const text = startingFrameRecipe ? [
+  const frame = v8 && kind === "image" ? storyboardFrame({
+    state, scene, shot, cast, wardrobe,
+    correctionCharacterId: input.correction?.characterId,
+    identityCorrection: input.correction?.identityInstruction,
+    wardrobeCorrection: input.correction?.wardrobeInstruction,
+  }) : undefined;
+  const text = frame ? frame.prompt : startingFrameRecipe ? [
     `Starting frame. Camera: ${shot.camera || "as directed"}${shot.framing ? `; framing: ${shot.framing}` : ""}. ${shot.composition ? `Composition and placement: ${shot.composition}.` : ""}`,
     `Visible at the beginning: ${shot.startingFrame?.trim() || shot.visualAction}. Show one instant only; later motion, dialogue and effects do not need to appear simultaneously.`,
     location,
@@ -137,5 +152,5 @@ export function buildShotPrompt(input: { state: StudioState; scene: StudioScene;
     kind === "image" ? "Show one coherent starting frame, not multiple moments of the action. Keep close-ups focused on the described subject and avoid adding unrequested people." : `Motion: ${shot.movement || shot.visualAction}. Duration: ${shot.expectedSeconds} seconds. ${lines.length ? lines.map(line => `${line!.character} says exactly: ${JSON.stringify(line!.text)}`).join(" ") : "No speech."} No narration or invented dialogue.`,
     input.correction?.identityInstruction ? `Identity correction for ${input.correction.characterId}: ${input.correction.identityInstruction}` : "", input.correction?.wardrobeInstruction ? `Wardrobe correction for ${input.correction.characterId}: ${input.correction.wardrobeInstruction}` : "",
   ].filter(Boolean).join("\n") : legacyText;
-  return { prompt: text, provenance: { status: "planned" as const, shotId: shot.id, savedRequirementsRevision: shot.requirementsRevision ?? null, recipeVersion: v6 ? "film-bible-6" : startingFrameRecipe ? "film-bible-5" : shot.promptRecipe === "film-bible-4" ? "film-bible-4" : shot.promptRecipe === "film-bible-3" ? "film-bible-3" : shot.promptRecipe === "film-bible-2" ? "film-bible-2" : SHOT_PROMPT_RECIPE_VERSION, provider, kind, requirementsSnapshot: plannedShotRequirements(state, scene, shot), identityRevisions: cast.map(character => ({ characterId: character.id, key: identityProfile(character).key })), wardrobe, referenceIds: selection.referenceIds, conditioning: kind === "video" ? "single-starting-image-if-provided" : "provider-reference-images" }, selection };
+  return { prompt: text, provenance: { status: "planned" as const, ...(frame ? {environmentContext:frame.environment} : {}), shotId: shot.id, savedRequirementsRevision: shot.requirementsRevision ?? null, recipeVersion: v8 ? "film-bible-8" : v7 ? "film-bible-7" : v6 ? "film-bible-6" : startingFrameRecipe ? "film-bible-5" : shot.promptRecipe === "film-bible-4" ? "film-bible-4" : shot.promptRecipe === "film-bible-3" ? "film-bible-3" : shot.promptRecipe === "film-bible-2" ? "film-bible-2" : SHOT_PROMPT_RECIPE_VERSION, provider, kind, requirementsSnapshot: plannedShotRequirements(state, scene, shot), identityRevisions: cast.map(character => ({ characterId: character.id, key: identityProfile(character).key })), wardrobe, referenceIds: selection.referenceIds, conditioning: kind === "video" ? "single-starting-image-if-provided" : "provider-reference-images" }, selection };
 }

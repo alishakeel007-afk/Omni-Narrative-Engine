@@ -409,13 +409,20 @@ export function exportProblem(state: StudioState, clips: TimelineClip[]): string
 /**
  * Records one undoable step.
  *
- * History holds clip lists only, so an undo never reaches back into generated
+ * History holds clip lists and ordering intent only, so an undo never reaches back into generated
  * takes or exports — undoing an edit cannot un-generate a video.
  */
+function editSnapshot(state: StudioState): EditSnapshot {
+  return { clips: structuredClone(state.clips ?? []), ...(state.timelineOrder ? {timelineOrder:state.timelineOrder} : {}) };
+}
+function orderPolicy(state:StudioState, policy:StudioState["timelineOrder"]):StudioState {
+  const {timelineOrder:previous,...rest}=state;void previous;
+  return {...rest,...(policy?{timelineOrder:policy}:{})};
+}
 export function pushHistory(state: StudioState, clips: TimelineClip[]): StudioState {
   const past = [
     ...(state.history?.past ?? []),
-    { clips: structuredClone(state.clips ?? []) } satisfies EditSnapshot,
+    editSnapshot(state),
   ].slice(-MAX_EDIT_HISTORY);
   // A new edit abandons the redo branch, as every editor does.
   return { ...state, clips, history: { past, future: [] } };
@@ -426,12 +433,12 @@ export function undo(state: StudioState): StudioState | { problem: string } {
   if (!past.length) return { problem: "There is nothing to undo." };
   const previous = past[past.length - 1];
   return {
-    ...state,
+    ...orderPolicy(state, previous.timelineOrder),
     clips: previous.clips,
     history: {
       past: past.slice(0, -1),
       future: [
-        { clips: structuredClone(state.clips ?? []) },
+        editSnapshot(state),
         ...(state.history?.future ?? []),
       ].slice(0, MAX_EDIT_HISTORY),
     },
@@ -443,12 +450,12 @@ export function redo(state: StudioState): StudioState | { problem: string } {
   if (!future.length) return { problem: "There is nothing to redo." };
   const [next, ...rest] = future;
   return {
-    ...state,
+    ...orderPolicy(state, next.timelineOrder),
     clips: next.clips,
     history: {
       past: [
         ...(state.history?.past ?? []),
-        { clips: structuredClone(state.clips ?? []) },
+        editSnapshot(state),
       ].slice(-MAX_EDIT_HISTORY),
       future: rest,
     },

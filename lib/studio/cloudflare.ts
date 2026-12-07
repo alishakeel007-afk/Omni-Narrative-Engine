@@ -51,12 +51,9 @@ async function cloudflareErrorDetails(response: Response, secrets: string[]) {
   } catch { return {}; }
 }
 
-/** One image call, with real reference pixels. Never fall back to another paid provider. */
-export async function startCloudflareImage(workspaceId: string, request: StudioImageRequest, recovery?: { jobId: string }): Promise<StudioTake> {
-  const account = getEnvValue(["CLOUDFLARE_ACCOUNT_ID"]);
-  const token = getEnvValue(["CLOUDFLARE_API_TOKEN"]);
-  if (!account || !token) throw new StudioError("Cloudflare image generation is not configured. Save CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN on the server.", 503);
-  if (!/^[a-f0-9]{32}$/i.test(account)) throw new StudioError("Check CLOUDFLARE_ACCOUNT_ID: use the account ID from your Cloudflare dashboard.", 503);
+/** Exact multipart preparation shared by submission and read-only diagnostics.
+ * Resolves owner-scoped references; never calls inference or writes storage. */
+export async function prepareCloudflareImageRequest(workspaceId: string, request: StudioImageRequest) {
   const ids = [...new Set(request.referenceIds)];
   if (ids.length > CLOUDFLARE_REFERENCE_LIMIT) throw new StudioError("Cloudflare supports four reference images per scene. Reduce the cast or reference views.");
   const form = new FormData();
@@ -75,9 +72,20 @@ export async function startCloudflareImage(workspaceId: string, request: StudioI
   const prompt = `${request.prompt}${mapping.length ? `\nReference mapping, zero-based: ${mapping.join("; ")}. Preserve each person's identity; do not blend people. Multiple views with the same name are one person.` : ""}`;
   form.set("prompt", prompt);
   form.set("width", "1024"); form.set("height", "576");
-  form.set("seed", String(createHash("sha256").update(JSON.stringify([request.identity?.map(identity => identity.key) ?? ids, request.variation ?? 0])).digest().readUInt32BE(0)));
+  const seed = createHash("sha256").update(JSON.stringify([request.identity?.map(identity => identity.key) ?? ids, request.variation ?? 0])).digest().readUInt32BE(0);
+  form.set("seed", String(seed));
+  return { form, prompt, seed, referenceMetadata, referenceIds: ids };
+}
+
+/** One image call, with real reference pixels. Never fall back to another paid provider. */
+export async function startCloudflareImage(workspaceId: string, request: StudioImageRequest, recovery?: { jobId: string }): Promise<StudioTake> {
+  const account = getEnvValue(["CLOUDFLARE_ACCOUNT_ID"]);
+  const token = getEnvValue(["CLOUDFLARE_API_TOKEN"]);
+  if (!account || !token) throw new StudioError("Cloudflare image generation is not configured. Save CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN on the server.", 503);
+  if (!/^[a-f0-9]{32}$/i.test(account)) throw new StudioError("Check CLOUDFLARE_ACCOUNT_ID: use the account ID from your Cloudflare dashboard.", 503);
+  const { form, prompt, seed, referenceMetadata, referenceIds: ids } = await prepareCloudflareImageRequest(workspaceId, request);
   const providerStartedAt = Date.now();
-  console.info("[studio-image]", JSON.stringify({ event: "provider_request_started", provider: "cloudflare", model: CLOUDFLARE_IMAGE_MODEL, referenceCount: ids.length, references: referenceMetadata, fields: [...form.keys()], output: { width: 1024, height: 576 } }));
+  console.info("[studio-image]", JSON.stringify({ event: "provider_request_started", provider: "cloudflare", model: CLOUDFLARE_IMAGE_MODEL, referenceCount: ids.length, references: referenceMetadata, promptCharacters: prompt.length, promptSha256: createHash("sha256").update(prompt).digest("hex"), seed, fields: [...form.keys()], output: { width: 1024, height: 576 } }));
   let response: Response;
   try {
     response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${CLOUDFLARE_IMAGE_MODEL}`, {

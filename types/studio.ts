@@ -434,7 +434,7 @@ export type ShotEvaluation = {
 export type PlannedShot = {
   /** Versioned requirements snapshot at the last explicit plan save. */
   requirementsRevision?: string;
-  promptRecipe?: "film-bible-2" | "film-bible-3" | "film-bible-4" | "film-bible-5" | "film-bible-6";
+  promptRecipe?: "film-bible-2" | "film-bible-3" | "film-bible-4" | "film-bible-5" | "film-bible-6" | "film-bible-7" | "film-bible-8";
   startingFrame?: string;
   locationOverride?: string;
   castReview?: boolean;
@@ -490,12 +490,14 @@ export type TimelineClip = {
   stale?: boolean;
 };
 
-export type EditSnapshot = { clips: TimelineClip[] };
+export type EditSnapshot = { clips: TimelineClip[]; timelineOrder?: "story" | "manual" };
 
 export const MAX_EDIT_HISTORY = 30;
 export const MIN_CLIP_SECONDS = 0.5;
 
 export type StudioState = {
+  /** Unknown on historical timelines: never infer that an existing order is automatic. */
+  timelineOrder?: "story" | "manual";
   storyQuality?: StoryQualityRecord[];
   storyRevisions?: StoryRevision[];
   pendingStoryRevision?: { baseRevision: number; revision: StoryRevision; authorizedSceneIds: string[] };
