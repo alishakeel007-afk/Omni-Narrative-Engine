@@ -1,947 +1,601 @@
 "use client";
-import { trimReviewKey } from "@/lib/film/edit";
+
+import { studioFetch as fetch } from "@/lib/auth/studio-fetch";
+import { ErrorNotice } from "@/components/ui/error-notice";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  ChevronLeft,
-  ChevronRight,
-  CheckCircle2,
-  Download,
-  Link2,
-  Loader2,
-  Pause,
-  Play,
-  Redo2,
-  Scissors,
-  Trash2,
-  Undo2,
-} from "lucide-react";
-import {
-  clipLength,
-  clipSource,
-  clipSpans,
-  exportProblem,
-  filmDuration,
-  markStaleClips,
-  overlaysAt,
-  seek,
-} from "@/lib/film/edit";
-import { FieldAssist } from "./field-assist";
-import { OverlayEditor } from "./overlay-editor";
+import { Undo2, Redo2, Scissors, Trash2, RotateCcw, Plus, Minus, Maximize, Play, Pause, ChevronLeft, ChevronRight, Download, Captions, Film } from "lucide-react";
+import { clipLength, clipSource, clipSpans, exportProblem, filmDuration, markStaleClips, overlaysAt, seek, trimReviewKey } from "@/lib/film/edit";
 import { plannedCaptionCues, plannedCaptionOverlays } from "@/lib/film/planned-captions";
-import { MAX_FILM_CLIPS, MAX_FILM_SECONDS } from "@/lib/film/generate";
-import {
-  MIN_CLIP_SECONDS,
-  type StudioState,
-  type StudioTextOverlay,
-  type TimelineClip,
-} from "@/types/studio";
-
+import { MAX_FILM_CLIPS } from "@/lib/film/generate";
+import { MIN_CLIP_SECONDS, type StudioState, type TimelineClip, type StudioTextOverlay } from "@/types/studio";
+import { EditorThumbnail } from "./editor-thumbnail";
+import { storyOrder } from "@/lib/film/shot-timeline";
+import { TimelinePlayback } from "./timeline-playback";
+import { EditorExport } from "./editor-export";
 type Operation = Record<string, unknown>;
-
 type Props = {
   projectId: string;
   state: StudioState;
   onState: (state: StudioState) => void;
-  onEdit: (operation: Operation) => Promise<boolean>;
+  onEdit: (op: Operation) => Promise<boolean>;
   onBackToGenerate: () => void;
   onAppend?: (sceneId: string, shotId?: string) => Promise<void>;
   saveState?: "idle" | "saving" | "saved" | "failed";
 };
-
-/** Pixels per second at rest. Short clips still get a usable handle. */
-const SCALE = 48;
-
-export function EditStep({ projectId, state, onState, onEdit, onBackToGenerate, onAppend, saveState = "idle" }: Props) {
-  // Staleness is recomputed from the scenes on every render, so a take that
-  // arrived while this was open is visible immediately — and nothing silently
-  // repoints, because moving a clip's source is only ever Relink.
-  const clips = useMemo(() => markStaleClips(state, state.clips ?? []), [state]);
+const stamp = (s: number) => `${Math.floor(s / 60).toString().padStart(2, "0")}:${(s % 60).toFixed(2).padStart(5, "0")}`;
+const media = (project: string, clip: Pick<TimelineClip, "shotId" | "sceneId" | "sourceTakeId">) => `/api/studio/${encodeURIComponent(project)}/media?${clip.shotId ? `shotVideoId=${encodeURIComponent(clip.sourceTakeId)}` : `sceneId=${encodeURIComponent(clip.sceneId)}&takeId=${encodeURIComponent(clip.sourceTakeId)}`}`;
+function label(state: StudioState, clip: Pick<TimelineClip, "sceneId" | "shotId">) {
+  const index = state.scenes.findIndex(s => s.id === clip.sceneId);
+  const shot = state.scenes[index]?.plannedShots?.findIndex(s => s.id === clip.shotId);
+  return `Scene ${index + 1}${clip.shotId ? ` · Shot ${(shot ?? -1) + 1}` : ""}`;
+}
+function compactLabel(state: StudioState, clip: Pick<TimelineClip, "sceneId" | "shotId">) {
+  const scene = state.scenes.findIndex(s => s.id === clip.sceneId);
+  const shot = state.scenes[scene]?.plannedShots?.findIndex(s => s.id === clip.shotId) ?? -1;
+  return `S${scene + 1}${clip.shotId ? ` / SH${shot + 1}` : ""}`;
+}
+function poster(state: StudioState, project: string, takeId: string) {
+  const take = state.shotVideoTakes?.find(t => t.id === takeId);
+  return take?.storyboardId ? `/api/studio/${encodeURIComponent(project)}/media?storyboardId=${encodeURIComponent(take.storyboardId)}` : undefined;
+}
+type Draft = {
+  clipId: string;
+  sourceIn: number;
+  sourceOut: number;
+  scale: number;
+};
+export function EditStep({
+  projectId,
+  state,
+  onState,
+  onEdit,
+  onBackToGenerate,
+  onAppend,
+  saveState = "idle"
+}: Props) {
+  const saved = useMemo(() => markStaleClips(state, state.clips ?? []), [state]);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const clips = useMemo(() => draft ? saved.map(c => c.id === draft.clipId ? {
+    ...c,
+    sourceIn: draft.sourceIn,
+    sourceOut: draft.sourceOut
+  } : c) : saved, [saved, draft]);
   const spans = useMemo(() => clipSpans(clips), [clips]);
   const total = filmDuration(clips);
-  const stale = clips.filter((clip) => clip.stale);
-  const problem = exportProblem(state, clips);
-
-  const [part, setPart] = useState("preview");
-  const [advice, setAdvice] = useState("");
-  const [filmTime, setFilmTime] = useState(0);
-  const [playing, setPlaying] = useState(false);
-  const [selected, setSelected] = useState<string | null>(clips[0]?.id ?? null);
-  const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
-  const video = useRef<HTMLVideoElement | null>(null);
-
-  const position = seek(clips, filmTime);
-  const active = position?.clip;
-  const activeSource = active ? clipSource(state, active) : null;
-
+  const plannedSeconds = state.scenes.reduce((sum, scene) => sum + (scene.plannedShots ?? []).reduce((seconds, shot) => seconds + shot.expectedSeconds, 0), 0);
+  const [selected, setSelected] = useState<string | null>(clips[0]?.id ?? null),
+    [time, setTime] = useState(0),
+    [playing, setPlaying] = useState(false),
+    [seekRevision, setSeekRevision] = useState(0),
+    [busy, setBusy] = useState(false),
+    [error, setError] = useState(""),
+    [captions, setCaptions] = useState(false),
+    [zoom, setZoom] = useState<number | null>(null),
+    [width, setWidth] = useState(800),
+    [open, setOpen] = useState(false);
+  const rangeOnly = useRef<string | null>(null);
+  const lock = useRef(false),
+    viewport = useRef<HTMLDivElement>(null),
+    preview = useRef<HTMLDivElement>(null),
+    dialog = useRef<HTMLDialogElement>(null),
+    dragged = useRef<string | null>(null);
+  const gesture = useRef<{
+    x: number;
+    edge: "start" | "end";
+    initial: TimelineClip;
+    duration: number;
+    current: Draft;
+  } | null>(null);
+  const scale = draft?.scale ?? zoom ?? Math.max(2, Math.min(160, (width - 24) / Math.max(total, 1)));
+  const position = seek(clips, Math.min(time, Math.max(0, total - .0001))),
+    active = position?.clip,
+    source = active ? clipSource(state, active) : null;
+  const chosen = clips.find(c => c.id === selected) ?? null,
+    chosenSource = chosen ? clipSource(state, chosen) : null;
   useEffect(() => {
-    if (!clips.some((clip) => clip.id === selected)) setSelected(clips[0]?.id ?? null);
-  }, [clips, selected]);
-
-  // One playback clock: film time maps to a position inside one source file.
-  // Speech is baked into the clip, so there is no second track to offset.
+    const el = viewport.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => setWidth(el.clientWidth));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
-    const element = video.current;
-    if (!element || !position || !activeSource) return;
-    const wanted = position.sourceSeconds;
-    if (Math.abs(element.currentTime - wanted) > 0.3) element.currentTime = wanted;
-  }, [position, activeSource]);
-
+    if (!clips.some(c => c.id === selected)) setSelected(clips[0]?.id ?? null);
+    if (time > total) setTime(Math.max(0, total - .0001));
+  }, [clips, selected, time, total]);
   useEffect(() => {
-    const element = video.current;
-    if (!element) return;
-    if (playing) void element.play().catch(() => { if (video.current === element) setPlaying(false); });
-    else element.pause();
-  }, [playing, active?.sourceTakeId]);
-
-  const run = useCallback(
-    async (operation: Operation, key = "edit") => {
-      setBusy(key);
-      setError("");
-      const ok = await onEdit(operation);
-      if (!ok) setError("That edit was not saved. Nothing changed.");
-      setBusy("");
-      return ok;
-    },
-    [onEdit],
-  );
-  const relinkShot = async (clipId: string) => {
-    setBusy("shot-relink"); setError("");
-    try {
-      const response = await fetch(`/api/studio/${projectId}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "shotTimeline", operation: "relink", clipId, expectedRevision: state.revision }) });
-      const result = await response.json(); if (!response.ok) throw new Error(result.error || "The shot clip could not be relinked."); onState(result.state);
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "The shot clip could not be relinked."); }
-    finally { setBusy(""); }
-  };
-
-  if (!clips.length) {
-    return (
-      <div className="edit-empty-workspace">
-        <div className="edit-empty-visual" aria-hidden="true">
-          <span className="edit-empty-frame"><i /><i /><i /></span>
-          <span className="edit-empty-play">+</span>
-        </div>
-        <div>
-          <p className="edit-eyebrow">YOUR FIRST EDIT</p>
-          <h3>Put your shots together.</h3>
-          <p>The timeline is empty. Choose an available video take in Production, or return there to assemble selected shots.</p>
-          <button type="button" className="decision-next" onClick={onBackToGenerate}>Open Generate Video</button>
-        </div>
-        <Exports state={state} projectId={projectId} />
-      </div>
-    );
-  }
-
-  return (
-    <div className="edit-workspace">
-      <header className="editor-project-header">
-        <div>
-          <p className="edit-eyebrow">EDIT &amp; EXPORT</p>
-          <h2>{state.title || "Untitled film"}</h2>
-          <p>{clips.length} timeline clip{clips.length === 1 ? "" : "s"} · {total.toFixed(1)}s total duration</p>
-        </div>
-        <div className="editor-project-actions">
-          <span className={`editor-save-state ${saveState}`}>
-            {saveState === "saving" ? "Saving…" : saveState === "failed" ? "Save failed" : saveState === "saved" ? "Saved" : "Workspace saved"}
-          </span>
-          <button type="button" className="editor-export-shortcut" disabled={Boolean(problem)} title={problem ?? undefined} onClick={() => setPart("export")}>
-            <Download className="h-4 w-4" aria-hidden />Export Film
-          </button>
-        </div>
-      </header>
-      <nav className="edit-section-nav" aria-label="Editing tools">
-        {([
-          ["preview", "Preview"],
-          ["arrange", "Arrange"],
-          ["text", "Titles & captions"],
-          ["audio", "Sound"],
-          ["export", "Export"],
-        ] as const).map(([id, label]) => (
-          <button
-            type="button"
-            id={`edit-tab-${id}`}
-            aria-pressed={part === id}
-            key={id}
-            onClick={() => setPart(id)}
-          >
-            {label}
-          </button>
-        ))}
-      </nav>
-      <div id="edit-workspace-panel" aria-labelledby={`edit-tab-${part}`}>
-      <div className="space-y-6">
-      {stale.length ? (
-        <div className="rounded-xl border border-[var(--ink)] px-4 py-3">
-          <p className="text-sm font-semibold text-[var(--ink)]">
-            {stale.length} clip{stale.length > 1 ? "s" : ""} point at an older
-            video
-          </p>
-          <p className="mt-1 text-xs leading-5 text-[var(--muted)]">
-            Your trims, order and volumes are kept exactly as they are. Relink
-            moves them onto the current video — nothing is replaced until you
-            ask.
-          </p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
-              disabled={Boolean(busy)}
-              onClick={() => void run({ kind: "relink" }, "relink")}
-              className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--ink)] transition hover:opacity-90 disabled:opacity-50"
-            >
-              {busy === "relink" ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-              ) : (
-                <Link2 className="h-3.5 w-3.5" aria-hidden />
-              )}
-              Relink to the current video
-            </button>
-            <button
-              type="button"
-              disabled={Boolean(busy)}
-              onClick={() => void run({ kind: "removeStale" }, "removeStale")}
-              className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] px-4 py-2 text-xs font-medium text-[var(--ink)] transition hover:bg-black/[0.04] disabled:opacity-50"
-            >
-              <Trash2 className="h-3.5 w-3.5" aria-hidden />
-              Remove those clips
-            </button>
-          </div>
-        </div>
-      ) : null}
-
-      {error ? (
-        <p
-          role="alert"
-          className="rounded-xl border border-[var(--line)] px-4 py-3 text-sm font-medium text-[var(--ink)]"
-        >
-          {error}
-        </p>
-      ) : null}
-
-      <div hidden={part === "export"}>
-        <div className="edit-canvas-grid">
-          <MediaLibrary projectId={projectId} state={state} clips={clips} selected={selected} onAppend={onAppend} onFocusClip={(clipId) => {
-            const span = spans.find(item => item.clip.id === clipId);
-            setSelected(clipId);
-            if (span) setFilmTime(span.start);
-          }} />
-          <div className="edit-preview-column">
-        {activeSource ? (
-          <div className="edit-cinematic-preview relative aspect-video" style={{ containerType: "size" }}>
-            <video
-            ref={video}
-            key={active?.sourceTakeId}
-            src={active?.shotId ? `/api/studio/${encodeURIComponent(projectId)}/media?shotVideoId=${encodeURIComponent(active.sourceTakeId)}` : activeSource.take.url}
-            playsInline
-            onLoadedMetadata={event => { if (position) event.currentTarget.currentTime = position.sourceSeconds; }}
-            onTimeUpdate={(event) => {
-              // The film clock owns paused seeks. A delayed event from loading
-              // or seeking a source must not move a paused playhead to another clip.
-              if (!position || !active || !playing || event.currentTarget !== video.current || event.currentTarget.seeking) return;
-              const at = event.currentTarget.currentTime;
-              if (at < active.sourceIn - 0.01) {
-                event.currentTarget.currentTime = active.sourceIn;
-                return;
-              }
-              if (at >= active.sourceOut - 0.05) {
-                const span = spans[position.index];
-                const nextStart = span.end;
-                if (nextStart >= total - 0.05) {
-                  setPlaying(false);
-                  setFilmTime(total);
-                } else setFilmTime(nextStart + 0.01);
-                return;
-              }
-              setFilmTime(spans[position.index].start + (at - active.sourceIn));
-            }}
-            className="h-full w-full rounded-xl border border-[var(--line)] bg-black/[0.02] object-contain"
-          />
-            {/* The same timing the exporter uses: seconds into THIS clip. */}
-            {active && position
-              ? overlaysAt(active, position.offset).map((text, index) => (
-                  <span
-                    key={index}
-                    aria-hidden
-                    style={{
-                      left: `${text.x * 100}%`,
-                      top: `${text.y * 100}%`,
-                      color: text.color,
-                      // The exporter sizes text in pixels of a 576-high frame,
-                      // so the preview scales by the same proportion.
-                      fontSize: `${(text.size / 576) * 100}cqh`,
-                      transform: `translate(-${text.x * 100}%, -${text.y * 100}%)`,
-                      textShadow:
-                        "0 0 2px #000, 0 0 2px #000, 0 0 2px #000, 0 0 2px #000",
-                    }}
-                    className="pointer-events-none absolute max-w-[92%] whitespace-pre-wrap text-center font-semibold leading-tight"
-                  >
-                    {text.text}
-                  </span>
-                ))
-              : null}
-          </div>
-        ) : (
-          <p className="rounded-xl border border-[var(--line)] px-4 py-6 text-center text-sm text-[var(--muted)]">
-            This clip&apos;s source video is unavailable. Relink or remove it.
-          </p>
-        )}
-
-        <div className="mt-3 flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setPlaying((value) => !value)}
-            aria-label={playing ? "Pause" : "Play"}
-            className="rounded-full bg-[var(--accent)] p-2.5 text-[var(--ink)] transition hover:opacity-90"
-          >
-            {playing ? (
-              <Pause className="h-4 w-4" aria-hidden />
-            ) : (
-              <Play className="h-4 w-4" aria-hidden />
-            )}
-          </button>
-          <input
-            type="range"
-            min={0}
-            max={Math.max(total, 0.1)}
-            step={0.05}
-            value={Math.min(filmTime, total)}
-            onChange={(event) => setFilmTime(Number(event.target.value))}
-            aria-label="Story position"
-            className="h-1.5 flex-1 accent-[var(--ink)]"
-          />
-          <span className="w-24 text-right text-xs tabular-nums text-[var(--muted)]">
-            {filmTime.toFixed(1)}s / {total.toFixed(1)}s
-          </span>
-        </div>
-          </div>
-          <SelectedClipInspector state={state} clip={active ?? clips.find(item => item.id === selected) ?? null} />
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={!state.history?.past?.length || Boolean(busy)}
-          onClick={() => void run({ kind: "undo" }, "undo")}
-          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] transition hover:bg-black/[0.04] disabled:opacity-40"
-        >
-          <Undo2 className="h-3.5 w-3.5" aria-hidden />
-          Undo
-        </button>
-        <button
-          type="button"
-          disabled={!state.history?.future?.length || Boolean(busy)}
-          onClick={() => void run({ kind: "redo" }, "redo")}
-          className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] transition hover:bg-black/[0.04] disabled:opacity-40"
-        >
-          <Redo2 className="h-3.5 w-3.5" aria-hidden />
-          Redo
-        </button>
-        <span className="flex-1" />
-        <span className="text-xs text-[var(--muted)]">
-          {clips.length} of {MAX_FILM_CLIPS} clips · {total.toFixed(1)}s of{" "}
-          {MAX_FILM_SECONDS}s
-        </span>
-      </div>
-
-      <div className="edit-timeline-shell" hidden={part === "preview" || part === "export"}>
-        <div className="edit-timeline-ruler" aria-hidden="true">
-          {spans.map(({ start, end, clip }, index) => <span key={clip.id} style={{ width: Math.max(72, (end - start) * SCALE) }}>{index === 0 || index % 2 === 0 ? `${start.toFixed(0)}s` : ""}</span>)}
-        </div>
-        <ol className="edit-timeline-strip" aria-label="Film timeline">
-        {spans.map(({ clip, start }, index) => (
-          <ClipStrip
-            key={clip.id}
-            state={state}
-            projectId={projectId}
-            part={part}
-            clip={clip}
-            index={index}
-            count={clips.length}
-            start={start}
-            selected={selected === clip.id}
-            playhead={active?.id === clip.id ? filmTime - start : null}
-            busy={busy}
-            onFocus={() => {
-              setSelected(clip.id);
-              setFilmTime(start);
-            }}
-            onRun={run}
-            onRelinkShot={relinkShot}
-            onSeekWithin={(offset) => setFilmTime(start + offset)}
-          />
-        ))}
-        </ol>
-      </div>
-
-      {part === "preview" || part === "arrange" ? <FieldAssist projectId={projectId} state={state} field="editAdvice" label="suggest editing improvements" value={advice} onAccept={setAdvice} /> : null}
-      {advice && part !== "export" ? <p className="film-help">{advice}</p> : null}
-      <div hidden={part !== "export"}>
-      <Export
-        projectId={projectId}
-        state={state}
-        problem={problem}
-        onState={onState}
-      />
-      <Exports state={state} projectId={projectId} />
-      </div>
-    </div>
-      </div>
-    </div>
-  );
-}
-
-function MediaLibrary({
-  projectId,
-  state,
-  clips,
-  selected,
-  onAppend,
-  onFocusClip,
-}: {
-  projectId: string;
-  state: StudioState;
-  clips: TimelineClip[];
-  selected: string | null;
-  onAppend?: (sceneId: string, shotId?: string) => Promise<void>;
-  onFocusClip: (clipId: string) => void;
-}) {
-  const [busy, setBusy] = useState("");
-  const shotAssets = (state.shotVideoTakes ?? []).filter(take => take.status === "complete" && take.assetId && take.assetUrl);
-  const legacyAssets = state.scenes.flatMap(scene => scene.takes.filter(take => take.status === "complete" && take.url));
-  const append = async (sceneId: string, shotId: string) => {
-    if (!onAppend) return;
-    setBusy(`${sceneId}:${shotId}`);
-    try { await onAppend(sceneId, shotId); } finally { setBusy(""); }
-  };
-  return (
-    <aside className="edit-media-library" aria-label="Media library">
-      <div className="edit-panel-heading"><h3>Media library</h3><span>{shotAssets.length + legacyAssets.length} available</span></div>
-      {shotAssets.length ? <div className="edit-media-section">
-        <h4>Generated shot takes</h4>
-        {state.scenes.map((scene, sceneIndex) => {
-          const sceneTakes = shotAssets.filter(take => take.sceneId === scene.id);
-          if (!sceneTakes.length) return null;
-          return <div key={scene.id} className="edit-media-scene">
-            <p><span>{String(sceneIndex + 1).padStart(2, "0")}</span>{scene.title}</p>
-            {(scene.plannedShots ?? []).map((shot, shotIndex) => {
-              const takes = sceneTakes.filter(take => take.shotId === shot.id);
-              if (!takes.length) return null;
-              const currentId = state.selectedShotVideos?.[JSON.stringify([scene.id, shot.id])];
-              return takes.map(take => {
-                const inTimeline = clips.some(clip => clip.sceneId === scene.id && clip.shotId === shot.id && clip.sourceTakeId === take.id);
-                const onTimeline = clips.some(clip => clip.sceneId === scene.id && clip.shotId === shot.id);
-                const current = take.id === currentId;
-                return <div
-                  key={take.id}
-                  className={`edit-media-item ${take.id === currentId ? "current" : ""}`}
-                >
-                  <button type="button" className="edit-media-focus" aria-label={`Focus ${scene.title}, Shot ${shotIndex + 1}, Take ${takes.indexOf(take) + 1}`} onClick={() => {
-                    const clip = clips.find(item => item.sceneId === scene.id && item.shotId === shot.id && item.sourceTakeId === take.id);
-                    if (clip) onFocusClip(clip.id);
-                  }} />
-                  <span className="edit-media-thumb"><video muted preload="none" src={`/api/studio/${encodeURIComponent(projectId)}/media?shotVideoId=${encodeURIComponent(take.id)}`} /></span>
-                  <span><strong>Shot {shotIndex + 1} · Take {takes.indexOf(take) + 1}</strong><small>{take.duration ? `${take.duration.toFixed(1)}s · ` : ""}{current ? "Selected take" : "Alternative"}</small><em>{inTimeline ? "On timeline" : onTimeline ? "Available take" : "Not on timeline"}</em></span>
-                  {current && !inTimeline ? <button type="button" className="edit-media-add" onClick={() => void append(scene.id, shot.id)}>{busy === `${scene.id}:${shot.id}` ? "Adding…" : "Add"}</button> : null}
-                </div>;
-              });
-            })}
-          </div>;
-        })}
-      </div> : null}
-      {legacyAssets.length ? <div className="edit-media-section">
-        <h4>Historical scene clips</h4>
-        {state.scenes.map((scene) => scene.takes.filter(take => take.status === "complete" && take.url).map(take => {
-          const inTimeline = clips.some(clip => !clip.shotId && clip.sceneId === scene.id && clip.sourceTakeId === take.id);
-          return <div key={take.id} className="edit-media-item legacy"><span className="edit-media-thumb"><video muted preload="none" src={take.url} /></span><span><strong>{scene.title}</strong><small>{take.duration ? `${take.duration.toFixed(1)}s · ` : ""}Historical scene video</small><em>{inTimeline ? "On timeline" : take.id === scene.selectedVideoId ? "Selected scene take" : "Available alternative"}</em></span></div>;
-        })).flat()}
-      </div> : null}
-      {!shotAssets.length && !legacyAssets.length ? <div className="edit-media-empty"><span aria-hidden="true">NO MEDIA</span><p>No authorized video media is available yet.</p></div> : null}
-    </aside>
-  );
-}
-
-function SelectedClipInspector({ state, clip }: { state: StudioState; clip: TimelineClip | null }) {
-  if (!clip) return <aside className="edit-inspector"><div className="edit-panel-heading"><h3>Clip inspector</h3></div><p className="edit-inspector-empty">Select a timeline clip to inspect its properties.</p></aside>;
-  const source = clipSource(state, clip);
-  const scene = state.scenes.find(item => item.id === clip.sceneId);
-  const shot = clip.shotId ? scene?.plannedShots?.find(item => item.id === clip.shotId) : undefined;
-  const length = clipLength(clip);
-  return (
-    <aside className="edit-inspector" aria-label="Selected clip inspector">
-      <div className="edit-panel-heading"><h3>Clip inspector</h3><span>{clip.stale ? "Relink needed" : "Current source"}</span></div>
-      <dl>
-        <dt>Clip title</dt><dd>{scene?.title ?? "Removed scene"}{shot ? ` · Shot ${(scene?.plannedShots ?? []).indexOf(shot) + 1}` : " · Scene clip"}</dd>
-        <dt>Source take</dt><dd className="edit-mono">{clip.sourceTakeId}</dd>
-        <dt>Original duration</dt><dd>{source ? `${source.duration.toFixed(1)}s` : "Unavailable"}</dd>
-        <dt>Trim range</dt><dd>{clip.sourceIn.toFixed(2)}s – {clip.sourceOut.toFixed(2)}s</dd>
-        <dt>Effective duration</dt><dd>{length.toFixed(1)}s</dd>
-        <dt>Captions</dt><dd>{clip.texts?.length ?? 0} saved</dd>
-        <dt>Audio</dt><dd>{source?.take.nativeAudio ? "Baked-in clip audio" : clip.musicVolume ? "Clip audio · separate music" : "Clip audio"}</dd>
-      </dl>
-    </aside>
-  );
-}
-
-function ClipStrip({
-  state,
-  projectId,
-  part,
-  clip,
-  index,
-  count,
-  start,
-  selected,
-  playhead,
-  busy,
-  onFocus,
-  onRun,
-  onRelinkShot,
-  onSeekWithin,
-}: {
-  state: StudioState;
-  projectId: string;
-  part: string;
-  clip: TimelineClip;
-  index: number;
-  count: number;
-  start: number;
-  selected: boolean;
-  playhead: number | null;
-  busy: string;
-  onFocus: () => void;
-  onRun: (operation: Operation, key?: string) => Promise<boolean>;
-  onRelinkShot: (clipId: string) => Promise<void>;
-  onSeekWithin: (offset: number) => void;
-}) {
-  const source = clipSource(state, clip);
-  const scene = state.scenes.find((item) => item.id === clip.sceneId);
-  const shotPosition = clip.shotId ? (scene?.plannedShots ?? []).findIndex(shot => shot.id === clip.shotId) : -1;
-  const shotNumber = shotPosition >= 0 ? shotPosition + 1 : undefined;
-  const plannedShot = shotPosition >= 0 ? scene?.plannedShots?.[shotPosition] : undefined;
-  const captionDraft = scene && plannedShot && source ? plannedCaptionCues(scene, plannedShot, source.duration) : undefined;
-  const captionOverlays = captionDraft ? plannedCaptionOverlays(captionDraft.cues, clip) : [];
-  const length = clipLength(clip);
-  const width = Math.max(72, length * SCALE);
-  const [drag, setDrag] = useState<{ edge: "in" | "out"; value: number } | null>(null);
-  const strip = useRef<HTMLDivElement | null>(null);
-
-  const sourceIn = drag?.edge === "in" ? drag.value : clip.sourceIn;
-  const sourceOut = drag?.edge === "out" ? drag.value : clip.sourceOut;
-
-  const onDrag = (edge: "in" | "out") => (event: React.PointerEvent) => {
-    if (!source) return;
-    event.preventDefault();
-    const element = event.currentTarget as HTMLElement;
-    element.setPointerCapture(event.pointerId);
-    const originX = event.clientX;
-    const originIn = clip.sourceIn;
-    const originOut = clip.sourceOut;
-
-    const move = (moveEvent: PointerEvent) => {
-      const delta = (moveEvent.clientX - originX) / SCALE;
-      if (edge === "in")
-        setDrag({
-          edge,
-          value: Math.min(
-            Math.max(0, originIn + delta),
-            originOut - MIN_CLIP_SECONDS,
-          ),
-        });
-      else
-        setDrag({
-          edge,
-          value: Math.max(
-            Math.min(source.duration, originOut + delta),
-            originIn + MIN_CLIP_SECONDS,
-          ),
-        });
-    };
-    const up = () => {
-      element.removeEventListener("pointermove", move);
-      element.removeEventListener("pointerup", up);
-      setDrag((current) => {
-        if (current)
-          void onRun(
-            { kind: "trim", clipId: clip.id, [current.edge === "in" ? "sourceIn" : "sourceOut"]: current.value },
-            `trim-${clip.id}`,
-          );
-        return null;
-      });
-    };
-    element.addEventListener("pointermove", move);
-    element.addEventListener("pointerup", up);
-  };
-
-  return (
-    <li>
-      <div
-        className={`edit-timeline-clip rounded-2xl border p-3 ${
-          clip.stale
-            ? "border-[var(--ink)]"
-            : selected
-              ? "border-[var(--accent)]"
-              : "border-[var(--line)]"
-        }`}
-      >
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <button
-            type="button"
-            onClick={onFocus}
-            className="text-left text-xs font-medium uppercase tracking-wide text-[var(--muted)] transition hover:text-[var(--ink)]"
-          >
-            Timeline clip {index + 1} · {scene?.title ?? "Removed scene"}{clip.shotId ? ` · Shot ${shotNumber ?? "removed"}` : " · Legacy scene video"} ·{" "}
-            {length.toFixed(1)}s
-            {clip.stale ? " · older video" : ""}
-          </button>
-          <span className="text-xs tabular-nums text-[var(--muted)]">
-            starts {start.toFixed(1)}s
-          </span>
-        </div>
-
-        <div className="mt-2 overflow-x-auto" hidden={part !== "arrange"}>
-          <div
-            ref={strip}
-            style={{ width }}
-            onClick={(event) => {
-              const box = event.currentTarget.getBoundingClientRect();
-              onSeekWithin(((event.clientX - box.left) / box.width) * length);
-            }}
-            className="edit-timeline-track relative h-16 cursor-pointer rounded-lg border border-[var(--line)]"
-          >
-            {source ? (
-              <Thumbnail url={clip.shotId ? `/api/studio/${encodeURIComponent(projectId)}/media?shotVideoId=${encodeURIComponent(clip.sourceTakeId)}` : source.take.url as string} at={clip.sourceIn} />
-            ) : null}
-            {playhead !== null && length > 0 ? (
-              <span
-                aria-hidden
-                style={{ left: `${Math.min(Math.max(playhead / length, 0), 1) * 100}%` }}
-                className="absolute top-0 h-full w-0.5 bg-[var(--ink)]"
-              />
-            ) : null}
-            <button
-              type="button"
-              aria-label={`Trim the start of clip ${index + 1}`}
-              onPointerDown={onDrag("in")}
-              className="absolute left-0 top-0 h-full w-3 cursor-ew-resize rounded-l-lg bg-[var(--ink)]/70"
-            />
-            <button
-              type="button"
-              aria-label={`Trim the end of clip ${index + 1}`}
-              onPointerDown={onDrag("out")}
-              className="absolute right-0 top-0 h-full w-3 cursor-ew-resize rounded-r-lg bg-[var(--ink)]/70"
-            />
-          </div>
-        </div>
-
-        <p hidden={part !== "arrange"} className="mt-1.5 text-xs tabular-nums text-[var(--muted)]">
-          {sourceIn.toFixed(2)}s – {sourceOut.toFixed(2)}s of{" "}
-          {source ? `${source.duration.toFixed(1)}s` : "an unavailable file"}
-          {drag ? " (release to save)" : ""}
-        </p>
-        {part === "arrange" && clip.shotId && state.shotVideoTakes?.find(take => take.id === clip.sourceTakeId)?.requiresTrimReview && <p className="film-help">Review this clip's in and out points. Usable duration: {(sourceOut - sourceIn).toFixed(2)}s. Trimming may remove dialogue or action; the original video is preserved. {clip.trimReview === trimReviewKey(clip) ? "This range has been reviewed." : "Review is required before export."} <button type="button" className="guest-pill" disabled={Boolean(busy) || Boolean(drag) || clip.trimReview === trimReviewKey(clip)} onClick={() => { if (window.confirm("Have you reviewed this range and checked that it preserves the required dialogue and action?")) void onRun({ kind: "reviewTrim", clipId: clip.id }, `review-${clip.id}`); }}>Confirm range reviewed</button></p>}
-
-        <div hidden={part !== "arrange"} className="mt-3 flex flex-wrap items-center gap-2">
-          {clip.shotId && <button type="button" disabled={Boolean(busy)} className="guest-pill" onClick={() => void onRelinkShot(clip.id)}>Relink this shot to selected take</button>}
-          <button
-            type="button"
-            disabled={Boolean(busy) || playhead === null}
-            title={playhead === null ? "Move the playhead into this clip first" : undefined}
-            onClick={() => void onRun({ kind: "split", clipId: clip.id, filmSeconds: start + (playhead ?? 0) }, `split-${clip.id}`)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] transition hover:bg-black/[0.04] disabled:opacity-40"
-          >
-            <Scissors className="h-3.5 w-3.5" aria-hidden />
-            Split here
-          </button>
-          <button
-            type="button"
-            disabled={Boolean(busy) || index === 0}
-            aria-label="Move earlier"
-            onClick={() => void onRun({ kind: "move", clipId: clip.id, toIndex: index - 1 }, `move-${clip.id}`)}
-            className="rounded-full border border-[var(--line)] p-1.5 text-[var(--ink)] transition hover:bg-black/[0.04] disabled:opacity-40"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
-          </button>
-          <button
-            type="button"
-            disabled={Boolean(busy) || index === count - 1}
-            aria-label="Move later"
-            onClick={() => void onRun({ kind: "move", clipId: clip.id, toIndex: index + 1 }, `move-${clip.id}`)}
-            className="rounded-full border border-[var(--line)] p-1.5 text-[var(--ink)] transition hover:bg-black/[0.04] disabled:opacity-40"
-          >
-            <ChevronRight className="h-3.5 w-3.5" aria-hidden />
-          </button>
-          <button
-            type="button"
-            disabled={Boolean(busy)}
-            aria-label="Delete this clip"
-            onClick={() => void onRun({ kind: "delete", clipId: clip.id }, `delete-${clip.id}`)}
-            className="rounded-full border border-[var(--line)] p-1.5 text-[var(--ink)] transition hover:bg-black/[0.04] disabled:opacity-40"
-          >
-            <Trash2 className="h-3.5 w-3.5" aria-hidden />
-          </button>
-        </div>
-
-        {selected && part === "text" ? <>
-        {plannedShot && <div className="film-help"><p>Optional planned-dialogue captions use estimated timing from the current shot plan. Listen and edit them; they are not a verified transcript or speech alignment. Added captions are saved as text overlays and included in export until removed.</p><button type="button" className="guest-pill" disabled={Boolean(busy) || !captionOverlays.length || (clip.texts?.length ?? 0) + captionOverlays.length > 8} onClick={() => void onRun({ kind: "patch", clipId: clip.id, patch: { texts: [...(clip.texts ?? []), ...captionOverlays] } }, `texts-${clip.id}`)}>Add planned dialogue captions</button>{captionDraft?.problem && <p>{captionDraft.problem}</p>}{captionOverlays.length > 0 && (clip.texts?.length ?? 0) + captionOverlays.length > 8 && <p>The clip supports up to eight text overlays. Remove an overlay before adding these captions.</p>}</div>}
-        <FieldAssist projectId={projectId} state={state} field="overlayText" label="write on-screen text" value={clip.texts?.map(text => text.text).join(" ") ?? ""} sceneId={clip.sceneId} onAccept={answer => onRun({ kind: "patch", clipId: clip.id, patch: { texts: [...(clip.texts ?? []), { text: answer, start: 0, end: Math.min(3, length), x: .5, y: .85, size: 32, color: "#ffffff" }] } })} />
-        <OverlayEditor
-          clip={clip}
-          length={length}
-          disabled={Boolean(busy)}
-          onChange={(texts: StudioTextOverlay[]) =>
-            void onRun({ kind: "patch", clipId: clip.id, patch: { texts } }, `texts-${clip.id}`)
-          }
-        />
-
-        </> : null}
-        <div hidden={!selected || part !== "audio"} className="mt-3 grid gap-3 sm:grid-cols-2">
-          <Slider
-            label="Clip audio"
-            hint="Speech, ambience and score, as generated into this file"
-            value={clip.clipVolume}
-            onCommit={(value) =>
-              void onRun({ kind: "patch", clipId: clip.id, patch: { clipVolume: value } }, `vol-${clip.id}`)
-            }
-          />
-          {scene?.musicUrl && !source?.take.nativeAudio ? (
-            <Slider
-              label="Music"
-              hint="A separate track mixed in at export"
-              value={clip.musicVolume ?? 0}
-              onCommit={(value) =>
-                void onRun({ kind: "patch", clipId: clip.id, patch: { musicVolume: value } }, `mus-${clip.id}`)
-              }
-            />
-          ) : (
-            <p className="text-xs leading-5 text-[var(--muted)]">
-              No separate music track. This clip&apos;s soundtrack is baked in,
-              so it has one level, not a dialogue level and a music level.
-            </p>
-          )}
-        </div>
-      </div>
-    </li>
-  );
-}
-
-/**
- * A poster frame, drawn by seeking a hidden video once.
- *
- * The canvas is only displayed, never read back, so a cross-origin source
- * tainting it does not matter.
- */
-function Thumbnail({ url, at }: { url: string; at: number }) {
-  const canvas = useRef<HTMLCanvasElement | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    const element = document.createElement("video");
-    element.preload = "metadata";
-    element.muted = true;
-    element.src = url;
-    const draw = () => {
-      if (cancelled || !canvas.current) return;
-      const context = canvas.current.getContext("2d");
-      if (!context) return;
-      try {
-        context.drawImage(element, 0, 0, canvas.current.width, canvas.current.height);
-      } catch {
-        // A frame that cannot be drawn just leaves the placeholder showing.
-      }
-    };
-    const onMeta = () => {
-      element.currentTime = Math.min(at + 0.1, Math.max(0, (element.duration || 1) - 0.1));
-    };
-    element.addEventListener("loadedmetadata", onMeta);
-    element.addEventListener("seeked", draw);
-    return () => {
-      cancelled = true;
-      element.removeEventListener("loadedmetadata", onMeta);
-      element.removeEventListener("seeked", draw);
-      element.src = "";
-    };
-  }, [url, at]);
-  return (
-    <canvas
-      ref={canvas}
-      width={160}
-      height={90}
-      aria-hidden
-      className="h-full w-full rounded-lg object-cover"
-    />
-  );
-}
-
-function Slider({
-  label,
-  hint,
-  value,
-  onCommit,
-}: {
-  label: string;
-  hint: string;
-  value: number;
-  onCommit: (value: number) => void;
-}) {
-  const [local, setLocal] = useState(value);
-  useEffect(() => setLocal(value), [value]);
-  return (
-    <label className="block">
-      <span className="text-xs font-medium text-[var(--ink)]">{label}</span>
-      <span className="ml-2 text-xs tabular-nums text-[var(--muted)]">
-        {Math.round(local * 100)}%
-      </span>
-      <input
-        type="range"
-        min={0}
-        max={1}
-        step={0.05}
-        value={local}
-        onChange={(event) => setLocal(Number(event.target.value))}
-        onPointerUp={() => onCommit(local)}
-        onKeyUp={() => onCommit(local)}
-        className="mt-1 block h-1.5 w-full accent-[var(--ink)]"
-      />
-      <span className="mt-0.5 block text-xs leading-5 text-[var(--muted)]">{hint}</span>
-    </label>
-  );
-}
-
-/** Export, and its polling. Only a Supabase-archived MP4 counts as a result. */
-function Export({
-  projectId,
-  state,
-  problem,
-  onState,
-}: {
-  projectId: string;
-  state: StudioState;
-  problem: string | null;
-  onState: (state: StudioState) => void;
-}) {
-  const pending = state.renderJobs?.findLast(item => !["complete", "error", "needs_attention"].includes(item.status));
-  const [requestId, setRequestId] = useState<string | null>(pending?.requestId ?? null);
-  const [status, setStatus] = useState(pending?.status ?? "");
-  const [error, setError] = useState("");
-
-  const job = state.renderJobs?.find((item) => item.requestId === requestId);
-
-  useEffect(() => {
-    if (!requestId || !job || ["complete", "error", "needs_attention"].includes(job.status))
-      return;
-    const timer = setInterval(() => {
-      void (async () => {
-        try {
-          const response = await fetch(
-            `/api/studio/${projectId}/render?requestId=${encodeURIComponent(requestId)}`,
-            { cache: "no-store" },
-          );
-          const body = await response.json();
-          if (!response.ok) throw new Error(body.error || "The export status is unavailable.");
-          onState(body.state);
-          setStatus(body.job?.status || "");
-        } catch (cause) {
-          setError(cause instanceof Error ? cause.message : "The export status is unavailable.");
-        }
-      })();
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [projectId, requestId, job, onState]);
-
-  const start = async () => {
-    const id = requestId && !job ? requestId : crypto.randomUUID();
-    setRequestId(id);
+    if (open) dialog.current?.showModal();else dialog.current?.close();
+  }, [open]);
+  const run = useCallback(async (op: Operation) => {
+    if (lock.current) return false;
+    lock.current = true;
+    setBusy(true);
+    setPlaying(false);
     setError("");
-    setStatus("submitting");
     try {
-      const response = await fetch(`/api/studio/${projectId}/render`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId: id }),
+      const ok = await onEdit(op);
+      if (!ok) setError("That edit was not saved. Your previous edit is preserved.");
+      return ok;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The edit could not be saved.");
+      return false;
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  }, [onEdit]);
+  const seekTo = useCallback((value: number) => {
+    const t = Math.max(0, Math.min(value, Math.max(0, total - .0001)));
+    setTime(t);
+    setSeekRevision(value => value + 1);
+  }, [clips, total, active?.id]);
+  const focus = (id: string) => {
+    rangeOnly.current = null;
+    setPlaying(false);
+    setSelected(id);
+    const span = spans.find(s => s.clip.id === id);
+    if (span) seekTo(span.start);
+  };
+  const relinkSelected = async () => {
+    if (!chosen || lock.current) return;
+    if (!chosen.shotId) {
+      await run({
+        kind: "relink"
       });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error || "The export could not start.");
-      setRequestId(id);
-      onState(body.state);
-      setStatus(body.job?.status || "queued");
+      return;
+    }
+    lock.current = true;
+    setBusy(true);
+    setPlaying(false);
+    setError("");
+    try {
+      const response = await fetch(`/api/studio/${encodeURIComponent(projectId)}`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify({
+          action: "shotTimeline",
+          operation: "relink",
+          clipId: chosen.id,
+          expectedRevision: state.revision
+        })
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Relink failed.");
+      onState(result.state);
     } catch (cause) {
-      setStatus("");
-      setError(cause instanceof Error ? cause.message : "The export could not start.");
+      setError(cause instanceof Error ? cause.message : "Relink failed. Your source is preserved.");
+    } finally {
+      lock.current = false;
+      setBusy(false);
     }
   };
-
-  const running = status && !["complete", "error", "needs_attention"].includes(status);
-  const clips = markStaleClips(state, state.clips ?? []);
-  const duration = filmDuration(clips);
-  const hasCaptions = clips.some(clip => (clip.texts?.length ?? 0) > 0);
-  const hasAudio = clips.some(clip => Boolean(clipSource(state, clip)?.take.nativeAudio || state.scenes.find(scene => scene.id === clip.sceneId)?.musicUrl));
-
-  return (
-    <div className="editor-export-panel">
-      <div className="editor-export-preview" aria-hidden="true"><span>MP4</span><div><i /><i /><i /></div></div>
-      <div className="editor-export-main">
-        <p className="edit-eyebrow">READY TO EXPORT</p>
-        <h3>{running ? "Preparing your film" : "Export your finished film"}</h3>
-        <dl className="editor-export-summary">
-          <div><dt>Film</dt><dd>{state.title || "Untitled film"}</dd></div>
-          <div><dt>Duration</dt><dd>{duration.toFixed(1)}s</dd></div>
-          <div><dt>Timeline</dt><dd>{clips.length} clip{clips.length === 1 ? "" : "s"}</dd></div>
-          <div><dt>Format</dt><dd>MP4</dd></div>
-          <div><dt>Captions</dt><dd>{hasCaptions ? "Included" : "None added"}</dd></div>
-          <div><dt>Audio</dt><dd>{hasAudio ? "Included" : "Check source media"}</dd></div>
-        </dl>
-        {running ? <div className="editor-export-progress" role="status"><Loader2 className="h-4 w-4 animate-spin" aria-hidden /><span>{status === "rendering" ? "Rendering your film" : status === "queued" ? "Render queued" : "Preparing your film"}</span><small>Actual progress appears only if the renderer provides it.</small></div> : null}
-        {job?.status === "complete" && job.url ? <div className="editor-export-success" role="status"><CheckCircle2 className="h-5 w-5" aria-hidden /><span><strong>Export completed</strong><small>The MP4 is ready to download.</small></span></div> : null}
+  const beginTrim = (event: React.PointerEvent<HTMLButtonElement>, clip: TimelineClip, edge: "start" | "end") => {
+    if (busy) return;
+    event.stopPropagation();
+    event.preventDefault();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setPlaying(false);
+    setSelected(clip.id);
+    const range = {
+      clipId: clip.id,
+      sourceIn: clip.sourceIn,
+      sourceOut: clip.sourceOut,
+      scale
+    };
+    gesture.current = {
+      x: event.clientX,
+      edge,
+      initial: clip,
+      duration: clipSource(state, clip)?.take.duration ?? clip.sourceOut,
+      current: range
+    };
+    setDraft(range);
+  };
+  const moveTrim = (event: React.PointerEvent<HTMLButtonElement>) => {
+    const g = gesture.current;
+    if (!g) return;
+    const delta = (event.clientX - g.x) / g.current.scale;
+    const snap = (v: number) => Math.round(v * 24) / 24;
+    const next = {
+      ...g.current
+    };
+    if (g.edge === "start") next.sourceIn = Math.max(0, Math.min(g.initial.sourceOut - MIN_CLIP_SECONDS, snap(g.initial.sourceIn + delta)));else next.sourceOut = Math.min(g.duration, Math.max(g.initial.sourceIn + MIN_CLIP_SECONDS, snap(g.initial.sourceOut + delta)));
+    g.current = next;
+    setDraft(next);
+  };
+  const endTrim = (event: React.PointerEvent<HTMLButtonElement>, cancel = false) => {
+    event.stopPropagation();
+    const g = gesture.current;
+    gesture.current = null;
+    setDraft(null);
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+    if (!g || cancel) return;
+    if (g.current.sourceIn !== g.initial.sourceIn || g.current.sourceOut !== g.initial.sourceOut) void run({
+      kind: "trim",
+      clipId: g.initial.id,
+      sourceIn: g.current.sourceIn,
+      sourceOut: g.current.sourceOut
+    });
+  };
+  const patchTexts = (texts: StudioTextOverlay[]) => chosen && run({
+    kind: "patch",
+    clipId: chosen.id,
+    patch: {
+      texts
+    }
+  });
+  const addCaptions = () => {
+    setCaptions(true);
+    if (!chosen || !chosenSource) return;
+    const scene = state.scenes.find(s => s.id === chosen.sceneId),
+      shot = scene?.plannedShots?.find(s => s.id === chosen.shotId);
+    if (!scene || !shot) {
+      setError("This legacy clip has no planned shot dialogue. You can add a caption manually.");
+      return;
+    }
+    const result = plannedCaptionCues(scene, shot, chosenSource.take.duration!);
+    if (result.problem) {
+      setError(result.problem);
+      return;
+    }
+    const existing = chosen.texts ?? [];
+    const added = plannedCaptionOverlays(result.cues, chosen).filter(t => !existing.some(e => e.text === t.text && e.start === t.start && e.end === t.end));
+    if (existing.length + added.length > 8) {
+      setError("A clip supports up to eight captions.");
+      return;
+    }
+    if (added.length) void patchTexts([...existing, ...added]);
+  };
+  const add = async (sceneId: string, shotId: string, takeId: string) => {
+    if (lock.current) return;
+    lock.current = true;
+    setBusy(true);
+    setError("");
+    try {
+      const current = state.selectedShotVideos?.[JSON.stringify([sceneId, shotId])];
+      if (current === takeId && onAppend) {
+        await onAppend(sceneId, shotId);
+        return;
+      }
+      let next = state;
+      for (const body of [{
+        action: "shotVideoSelection",
+        sceneId,
+        shotId,
+        takeId
+      }, {
+        action: "shotTimeline",
+        operation: "append",
+        sceneId,
+        shotId
+      }]) {
+        const response = await fetch(`/api/studio/${encodeURIComponent(projectId)}`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            ...body,
+            expectedRevision: next.revision
+          })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "The video could not be added.");
+        next = result.state;
+        onState(next);
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "The video could not be added.");
+    } finally {
+      lock.current = false;
+      setBusy(false);
+    }
+  };
+  const splitAllowed = chosen && active?.id === chosen.id && time - (spans[position!.index]?.start ?? 0) >= MIN_CLIP_SECONDS && clipLength(chosen) - (time - (spans[position!.index]?.start ?? 0)) >= MIN_CLIP_SECONDS;
+  const takes = storyOrder(state, (state.shotVideoTakes ?? []).filter(t => t.status === "complete" && t.assetUrl && t.duration));
+  const legacyTakes = state.scenes.flatMap(scene => scene.takes.filter(take => take.kind === "video" && take.status === "complete" && take.url && take.duration).map(take => ({
+    scene,
+    take
+  })));
+  return <div className="pro-editor" data-film-time={time} data-preview-mode={rangeOnly.current ? "selected-range" : "film"} aria-label="Film editor">
+  <header className="pro-header">
+      <div>
+        <span className="pro-eyebrow">OMNINARRATIVE / EDIT & EXPORT</span>
+        <h2>{state.title || "Untitled film"}</h2>
       </div>
-      <div className="editor-export-action">
-        <button
-          type="button"
-          disabled={Boolean(problem) || Boolean(running)}
-          onClick={() => { if (window.confirm("Render one MP4 from the current timeline? The configured rendering service may incur usage charges. Existing edits and exports remain saved.")) void start(); }}
-          title={problem ?? undefined}
-          className="editor-export-button"
-        >
-          {running ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
-          {running ? "Exporting…" : "Export the story"}
-        </button>
+      <div className="pro-header-actions">
+        <span role="status">{busy || saveState === "saving" ? "Saving…" : saveState === "failed" ? "Save failed" : saveState === "saved" ? "Saved" : "Workspace saved"}</span>
+        <button className="pro-primary" disabled={busy || !!draft} onClick={() => setOpen(true)}>
+          <Download />Export Film</button>
       </div>
-      {problem ? (
-        <p className="mt-2 text-xs leading-5 text-[var(--muted)]">{problem}</p>
-      ) : null}
-      {error ? (
-        <p role="alert" className="mt-2 text-xs font-medium text-[var(--ink)]">
-          {error}
-        </p>
-      ) : null}
-      {job?.error ? (
-        <p role="alert" className="mt-2 text-xs font-medium text-[var(--ink)]">
-          {job.error}
-        </p>
-      ) : null}
+    </header>
+  {error && <ErrorNotice className="pro-alert" message={error} />}
+  <div className="pro-canvas">
+   <aside className="pro-library">
+        <h3>Media library <small>{takes.length} shot takes</small>
+        </h3>
+        <div className="pro-library-items">{takes.map(t => {
+            const used = clips.some(c => c.sourceTakeId === t.id),
+              sameShot = clips.some(c => c.sceneId === t.sceneId && c.shotId === t.shotId),
+              selectedTake = state.selectedShotVideos?.[JSON.stringify([t.sceneId, t.shotId])] === t.id;
+            return <article key={t.id}>
+              <button className="pro-media-focus" disabled={!used} onClick={() => focus(clips.find(c => c.sourceTakeId === t.id)!.id)} aria-label={`Focus ${label(state, t)} take ${t.id}`}>
+                <EditorThumbnail url={media(projectId, {
+                  ...t,
+                  sourceTakeId: t.id
+                })} poster={poster(state, projectId, t.id)} />
+              </button>
+              <strong>{label(state, t)}</strong>
+              <span>{t.duration!.toFixed(2)}s · {selectedTake ? "Selected take" : "Alternative take"}</span>
+              <button disabled={busy || used || sameShot || !!t.stale || t.requirementsCurrent === false} title={sameShot && !used ? "This shot is already on the timeline. Change its selected take in Generate Video, then explicitly relink." : undefined} onClick={() => void add(t.sceneId, t.shotId, t.id)}>{used ? "On timeline" : t.stale || t.requirementsCurrent === false ? "Outdated take" : "Add to timeline"}</button>
+            </article>;
+          })}{legacyTakes.map(({
+            scene,
+            take
+          }) => {
+            const clip = clips.find(c => !c.shotId && c.sceneId === scene.id && c.sourceTakeId === take.id);
+            return <article key={`legacy-${scene.id}-${take.id}`}>
+              <button className="pro-media-focus" disabled={!clip} aria-label={`Focus legacy ${scene.title} take ${take.id}`} onClick={() => clip && focus(clip.id)}>
+                <EditorThumbnail url={media(projectId, {
+                  sceneId: scene.id,
+                  sourceTakeId: take.id
+                })} />
+              </button>
+              <strong>{scene.title} / Scene video</strong>
+              <span>{take.duration!.toFixed(2)}s / {scene.selectedVideoId === take.id ? "Selected take" : "Alternative take"}</span>
+              <span>{clip ? "On timeline" : "Restore with undo or assemble in Generate Video"}</span>
+            </article>;
+          })}{!takes.length && !legacyTakes.length && <p>No generated shot videos yet. Legacy clips already on your timeline remain editable.</p>}</div>
+        <button onClick={onBackToGenerate}>Open Generate Video</button>
+      </aside>
+   <section className="pro-monitor">
+        <div className="pro-monitor-heading">
+          <span>Now Playing: {active ? label(state, active) : "Film preview"}</span>
+          <span>1024 × 576 · 24 fps</span>
+        </div>
+        <div className="pro-preview edit-cinematic-preview" ref={preview} style={{
+          containerType: "size"
+        }}>{source && active ? <>
+            <TimelinePlayback projectId={projectId} state={state} clips={clips} time={time} seekRevision={seekRevision} playing={playing} rangeClipId={rangeOnly.current} onTime={setTime} onPlaying={setPlaying} onError={setError} />{overlaysAt(active, position?.offset ?? 0).map((text, index) => <span className="pro-overlay" key={index} style={{
+              left: `${text.x * 100}%`,
+              top: `${text.y * 100}%`,
+              fontSize: `${text.size / 576 * 100}cqh`,
+              color: text.color
+            }}>{text.text}</span>)}</> : <div className="pro-preview-empty">
+            <Film />
+            <h3>{clips.length ? "Source media unavailable" : "Build your film"}</h3>
+            <p>{clips.length ? "The saved range is preserved. Review the source before exporting." : "Add generated shots from the library to begin editing."}</p>
+          </div>}</div>
+   <div className="pro-playback">
+          <button aria-label="Previous clip" disabled={!clips.length} onClick={() => {
+            const i = Math.max(0, (position?.index ?? 0) - 1);
+            focus(clips[i].id);
+          }}>
+            <ChevronLeft />
+          </button>
+          <button className="pro-play" aria-label={playing ? "Pause" : "Play"} disabled={!source || !!draft} onClick={() => {
+            rangeOnly.current = null;
+            setPlaying(v => !v);
+          }}>{playing ? <Pause /> : <Play />}</button>
+          <button aria-label="Next clip" disabled={!clips.length} onClick={() => {
+            const i = Math.min(clips.length - 1, (position?.index ?? 0) + 1);
+            focus(clips[i].id);
+          }}>
+            <ChevronRight />
+          </button>
+          <output>{stamp(time)} <span>/ {stamp(total)}</span>
+          </output>
+          <button aria-label="Fullscreen preview" disabled={!source} onClick={() => {
+            void preview.current?.requestFullscreen?.().catch(() => setError("Fullscreen is unavailable in this browser."));
+          }}>
+            <Maximize />
+          </button>
+        </div>
+        <input className="pro-seek" type="range" aria-label="Story position" min="0" max={Math.max(total, .01)} step={1 / 24} value={Math.min(time, total)} disabled={!clips.length} onChange={e => seekTo(Number(e.target.value))} />
+      </section>
+   <aside className="pro-inspector">
+        <h3>Selected Clip</h3>{chosen ? <>
+          <strong>{label(state, chosen)}</strong>
+          <p>{clipLength(chosen).toFixed(3)}s effective · {chosenSource?.take.duration?.toFixed(2) ?? "?"}s source</p>
+          <p>Planned shot: {state.scenes.find(s => s.id === chosen.sceneId)?.plannedShots?.find(s => s.id === chosen.shotId)?.expectedSeconds ?? "unavailable"}s. Source remains full length until you trim it.</p>
+          <div className="pro-range-fields">{(["sourceIn", "sourceOut"] as const).map((field, index) => <label key={`${chosen.id}-${field}-${chosen[field]}`}>{index ? "End (s)" : "Start (s)"}<input aria-label={index ? "Source end (s)" : "Source start (s)"} type="number" min="0" max={chosenSource?.take.duration} step="any" disabled={busy || !!draft} defaultValue={chosen[field]} onBlur={e => {
+                const value = Number(e.currentTarget.value);
+                if (e.currentTarget.value === "" || !Number.isFinite(value) || value < 0 || (field === "sourceIn" ? chosen.sourceOut - value < MIN_CLIP_SECONDS : value - chosen.sourceIn < MIN_CLIP_SECONDS) || value > (chosenSource?.take.duration ?? Infinity)) {
+                  e.currentTarget.value = String(chosen[field]);
+                  setError("Choose a valid source range of at least 0.5 seconds.");
+                  return;
+                }
+                if (value !== chosen[field]) void run({
+                  kind: "trim",
+                  clipId: chosen.id,
+                  [field]: value
+                });
+              }} />
+            </label>)}</div>
+          <button disabled={busy || !chosenSource} onClick={() => void run({
+            kind: "trim",
+            clipId: chosen.id,
+            sourceIn: 0,
+            sourceOut: chosenSource?.take.duration
+          })}>
+            <RotateCcw />Reset trim</button>
+          <button onClick={() => {
+            focus(chosen.id);
+            rangeOnly.current = chosen.id;
+            setPlaying(true);
+          }}>Preview selected range</button>
+          <p>Original video preserved. Drag either timeline edge to trim at 24 fps, or enter a precise time above.</p>{chosen.shotId && state.shotVideoTakes?.find(t => t.id === chosen.sourceTakeId)?.requiresTrimReview && chosen.trimReview !== trimReviewKey(chosen) && <div className="pro-review">
+            <p>Review this source range before export.</p>
+            <button disabled={busy} onClick={() => void run({
+              kind: "reviewTrim",
+              clipId: chosen.id
+            })}>Confirm range reviewed</button>
+          </div>}{chosen.stale && <div className="pro-review">
+            <p>Older source retained. Review before relinking.</p>
+            <button disabled={busy} onClick={() => void relinkSelected()}>Relink selected source</button>
+          </div>}<p>Native source audio retained · {Math.round(chosen.clipVolume * 100)}% saved level</p>
+          <button aria-expanded={captions} onClick={() => setCaptions(v => !v)}>
+            <Captions />Captions ({chosen.texts?.length ?? 0})</button>{captions && <div className="pro-caption-editor">
+            <p>Planned dialogue, not speech transcription. Timing is relative to this edited clip.</p>{(chosen.texts ?? []).map((text, index) => <div key={`${chosen.id}-${index}`}>
+              <label>Caption {index + 1}<textarea aria-label={`Overlay ${index + 1} text`} key={text.text} defaultValue={text.text} maxLength={500} onBlur={e => {
+                  if (e.target.value !== text.text) void patchTexts(chosen.texts!.map((t, i) => i === index ? {
+                    ...t,
+                    text: e.target.value
+                  } : t));
+                }} />
+              </label>{(["start", "end"] as const).map(field => <label key={field}>{field} (s)<input aria-label={`Caption ${index + 1} ${field} (s)`} type="number" min="0" max={clipLength(chosen)} step="any" key={`${field}-${text[field]}`} defaultValue={text[field]} onBlur={e => {
+                  const value = Number(e.target.value);
+                  if (e.target.value === "" || !Number.isFinite(value) || value < 0 || value > clipLength(chosen) || (field === "start" ? value >= text.end : value <= text.start)) {
+                    e.target.value = String(text[field]);
+                    setError("Caption timing must fit inside the clip.");
+                    return;
+                  }
+                  if (value !== text[field]) void patchTexts(chosen.texts!.map((t, i) => i === index ? {
+                    ...t,
+                    [field]: value
+                  } : t));
+                }} />
+              </label>)}<button disabled={busy} onClick={() => void patchTexts(chosen.texts!.filter((_, i) => i !== index))}>Remove caption {index + 1}</button>
+            </div>)}<button disabled={busy || (chosen.texts?.length ?? 0) >= 8} onClick={() => void patchTexts([...(chosen.texts ?? []), {
+              text: "Caption",
+              x: .5,
+              y: .88,
+              size: 32,
+              color: "#ffffff",
+              start: 0,
+              end: clipLength(chosen)
+            }])}>Add caption manually</button>
+          </div>}</> : <p>Select a timeline clip to inspect its range and captions.</p>}</aside>
+  </div>
+  <div className="pro-toolbar" role="toolbar" aria-label="Timeline editing tools">
+      <button title="Undo" aria-label="Undo" disabled={busy || !state.history?.past.length} onClick={() => void run({
+        kind: "undo"
+      })}>
+        <Undo2 />
+      </button>
+      <button title="Redo" aria-label="Redo" disabled={busy || !state.history?.future.length} onClick={() => void run({
+        kind: "redo"
+      })}>
+        <Redo2 />
+      </button>
+      <i />
+      <button disabled={busy || !splitAllowed} onClick={() => chosen && void run({
+        kind: "split",
+        clipId: chosen.id,
+        filmSeconds: time
+      })}>
+        <Scissors />Split</button>
+      <button disabled={busy || !chosen} onClick={() => chosen && void run({
+        kind: "delete",
+        clipId: chosen.id
+      })}>
+        <Trash2 />Remove</button>
+      <button disabled={busy || !chosen} onClick={addCaptions}>
+        <Captions />Add planned dialogue captions</button>
+      <button aria-label="Move earlier" title="Move selected clip earlier" disabled={busy || !chosen || clips.findIndex(c => c.id === chosen.id) <= 0} onClick={() => chosen && void run({
+        kind: "move",
+        clipId: chosen.id,
+        toIndex: clips.findIndex(c => c.id === chosen.id) - 1
+      })}>
+        <ChevronLeft />
+      </button>
+      <button aria-label="Move later" title="Move selected clip later" disabled={busy || !chosen || clips.findIndex(c => c.id === chosen.id) >= clips.length - 1} onClick={() => chosen && void run({
+        kind: "move",
+        clipId: chosen.id,
+        toIndex: clips.findIndex(c => c.id === chosen.id) + 1
+      })}>
+        <ChevronRight />
+      </button>
+      <button disabled={busy || !clips.length} onClick={() => void run({
+        kind: "restoreStoryOrder",
+        expectedRevision: state.revision
+      })}>Restore Story Order</button>
+      <span className="pro-toolbar-spacer" />
+      <button aria-label="Zoom out timeline" disabled={scale <= 2} onClick={() => setZoom(Math.max(2, scale / 1.25))}>
+        <Minus />
+      </button>
+      <span>{Math.round(scale)} px/s</span>
+      <button aria-label="Zoom in timeline" disabled={scale >= 240} onClick={() => setZoom(Math.min(240, scale * 1.25))}>
+        <Plus />
+      </button>
+      <button onClick={() => setZoom(null)}>Fit timeline</button>
     </div>
-  );
-}
-
-function Exports({ state, projectId }: { state: StudioState; projectId: string }) {
-  if (!state.exports?.length) return null;
-  return (
-    <div className="border-t border-[var(--line)] pt-6">
-      <h3 className="text-sm font-semibold text-[var(--ink)]">Exports</h3>
-      <ul className="mt-2 space-y-2">
-        {[...state.exports].reverse().map((item) => (
-          <li key={item.id} className="editor-export-result">
-            <span><strong>{item.name}</strong><small>MP4 export · created {new Date(item.createdAt).toLocaleString()}</small></span>
-            <a
-              href={`/api/studio/${encodeURIComponent(projectId)}/media?exportId=${encodeURIComponent(item.id)}&download=1`}
-              download
-              rel="noreferrer"
-              className="editor-download-button"
-            >
-              <Download className="h-4 w-4" aria-hidden />Download Film
-            </a>
-          </li>
-        ))}
-      </ul>
-    </div>
-  );
+  <section className="pro-timeline-shell" aria-label="Video timeline">
+      <div className="pro-timeline-title">
+        <strong>Video track</strong>
+        <span>{clips.length} timeline clip{clips.length === 1 ? "" : "s"} / {MAX_FILM_CLIPS} capacity · {total.toFixed(3)}s edited · {plannedSeconds > 0 ? `${plannedSeconds.toFixed(1)}s planned` : "Planned duration unavailable"}</span>
+        <small>Drag clips to reorder · drag edges to trim</small>
+      </div>
+      <div className="pro-timeline-scroll" ref={viewport}>
+        <div className="pro-track" data-scale={scale} style={{
+          width: Math.max(width - 2, total * scale + 24)
+        }} onClick={e => {
+          if ((e.target as HTMLElement).closest("button")) return;
+          const box = e.currentTarget.getBoundingClientRect();
+          seekTo((e.clientX - box.left) / scale);
+        }}>
+          <div className="pro-ruler">{Array.from({
+              length: Math.floor(total / (scale < 20 ? 10 : scale < 50 ? 5 : 1)) + 1
+            }, (_, i) => {
+              const t = i * (scale < 20 ? 10 : scale < 50 ? 5 : 1);
+              return <span key={t} style={{
+                left: t * scale
+              }}>{stamp(t)}</span>;
+            })}</div>
+          <div className="pro-clips">{clips.map((clip, index) => <div key={clip.id} className={`pro-clip ${clip.id === selected ? "is-selected" : ""} ${clip.stale ? "is-stale" : ""}`} style={{
+              width: clipLength(clip) * scale
+            }} draggable={!draft && !busy} onDragStart={e => {
+              dragged.current = clip.id;
+              e.dataTransfer.setData("text/plain", clip.id);
+              e.dataTransfer.effectAllowed = "move";
+            }} onDragOver={e => {
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "move";
+            }} onDrop={e => {
+              e.preventDefault();
+              const id = dragged.current;
+              dragged.current = null;
+              if (id && id !== clip.id) void run({
+                kind: "move",
+                clipId: id,
+                toIndex: index
+              });
+            }} onDragEnd={() => {
+              dragged.current = null;
+            }}>
+              <button className="pro-clip-body" aria-pressed={clip.id === selected} aria-label={`Timeline clip ${index + 1} ${label(state, clip)} ${clipLength(clip).toFixed(1)}s`} onClick={e => {
+                setSelected(clip.id);
+                const box = e.currentTarget.parentElement!.getBoundingClientRect();
+                setPlaying(false);
+                seekTo(spans[index].start + Math.max(0, Math.min(clipLength(clip) - .0001, (e.clientX - box.left) / scale)));
+              }}>
+                <EditorThumbnail url={media(projectId, clip)} at={clip.sourceIn} poster={poster(state, projectId, clip.sourceTakeId)} />
+                <strong>{compactLabel(state, clip)}</strong>
+                <span>{clipLength(clip).toFixed(3)}s{clip.stale ? " · Review source" : ""}</span>
+              </button>{(["start", "end"] as const).map(edge => <button key={edge} className={`pro-trim pro-trim-${edge}`} aria-label={`Trim the ${edge} of clip ${index + 1}`} title={`Drag to trim ${edge}`} draggable={false} onPointerDown={e => beginTrim(e, clip, edge)} onPointerMove={moveTrim} onPointerUp={e => endTrim(e)} onPointerCancel={e => endTrim(e, true)} onLostPointerCapture={e => {
+                if (gesture.current) endTrim(e, true);
+              }} onClick={e => e.stopPropagation()} disabled={busy} />)}</div>)}</div>{!!clips.length && <div className="pro-playhead" style={{
+            left: Math.min(time, total) * scale
+          }}>
+            <button aria-label="Move playhead" onPointerDown={e => {
+              e.currentTarget.setPointerCapture(e.pointerId);
+              setPlaying(false);
+            }} onPointerMove={e => {
+              if (!e.currentTarget.hasPointerCapture(e.pointerId)) return;
+              const box = e.currentTarget.closest(".pro-track")!.getBoundingClientRect();
+              seekTo((e.clientX - box.left) / scale);
+            }} onPointerUp={e => e.currentTarget.releasePointerCapture(e.pointerId)} />
+          </div>}{!clips.length && <div className="pro-empty-track">Your timeline is empty. Add a video from the media library, or undo a removal.</div>}</div>
+      </div>
+      <p className="pro-timeline-status" role="status">{draft ? `Trimming ${draft.sourceIn.toFixed(3)}s → ${draft.sourceOut.toFixed(3)}s · ${(draft.sourceOut - draft.sourceIn).toFixed(3)}s effective` : `${stamp(time)} / ${stamp(total)} · Non-destructive edits · Native audio preserved`}</p>
+    </section>
+  <dialog ref={dialog} className="pro-export-dialog" onCancel={() => setOpen(false)} onClose={() => setOpen(false)} aria-label="Export Film">
+      <button className="pro-dialog-close" onClick={() => setOpen(false)} aria-label="Close export dialog">×</button>
+      <p>Render the saved timeline as one MP4. Your configured renderer may incur usage charges.</p>
+      <EditorExport projectId={projectId} state={state} problem={exportProblem(state, saved)} onState={onState} />
+    </dialog>
+ </div>;
 }

@@ -1,4 +1,6 @@
 "use client";
+
+import { characterAppearanceText } from "@/lib/film/character-details";
 import { useEffect, useRef, useState } from "react";
 import type { StudioState } from "@/types/studio";
 import { portraitReadyForReview } from "@/lib/film/portrait-readiness";
@@ -12,7 +14,7 @@ export function CharacterReferenceBatch({ projectId, state, onAction, onUpload, 
   const [dialog, setDialog] = useState<"generate"|"approve"|"lock"|null>(null); const [resolveId,setResolveId]=useState<string|null>(null); const [overrides,setOverrides]=useState<string[]>([]); const [busy,setBusy] = useState(false); const guard = useRef(false); const mounted=useRef(true); const [pendingIds,setPendingIds]=useState<string[]>([]);
   useEffect(()=>{mounted.current=true;setPendingIds(state.characters.filter(c=>sessionStorage.getItem(`portrait-batch:${projectId}:${c.id}`)).map(c=>c.id));return()=>{mounted.current=false;};},[projectId]);
   const unresolved = (id: string) => !state.messages.some(m => m.portraitCharacterId === id && portraitReadyForReview(m)) && state.messages.some(m => m.portraitCharacterId === id && !portraitReadyForReview(m));
-  const eligible = state.characters.filter(c => !c.referenceId && c.appearance.trim().length >= 10 && (!unresolved(c.id) || overrides.includes(c.id)) && !state.messages.some(m => m.portraitCharacterId === c.id && m.image?.status === "complete" && m.image.url));
+  const eligible = state.characters.filter(c => !c.referenceId && characterAppearanceText(c).trim().length >= 10 && (!unresolved(c.id) || overrides.includes(c.id)) && !state.messages.some(m => m.portraitCharacterId === c.id && m.image?.status === "complete" && m.image.url));
   const available = eligible.filter(c=>!pendingIds.includes(c.id));
   const requested = selected.length ? available.filter(c => selected.includes(c.id)) : available.filter(c => characterVisualRole(state, c.id) !== "offscreen");
   const reviewable = state.characters.filter(c => selected.includes(c.id) && !c.referenceId && (c.references?.length ?? 0) < 6 && state.messages.some(m => m.portraitCharacterId === c.id && portraitReadyForReview(m)));

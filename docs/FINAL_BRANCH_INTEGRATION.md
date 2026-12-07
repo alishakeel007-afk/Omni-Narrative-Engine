@@ -1,5 +1,7 @@
 # final-final integration
 
+Latest local follow-up: [fed1418 integration review](FED1418_INTEGRATION_REVIEW.md). The verified candidate is on the temporary integration branch; it has not been published or merged into stable final-final. Earlier results below are historical records.
+
 Compared on 7 December 2026 (Asia/Karachi):
 
 - Current branch: `main-with-new-ui-landing-ltx`, commit `eccd267`.
