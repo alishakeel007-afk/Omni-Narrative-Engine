@@ -73,7 +73,17 @@ CPU-only attribution tests: `.venv-modal/Scripts/python.exe tests/modal-compute-
 
 Provider balances and final billed charges require a separately authorized billing integration. Zero recorded usage is not zero billable usage.
 
-The most recent 2,000 generation jobs are loaded for request-level inspection. The dashboard displays the database total and visibly labels the detail view when this cap truncates history. Workspace/evaluation/media totals are computed from all loaded workspaces.
+### Dashboard loading and request history
+
+The authenticated admin page renders its shell without collecting metrics. Generation, stories and consistency, and usage load through separately authorized section requests. Users and request history remain independently accessible if a metrics query fails. Each section shows its source timestamp, loading state, actionable retry, and a warning when previously loaded data is retained after a failed refresh. Missing metrics are not displayed as measured zeroes.
+
+Database queries project only the required JSON fields and counts. Full workspace state, media, reference bytes, immutable generation snapshots and provider result payloads are not transferred for headline metrics. A bounded, process-local cache reuses successful summary reads for 30 seconds and combines simultaneous requests for the same source. Failures are not cached. Authentication and current account authorization still run on every API request, before cached data is returned. Separate server instances have separate caches.
+
+Generation and queue-cost summaries retain the existing latest-2,000-job window, with the database total and a visible truncation notice. All workspaces contribute to production, consistency and supplemental-operation counts. Request history is independently paginated in SQL, 25 rows at a time, across generation, shot evaluations, story reviews and render operations. It is not limited to that headline window. Search and failure filters run before pagination. Request metadata and full submitted instruction text are fetched only when an administrator opens details; embedded reference/media payloads are never included. Page navigation reflects live data, so newly arriving or removed operations can shift subsequent offset pages.
+
+The existing bounded read-only Modal status recovery applies to usage metrics and visible history rows. It never submits generation or evaluation. Database operation logs record named operations, durations, row counts and sanitized error categories, without SQL parameters, credentials or project content. The shared 30-second query timeout remains unchanged.
+
+`node tests/admin-collection.cjs` verifies projection boundaries, count preservation, paging, literal search, cache expiry and single flight, independent failure, authorization, input validation and sanitized errors. The browser fixture additionally tests independent section failures, retries, lazy detail reads and page navigation. Live read-only verification on 8 December measured generation at 2.8 seconds including connection establishment, production at 0.3 seconds, and the first history page at 0.3 seconds before optional status enrichment. These are individual local measurements, not production latency guarantees. No migration or Modal redeployment is required for these admin changes.
 
 ### Where Consistency metrics come from
 

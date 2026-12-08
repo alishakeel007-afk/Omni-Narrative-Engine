@@ -1,15 +1,14 @@
 import type { StudioState } from "@/types/studio";
 import type { AdminOverview, AdminRequestRow, AdminWorkspaceRow, LatencyMetric, MetricDistribution, ScoreMetric } from "./types";
-import { prisma } from "@/lib/prisma";
 import { estimateModalCost } from "./modal-cost";
-import { recoverModalTimings } from "./modal-timings";
 
 export type AdminJobSource = {
   id: string; workspaceId: string; kind: string; status: string; phase: string; snapshot: unknown;
   providerTake: unknown; result: unknown; error: string | null; attempts: number;
   createdAt: Date; updatedAt: Date;
+  workspaceTitle?: string; target?: AdminRequestRow["target"]; latencyMs?: number | null;
 };
-export type AdminWorkspaceSource = { id: string; userId: string; title: string; revision: number; state: unknown; updatedAt: Date };
+export type AdminWorkspaceSource = { id: string; userId: string; title: string; revision: number; state: unknown; updatedAt: Date; counts?: Omit<AdminWorkspaceRow, "id" | "ownerId" | "title" | "revision" | "updatedAt"> };
 
 const terminalStatuses = new Set(["complete", "failed", "blocked", "cancelled", "stale", "needs_attention"]);
 const successfulStatuses = new Set(["complete"]);
@@ -27,7 +26,6 @@ function firstNumber(sources: Record<string, unknown>[], keys: string[]) {
   }
   return null;
 }
-
 function usageFor(job: AdminJobSource) {
   const take = object(job.providerTake), result = object(job.result);
   const usage = object(take.usage ?? result.usage);
@@ -79,6 +77,7 @@ function workspaceRow(workspace: AdminWorkspaceSource): AdminWorkspaceRow {
     selectedVideos: Object.keys(state.selectedShotVideos ?? {}).length,
     evaluations: state.shotEvaluations?.length ?? 0,
     exports: state.exports?.length ?? 0,
+    ...workspace.counts,
   };
 }
 
@@ -89,10 +88,11 @@ export function buildAdminOverview(jobs: AdminJobSource[], workspaces: AdminWork
     const { provider, ...reportedUsage } = usage;
     const isTerminal = terminalStatuses.has(job.status);
     return {
-      id: job.id, workspaceId: job.workspaceId, workspaceTitle: workspaceTitles.get(job.workspaceId) ?? "Unknown workspace",
-      kind: job.kind, target: targetFor(job.snapshot, job.kind), provider, status: job.status, phase: job.phase,
+      id: job.id, workspaceId: job.workspaceId, workspaceTitle: job.workspaceTitle ?? workspaceTitles.get(job.workspaceId) ?? "Unknown workspace",
+      kind: job.kind, target: job.target ?? targetFor(job.snapshot, job.kind), provider, status: job.status, phase: job.phase,
       createdAt: job.createdAt.toISOString(), updatedAt: job.updatedAt.toISOString(), latencyMs: isTerminal ? Math.max(0, job.updatedAt.getTime() - job.createdAt.getTime()) : null,
       attempts: job.attempts, error: job.error, ...reportedUsage,
+      ...(job.latencyMs !== undefined ? { latencyMs: job.latencyMs } : {}),
     };
   });
   const workspaceRows = workspaces.map(workspaceRow).sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
@@ -165,25 +165,4 @@ export function buildAdminOverview(jobs: AdminJobSource[], workspaces: AdminWork
     },
     requests: requests.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), workspaces: workspaceRows,
   };
-}
-
-const MAX_ADMIN_JOBS = 2000;
-
-export async function loadAdminOverview() {
-  const [jobsTotal, jobs, workspaces] = await Promise.all([
-    prisma.filmSceneJob.count(),
-    prisma.filmSceneJob.findMany({
-      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-      take: MAX_ADMIN_JOBS,
-      select: { id: true, workspaceId: true, kind: true, status: true, phase: true, snapshot: true, providerTake: true, result: true, error: true, attempts: true, createdAt: true, updatedAt: true },
-    }),
-    prisma.filmWorkspace.findMany({
-      orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
-      select: { id: true, userId: true, title: true, revision: true, state: true, updatedAt: true },
-    }),
-  ]);
-  const timingLookups = await recoverModalTimings(jobs);
-  const overview = buildAdminOverview(jobs, workspaces, jobsTotal);
-  overview.usage.timingLookups = timingLookups;
-  return overview;
 }

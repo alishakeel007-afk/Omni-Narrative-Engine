@@ -36,15 +36,32 @@ const initial = {
   const output = path.join(process.cwd(), '.scratch-local', 'admin-layout');
   fs.mkdirSync(output, { recursive: true });
   execFileSync(process.execPath,['node_modules/tailwindcss/lib/cli.js','-i','app/globals.css','-o',path.join(output,'tailwind.css')],{stdio:'pipe'});
-  const bundle = await esbuild.build({ stdin: { resolveDir: process.cwd(), sourcefile: "admin-test.tsx", loader: "tsx", contents: `import React from 'react';import{createRoot}from'react-dom/client';import{AdminDashboardScreen}from'./screens/AdminDashboardScreen';createRoot(document.getElementById('root')!).render(<AdminDashboardScreen initial={${JSON.stringify(initial)}}/>);` }, bundle: true, write: false, format: "iife", platform: "browser", jsx: "automatic", alias: { "@": process.cwd() } });
+  const bundle = await esbuild.build({ stdin: { resolveDir: process.cwd(), sourcefile: "admin-test.tsx", loader: "tsx", contents: `import React from 'react';import{createRoot}from'react-dom/client';import{AdminDashboardScreen}from'./screens/AdminDashboardScreen';createRoot(document.getElementById('root')!).render(<AdminDashboardScreen initial={window.__ADMIN_EMPTY ? undefined : ${JSON.stringify(initial)}}/>);` }, bundle: true, write: false, format: "iife", platform: "browser", jsx: "automatic", alias: { "@": process.cwd() } });
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
     const regular = { id:'11111111-1111-4111-8111-111111111111', name:'A deliberately long user display name for checking narrow layouts', email:'long.account.name.for.layout.verification@example.test', createdAt:'2026-12-07T00:00:00Z', lastSignInAt:null, blocked:false, deleted:false, protected:false, version:0, dailyVideos:5, dailyImages:10, dailyStories:2, maxProjects:20, today:{videos:2,images:3,stories:1}, projects:4 };
     const users = [regular, {...regular,id:'22222222-2222-4222-8222-222222222222',email:'admin@example.test',name:'Administrator',protected:true}];
     const mutations=[];
+    let paginated = false;
+    let failGeneration = false;
+    let generationCalls = 0;
+    let detailCalls = 0;
     await page.route("http://localhost:31982/**", async route => {
       if(route.request().url().includes('/fonts/')) return route.fulfill({contentType:'font/ttf',body:fs.readFileSync('public/fonts/Manrope.ttf')});
+      if(route.request().url().includes('/api/admin/overview')) {
+        const section = new URL(route.request().url()).searchParams.get('section');
+        if(section==='generation') { generationCalls++; if(failGeneration) return route.fulfill({status:503,json:{error:'Database timeout fixture'}}); }
+        const fields=section==='generation'?['generation','scope']:section==='production'?['media','evaluation','workspaces']:['usage'];
+        return route.fulfill({json:Object.fromEntries(['generatedAt',...fields].map(key=>[key,initial[key]]))});
+      }
+      if(route.request().url().includes('/api/admin/requests')) {
+        const params=new URL(route.request().url()).searchParams;
+        if(params.has('id')) {detailCalls++;return route.fulfill({json:{id:params.get('id'),status:'complete',text:'Full request detail fixture'}});}
+        const current=Number(params.get('page')||1);
+        const rows=paginated?Array.from({length:51},(_,index)=>({...initial.requests[0],id:`paged-${index}`,workspaceTitle:`Film ${index}`})):initial.requests;
+        return route.fulfill({json:{rows:rows.slice((current-1)*25,current*25),page:current,hasMore:current*25<rows.length,generatedAt:initial.generatedAt}});
+      }
       if(route.request().url().includes('/api/admin/users')) {
         if(route.request().method()==='POST') {
           const body=route.request().postDataJSON(); mutations.push(body);
@@ -106,6 +123,34 @@ const initial = {
     await dialog.getByRole('button',{name:'Delete accounts',exact:true}).click();
     await page.getByText(/1 accounts removed/).waitFor();
     assert.deepEqual(mutations[1].userIds,[regular.id]);
+    paginated = true;
+    await page.getByRole('button',{name:'Generation',exact:true}).click();
+    await page.getByRole('button',{name:'Next requests',exact:true}).click();
+    await page.getByText(/Page 2/).waitFor();
+    assert.equal(await page.locator('tbody tr').count(),25);
+    assert.equal(detailCalls,0,'Details are not fetched before explicitly opening a request.');
+    await page.getByRole('button',{name:/View details: Film 25/}).click();
+    await page.getByText('Full request detail fixture',{exact:true}).waitFor();
+    assert.equal(detailCalls,1);
+    await page.getByRole('button',{name:'Previous requests',exact:true}).click();
+    await page.getByText(/Page 1/).waitFor();
+    await page.reload();
+    await page.evaluate(()=>{window.__ADMIN_EMPTY=true;});
+    failGeneration=true;
+    await page.addScriptTag({content:bundle.outputFiles[0].text});
+    await page.getByRole('button',{name:'Retry generation',exact:true}).waitFor();
+    assert.equal(await page.getByText('$0.2577',{exact:true}).count(),1,'Usage loads despite failed generation query.');
+    await page.getByRole('button',{name:'Consistency',exact:true}).click();
+    await page.getByText('Face evidence average',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'Users',exact:true}).click();
+    await page.getByRole('button',{name:'Edit account',exact:true}).first().waitFor();
+    failGeneration=false;
+    await page.getByRole('button',{name:'Overview',exact:true}).click();
+    const beforeRetry=generationCalls;
+    await page.getByRole('button',{name:'Retry generation',exact:true}).click();
+    await page.getByRole('button',{name:'Retry generation',exact:true}).waitFor({state:'hidden'});
+    assert.equal(generationCalls,beforeRetry+1);
+    console.log('PASS: server-paged history, lazy details, independent section failure, working users/consistency, explicit retry.');
     console.log("PASS: seven admin views at 390, 768, 1024 and 1440px, card overlap checks, user editing, zero allowance, blocking, protected administrators and confirmed bulk deletion. Isolated fixtures only.");
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
