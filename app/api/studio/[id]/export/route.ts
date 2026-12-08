@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import { assertAccountActive } from "@/lib/admin/account-policy";
 import { loadStudio, saveStudio, StudioError } from "@/lib/studio/store";
 import { assertGeneratedMediaStorage, uploadToSupabaseStorage } from "@/lib/supabase-storage";
 import { filmContinuityProblem } from "@/lib/studio/identity";
@@ -17,6 +18,7 @@ export async function POST(
       data: { user },
     } = await (await createClient()).auth.getUser();
     if (!user) throw new StudioError("Unauthorized", 401);
+    await assertAccountActive(user.id);
     const id = (await context.params).id;
     let loaded = await loadStudio(user.id, id);
     const problem = filmContinuityProblem(loaded.state);

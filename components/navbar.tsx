@@ -10,6 +10,7 @@ import { useAuth } from "@/context/AuthContext";
 // nav is just the project list plus a way to start one.
 const navLinks: { href: Route; label: string }[] = [
   { href: "/dashboard" as Route, label: "My stories" },
+  { href: "/character-studio" as Route, label: "Character Studio" },
   { href: "/dashboard?new=1" as Route, label: "New story" },
   { href: "/guide" as Route, label: "How it works" },
   { href: "/research" as Route, label: "Research Lab" },
@@ -135,6 +136,7 @@ export function Navbar() {
   const { currentUser, loading, logout } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
   const hiddenHeaderPaths = [
+    "/admin",
     "/",
     "/guide",
     "/auth",

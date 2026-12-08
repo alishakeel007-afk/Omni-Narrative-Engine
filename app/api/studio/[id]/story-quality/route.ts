@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { assertAccountActive } from "@/lib/admin/account-policy";
 import { loadStudio, saveStudio, StudioError } from "@/lib/studio/store";
 import { validateSelectedCorrections } from "@/lib/film/story-corrections";
 import {
@@ -82,6 +83,7 @@ export async function POST(request: Request, context: Context) {
   try {
     const { data: { user } } = await (await createClient()).auth.getUser();
     if (!user) throw new StudioError("Unauthorized", 401);
+    await assertAccountActive(user.id);
     userId = user.id;
     projectId = (await context.params).id;
     const input = schema.parse(await request.json());

@@ -44,6 +44,9 @@ class StudioError extends Error {
           status: "complete",
           has_audio: true,
           duration: 5,
+          seconds: 80,
+          compute_resources: { gpu: "A100-80GB", cpu_cores: 4, memory_mb: 98304 },
+          compute_lifecycle: {version:"modal-lifecycle-v1",container_id:"container-1",startup_seconds:12,idle_seconds:30,idle_basis:"configured-window",settled:false},
         });
       if (url.includes("/object/sign/"))
         return Response.json({
@@ -81,6 +84,10 @@ class StudioError extends Error {
   assert.equal(take.status, "complete");
   assert.equal(take.stored, true);
   assert.equal(take.duration, 5);
+  assert.equal(take.usage.executionSeconds, 80, "Execution is distinct from five seconds of video.");
+  assert.deepEqual(take.usage.resources, {gpu: "A100-80GB", cpuCores: 4, memoryMb: 98304});
+  assert.equal(take.usage.lifecycle.startupSeconds,12);
+  assert.equal(take.usage.lifecycle.idleSeconds,30);
   assert.equal(uploads.length, 1);
   await ltx.pollLtxVideo("project", "scene", take);
   assert.equal(uploads.length, 1);

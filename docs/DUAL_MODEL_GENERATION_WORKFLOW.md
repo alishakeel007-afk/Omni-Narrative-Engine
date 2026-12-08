@@ -1,5 +1,10 @@
 # Dual LTX generation workflows
 
+Current deployment update: the real Ali, Hashir and Nadeem artifacts and dedicated
+endpoints are now registered. Start with [CHARACTER_STUDIO.md](CHARACTER_STUDIO.md)
+for current deployment evidence and manual testing. Empty-registry statements
+below describe the earlier integration checkpoint, not current availability.
+
 Local implementation, 6 December 2026. No inference, deployment, production write, checkpoint change or restart was performed. Trained-character inference remains unavailable until the partner delivery below is verified. An empty library is intentional, not a placeholder cast.
 
 ## Failure correction and evidence

@@ -4,12 +4,14 @@ import hashlib
 import hmac
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import re
 import subprocess
 import threading
 import time
+from functools import lru_cache
 from uuid import UUID, uuid4
 from typing import Literal
 
@@ -38,6 +40,24 @@ CHARACTER_LORA_PATH = Path(os.getenv(
     "LTX_CHARACTER_LORA_PATH",
     f"/character-runs/published/{CHARACTER_NAME}/weights.safetensors",
 ))
+
+
+@lru_cache(maxsize=8)
+def _verify_character_artifact(path: str, size: int, modified: int, expected: str):
+    with Path(path).open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest() == expected
+
+
+def character_artifact_ready():
+    if not CHARACTER_LORA_PATH.is_file():
+        return False
+    expected = os.getenv("LTX_CHARACTER_SHA256", "")
+    # Legacy deployments without a digest retain their historical contract.
+    # New Character Studio registrations always supply a content digest.
+    if not expected:
+        return True
+    info = CHARACTER_LORA_PATH.stat()
+    return bool(re.fullmatch(r"[0-9a-f]{64}", expected)) and _verify_character_artifact(str(CHARACTER_LORA_PATH), info.st_size, info.st_mtime_ns, expected)
 
 MEDIA_HOST_SUFFIXES = (".supabase.co", ".supabase.in", ".magichour.ai")
 MAX_AUDIO_BYTES = 16 * 1024 * 1024
@@ -412,7 +432,7 @@ def create_api(jobs, artifacts, models, worker, exporter):
     def health():
         models.reload()
         audio_ready = os.getenv("LTX_DISTILLED_ONLY") != "1" and Path("/models/ltx25/audio-ready").exists()
-        character_ready = CHARACTER_DEPLOYMENT and CHARACTER_LORA_PATH.is_file()
+        character_ready = CHARACTER_DEPLOYMENT and character_artifact_ready()
         modes = ["text-to-video", "image-to-video"]
         if audio_ready:
             modes.append("audio-to-video")
@@ -422,6 +442,7 @@ def create_api(jobs, artifacts, models, worker, exporter):
             "audio_models_cached": audio_ready,
             "character_lora_cached": character_ready,
             "generation_workflow": "dev-character" if CHARACTER_DEPLOYMENT else "distilled",
+            "compute_usage_contract": "modal-lifecycle-v1",
             "transformer": "dev" if CHARACTER_DEPLOYMENT else "distilled",
             "active_character_lora": CHARACTER_DEPLOYMENT,
             **({
@@ -429,6 +450,8 @@ def create_api(jobs, artifacts, models, worker, exporter):
                 "trained_character_id": os.getenv("LTX_TRAINED_CHARACTER_ID", CHARACTER_NAME),
                 "character_artifact_id": os.getenv("LTX_CHARACTER_ARTIFACT_ID"),
                 "character_artifact_version": os.getenv("LTX_CHARACTER_ARTIFACT_VERSION"),
+                "character_artifact_sha256": os.getenv("LTX_CHARACTER_SHA256"),
+                "character_artifact_verified": character_ready and bool(os.getenv("LTX_CHARACTER_SHA256")),
                 "refinement": "dev-character-distilled-lora-x2",
             } if CHARACTER_DEPLOYMENT else {}),
             "modes": modes,
@@ -454,7 +477,7 @@ def create_api(jobs, artifacts, models, worker, exporter):
         models.reload()
         if not Path("/models/ltx25/ready").exists():
             raise HTTPException(503, "Model cache is not prepared yet.")
-        if CHARACTER_DEPLOYMENT and not CHARACTER_LORA_PATH.is_file():
+        if CHARACTER_DEPLOYMENT and not character_artifact_ready():
             raise HTTPException(
                 503,
                 f"The published {CHARACTER_NAME} character LoRA is not available yet.",
@@ -531,6 +554,17 @@ def create_api(jobs, artifacts, models, worker, exporter):
             except Exception:
                 record = {**record, "status": "error", "error": "Container execution failed. Check Modal logs before retrying."}
                 jobs[job_id] = record
+        initial = record.get("compute_lifecycle")
+        if isinstance(initial, dict):
+            try:
+                settled = jobs.get(f"compute-lifecycle:{job_id}")
+            except Exception as error:
+                logging.warning("[modal-billing] settled usage unavailable (%s)", type(error).__name__)
+                settled = None
+            if (isinstance(settled, dict) and settled.get("version") == "modal-lifecycle-v1"
+                    and settled.get("container_id") == initial.get("container_id")
+                    and settled.get("job_started_at") == record.get("started_at")):
+                record = {**record, "compute_lifecycle": settled}
         return {k: v for k, v in record.items() if k != "call_id"}
 
     @web.get("/jobs/{job_id}")

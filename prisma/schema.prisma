@@ -80,6 +80,7 @@ model FilmSceneJob {
   @@unique([threadId, sequence])
   @@index([status, createdAt])
   @@index([workspaceId, createdAt])
+  @@index([userId, kind, createdAt])
 }
 
 model FilmSceneSlot {
@@ -97,4 +98,37 @@ model FilmReference {
   workspace   FilmWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId])
+}
+
+// Administrative policies retain ownership history after an Auth account is removed.
+model FilmAccountPolicy {
+  userId String @id
+  blocked Boolean @default(false)
+  deletedAt DateTime?
+  dailyVideos Int?
+  dailyImages Int?
+  dailyStories Int?
+  maxProjects Int?
+  version Int @default(0)
+  updatedAt DateTime @default(now()) @updatedAt
+}
+
+model FilmAccountUsage {
+  id String @id @default(uuid())
+  userId String
+  kind String
+  requestKey String
+  createdAt DateTime @default(now())
+  @@unique([userId, kind, requestKey])
+  @@index([userId, kind, createdAt])
+}
+
+model FilmAdminAudit {
+  id String @id @default(uuid())
+  actorId String
+  userId String
+  action String
+  details Json
+  createdAt DateTime @default(now())
+  @@index([userId, createdAt])
 }

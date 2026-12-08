@@ -46,6 +46,7 @@ export type StudioDialogue = {
   audioError?: string;
 };
 export type StudioTake = {
+  usage?: import("@/lib/studio/modal-usage").ModalExecutionUsage;
   speechCaptions?: StudioTextOverlay[];
   /** Speech is synthesized from the saved script, then baked into this video. */
   speechLanguage?: FilmLanguage;

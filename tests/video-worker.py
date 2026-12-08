@@ -386,18 +386,28 @@ class WorkerContracts(unittest.TestCase):
         fingerprint = service.hashlib.sha256(service.json.dumps(payload, sort_keys=True).encode()).hexdigest()
         jobs = {job_id: {"id": job_id, "status": "complete"}, active_id: {"id": active_id, "status": "rendering"},
                 f"video:{request_id}": {"id": job_id, "fingerprint": fingerprint, "call_id": "already-rendered"}}
+        initial_usage = {"version": "modal-lifecycle-v1", "container_id": "container-1", "startup_seconds": 12,
+                         "idle_seconds": 30, "idle_basis": "configured-window", "settled": False}
+        jobs[job_id].update({"started_at": 123, "compute_lifecycle": initial_usage})
+        jobs[f"compute-lifecycle:{job_id}"] = {**initial_usage, "idle_seconds": 5, "idle_basis": "observed", "settled": True, "job_started_at": 123}
         volume = Volume()
         with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {"STUDIO_LTX_TOKEN": "test-only"}), patch.object(service, "ARTIFACTS_DIR", directory):
             path = Path(directory) / f"{job_id}.mp4"
             path.write_bytes(b"test video bytes")
             client = TestClient(service.create_api(jobs, volume, volume, Worker, Method()))
             headers = {"Authorization": "Bearer test-only"}
+            usage_response = client.get(f"/jobs/{job_id}", headers=headers).json()
+            self.assertEqual(usage_response["compute_lifecycle"]["idle_seconds"], 5)
+            self.assertEqual(jobs[job_id]["compute_lifecycle"]["idle_seconds"], 30, "Serving settled usage does not mutate generation data.")
             self.assertEqual(client.delete(f"/jobs/{job_id}/file").status_code, 401)
             self.assertEqual(client.delete(f"/jobs/{active_id}/file", headers=headers).status_code, 409)
             self.assertEqual(client.delete("/jobs/not-a-uuid/file", headers=headers).status_code, 404)
             self.assertEqual(client.get(f"/jobs/{job_id}/file", headers=headers).status_code, 200)
             self.assertEqual(client.delete(f"/jobs/{job_id}/file", headers=headers).status_code, 200)
             self.assertFalse(path.exists())
+            self.assertIn("file_deleted_at", client.get(f"/jobs/{job_id}", headers=headers).json())
+            jobs[f"compute-lifecycle:{job_id}"]["job_started_at"] = 122
+            self.assertEqual(client.get(f"/jobs/{job_id}", headers=headers).json()["compute_lifecycle"]["idle_seconds"], 30, "Stale metering from a different invocation is ignored.")
             self.assertEqual(client.get(f"/jobs/{job_id}/file", headers=headers).status_code, 410)
             self.assertEqual(client.delete(f"/jobs/{job_id}/file", headers=headers).status_code, 200)
             self.assertIn(f"video:{request_id}", jobs)
@@ -406,6 +416,21 @@ class WorkerContracts(unittest.TestCase):
             self.assertEqual(replay.status_code, 202)
             self.assertEqual(replay.json()["id"], job_id)
 
+
+    def test_metering_outage_does_not_hide_finished_job(self):
+        class MeteringOutage(dict):
+            def get(self, key, *args):
+                if key.startswith("compute-lifecycle:"):
+                    raise RuntimeError("unavailable")
+                return super().get(key, *args)
+        job_id = str(uuid4())
+        jobs = MeteringOutage({job_id: {"id": job_id, "status": "complete", "compute_lifecycle": {"version": "modal-lifecycle-v1", "idle_seconds": 30}}})
+        with patch.dict(os.environ, {"STUDIO_LTX_TOKEN": "test-only"}):
+            client = TestClient(service.create_api(jobs, None, None, None, None))
+            with self.assertLogs(level="WARNING"):
+                response = client.get(f"/jobs/{job_id}", headers={"Authorization": "Bearer test-only"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json()["status"], "complete")
 
     def test_audio_api_gating_and_idempotency(self):
         jobs, spawned = {}, []
