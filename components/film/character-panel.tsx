@@ -16,6 +16,8 @@ import { characterAppearanceText } from "@/lib/film/character-details";
 type Props = {
   projectId: string;
   characterId?: string;
+  initialCharacterId?: string;
+  selectionActive?: boolean;
   state: StudioState;
   /** Resolved server-side; the browser cannot read the deployment's limits. */
   onCharacter: (
@@ -48,6 +50,8 @@ const MAX_CHARACTERS = 12;
 export function CharacterPanel({
   projectId,
   characterId,
+  initialCharacterId,
+  selectionActive = true,
   state,
   onCharacter,
   onReference,
@@ -57,6 +61,7 @@ export function CharacterPanel({
 }: Props) {
   const [adding, setAdding] = useState(false);
   const [selectedId, setSelectedId] = useState(characterId ?? state.characters[0]?.id ?? "");
+  useEffect(() => { if (initialCharacterId && selectionActive) setSelectedId(initialCharacterId); }, [initialCharacterId, selectionActive]);
   useEffect(() => { if (!characterId && !state.characters.some(character => character.id === selectedId)) setSelectedId(state.characters[0]?.id ?? ""); }, [characterId, selectedId, state.characters]);
 
   return (

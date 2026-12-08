@@ -6,10 +6,10 @@ import { ErrorNotice } from "@/components/ui/error-notice";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import type { Route } from "next";
-import { ArrowLeft, ArrowRight, Check, Loader2 } from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
 import { ProtectedRoute } from "@/components/protected-route";
 import { FILM_STEPS, stepIndex } from "@/lib/film/steps";
-import { filmProgress } from "@/lib/film/progress";
+import { StageNavigation } from "@/components/film/stage-navigation";
 import { SetupStep } from "@/components/film/setup-step";
 import { ScriptStep } from "@/components/film/script-step";
 import { GenerateStep } from "@/components/film/generate-step";
@@ -229,8 +229,8 @@ export default function FilmStudioScreen() {
 
   return (
     <ProtectedRoute>
-      <StepIndicator state={state} jobs={sceneJobs} onSelect={goToStep} />
-      <main className={`studio-workspace-main mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 ${current === "edit" ? "studio-editor-mode" : ""}`}>
+      <StageNavigation state={state} jobs={sceneJobs} onSelect={goToStep} presentation="sidebar" />
+      <main className={`studio-workspace-main studio-refined studio-stage-${current} mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 ${current === "edit" ? "studio-editor-mode" : ""}`}>
         <header className="studio-project-header">
           <div>
             <button
@@ -276,6 +276,7 @@ export default function FilmStudioScreen() {
           </ul></details>
         ) : null}
 
+        {current !== "setup" && <div className="studio-stage-intro"><p className="studio-eyebrow">Step {currentIndex + 1} of 4</p><h2>{current === "script" ? <>Bring <span>Your Story</span> to Life</> : current === "generate" ? <>Produce <span>Your Film</span></> : <>Edit &amp; Export <span>Your Film</span></>}</h2><p>{current === "script" ? "Review your story, meet your cast and prepare for production." : current === "generate" ? "Create and review each shot, then bring your selected videos into the edit." : "Assemble, refine and export your finished film."}</p></div>}
         <section className={`film-stage-panel mt-5 ${current === "edit" ? "editor-stage-panel" : ""}`}>
           {previous && <button type="button" className="film-text-button" onClick={() => void goToStep(previous.id)}>← Back to {previous.title}</button>}
           <h2 className="film-stage-title">
@@ -365,25 +366,4 @@ export default function FilmStudioScreen() {
       </main>
     </ProtectedRoute>
   );
-}
-
-function StepIndicator({ state, onSelect, jobs }: { state: StudioState; jobs: SceneJob[]; onSelect: (step: FilmStep) => void }) {
-  const progress = filmProgress(state);
-  const activeJobs = jobs.filter(job => ["queued", "waiting", "running"].includes(job.status)).length;
-  return <nav className="story-progress" aria-label="Production stages">
-    <div className="story-progress-inner"><ol className="story-progress-stages">
-      {progress.steps.map((step, index) => {
-        const done = step.id !== progress.current && step.fraction === 1 && !step.invalidated;
-        return <li key={step.id} className={`story-progress-stage ${step.id === progress.current ? "current" : ""} ${done ? "done" : ""}`}>
-          <button type="button" disabled={!step.reachable} onClick={() => onSelect(step.id)} aria-current={step.id === progress.current ? "step" : undefined} aria-label={`${index + 1}. ${step.title}${done ? ", completed" : ""}`} title={step.invalidated ?? step.title}>
-            <span className="story-stage-number">{done ? <Check size={16} /> : index + 1}</span><span className="story-stage-name">{step.title}</span>
-          </button>
-        </li>;
-      })}
-    </ol>
-      <div className="story-progress-track" role="progressbar" aria-label="Story completion" aria-valuenow={progress.percent} aria-valuemin={0} aria-valuemax={100}>
-        <span className="story-progress-fill" style={{ width: `${progress.percent}%` }} />
-      </div>
-    </div>
-  </nav>;
 }

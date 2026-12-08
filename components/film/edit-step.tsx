@@ -5,7 +5,7 @@ import { ErrorNotice } from "@/components/ui/error-notice";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Undo2, Redo2, Scissors, Trash2, RotateCcw, Plus, Minus, Maximize, Play, Pause, ChevronLeft, ChevronRight, Download, Captions, Film } from "lucide-react";
-import { clipLength, clipSource, clipSpans, exportProblem, filmDuration, markStaleClips, overlaysAt, seek, trimReviewKey } from "@/lib/film/edit";
+import { clipLength, clipSource, clipSpans, exportProblem, filmDuration, markStaleClips, overlaysAt, seek, trimReviewKey, prepareFilmSubtitles } from "@/lib/film/edit";
 import { plannedCaptionCues, plannedCaptionOverlays } from "@/lib/film/planned-captions";
 import { MAX_FILM_CLIPS } from "@/lib/film/generate";
 import { MIN_CLIP_SECONDS, type StudioState, type TimelineClip, type StudioTextOverlay } from "@/types/studio";
@@ -63,6 +63,8 @@ export function EditStep({
   } : c) : saved, [saved, draft]);
   const spans = useMemo(() => clipSpans(clips), [clips]);
   const total = filmDuration(clips);
+  const subtitlePreview = useMemo(() => prepareFilmSubtitles(state, clips), [state, clips]);
+  const unresolvedRanges = saved.filter(clip => state.shotVideoTakes?.some(take => take.id === clip.sourceTakeId && take.requiresTrimReview) && clip.trimReview !== trimReviewKey(clip));
   const plannedSeconds = state.scenes.reduce((sum, scene) => sum + (scene.plannedShots ?? []).reduce((seconds, shot) => seconds + shot.expectedSeconds, 0), 0);
   const [selected, setSelected] = useState<string | null>(clips[0]?.id ?? null),
     [time, setTime] = useState(0),
@@ -314,9 +316,8 @@ export function EditStep({
     </header>
   {error && <ErrorNotice className="pro-alert" message={error} />}
   <div className="pro-canvas">
-   <aside className="pro-library">
-        <h3>Media library <small>{takes.length} shot takes</small>
-        </h3>
+   <details className="pro-library" open>
+        <summary>Media library <small>{takes.length} shot takes</small></summary>
         <div className="pro-library-items">{takes.map(t => {
             const used = clips.some(c => c.sourceTakeId === t.id),
               sameShot = clips.some(c => c.sceneId === t.sceneId && c.shotId === t.shotId),
@@ -350,7 +351,7 @@ export function EditStep({
             </article>;
           })}{!takes.length && !legacyTakes.length && <p>No generated shot videos yet. Legacy clips already on your timeline remain editable.</p>}</div>
         <button onClick={onBackToGenerate}>Open Generate Video</button>
-      </aside>
+      </details>
    <section className="pro-monitor">
         <div className="pro-monitor-heading">
           <span>Now Playing: {active ? label(state, active) : "Film preview"}</span>
@@ -359,7 +360,7 @@ export function EditStep({
         <div className="pro-preview edit-cinematic-preview" ref={preview} style={{
           containerType: "size"
         }}>{source && active ? <>
-            <TimelinePlayback projectId={projectId} state={state} clips={clips} time={time} seekRevision={seekRevision} playing={playing} rangeClipId={rangeOnly.current} onTime={setTime} onPlaying={setPlaying} onError={setError} />{overlaysAt(active, position?.offset ?? 0).map((text, index) => <span className="pro-overlay" key={index} style={{
+            <TimelinePlayback projectId={projectId} state={state} clips={clips} time={time} seekRevision={seekRevision} playing={playing} rangeClipId={rangeOnly.current} onTime={setTime} onPlaying={setPlaying} onError={setError} />{overlaysAt(subtitlePreview.clips[position?.index ?? 0] ?? active, position?.offset ?? 0).map((text, index) => <span className="pro-overlay" key={index} style={{
               left: `${text.x * 100}%`,
               top: `${text.y * 100}%`,
               fontSize: `${text.size / 576 * 100}cqh`,
@@ -396,7 +397,8 @@ export function EditStep({
         </div>
         <input className="pro-seek" type="range" aria-label="Story position" min="0" max={Math.max(total, .01)} step={1 / 24} value={Math.min(time, total)} disabled={!clips.length} onChange={e => seekTo(Number(e.target.value))} />
       </section>
-   <aside className="pro-inspector">
+   <details className="pro-inspector">
+        <summary>Clip controls <span>{chosen ? label(state, chosen) : "Select a clip"}</span></summary><div className="pro-clip-controls">
         <h3>Selected Clip</h3>{chosen ? <>
           <strong>{label(state, chosen)}</strong>
           <p>{clipLength(chosen).toFixed(3)}s effective · {chosenSource?.take.duration?.toFixed(2) ?? "?"}s source</p>
@@ -428,15 +430,14 @@ export function EditStep({
             setPlaying(true);
           }}>Preview selected range</button>
           <p>Original video preserved. Drag either timeline edge to trim at 24 fps, or enter a precise time above.</p>{chosen.shotId && state.shotVideoTakes?.find(t => t.id === chosen.sourceTakeId)?.requiresTrimReview && chosen.trimReview !== trimReviewKey(chosen) && <div className="pro-review">
-            <p>Review this source range before export.</p>
-            <button disabled={busy} onClick={() => void run({
-              kind: "reviewTrim",
-              clipId: chosen.id
-            })}>Confirm range reviewed</button>
+            <p>This range is included in the film-level review.</p>
+            <button disabled={busy} onClick={() => setOpen(true)}>Review film ranges</button>
           </div>}{chosen.stale && <div className="pro-review">
             <p>Older source retained. Review before relinking.</p>
             <button disabled={busy} onClick={() => void relinkSelected()}>Relink selected source</button>
           </div>}<p>Native source audio retained · {Math.round(chosen.clipVolume * 100)}% saved level</p>
+      <button disabled={busy || !chosen} onClick={addCaptions}>
+        <Captions />Add planned dialogue captions</button>
           <button aria-expanded={captions} onClick={() => setCaptions(v => !v)}>
             <Captions />Captions ({chosen.texts?.length ?? 0})</button>{captions && <div className="pro-caption-editor">
             <p>Planned dialogue, not speech transcription. Timing is relative to this edited clip.</p>{(chosen.texts ?? []).map((text, index) => <div key={`${chosen.id}-${index}`}>
@@ -468,7 +469,7 @@ export function EditStep({
               start: 0,
               end: clipLength(chosen)
             }])}>Add caption manually</button>
-          </div>}</> : <p>Select a timeline clip to inspect its range and captions.</p>}</aside>
+          </div>}</> : <p>Select a timeline clip to inspect its range and captions.</p>}</div></details>
   </div>
   <div className="pro-toolbar" role="toolbar" aria-label="Timeline editing tools">
       <button title="Undo" aria-label="Undo" disabled={busy || !state.history?.past.length} onClick={() => void run({
@@ -493,8 +494,7 @@ export function EditStep({
         clipId: chosen.id
       })}>
         <Trash2 />Remove</button>
-      <button disabled={busy || !chosen} onClick={addCaptions}>
-        <Captions />Add planned dialogue captions</button>
+
       <button aria-label="Move earlier" title="Move selected clip earlier" disabled={busy || !chosen || clips.findIndex(c => c.id === chosen.id) <= 0} onClick={() => chosen && void run({
         kind: "move",
         clipId: chosen.id,
@@ -594,8 +594,9 @@ export function EditStep({
     </section>
   <dialog ref={dialog} className="pro-export-dialog" onCancel={() => setOpen(false)} onClose={() => setOpen(false)} aria-label="Export Film">
       <button className="pro-dialog-close" onClick={() => setOpen(false)} aria-label="Close export dialog">×</button>
-      <p>Render the saved timeline as one MP4. Your configured renderer may incur usage charges.</p>
-      <EditorExport projectId={projectId} state={state} problem={exportProblem(state, saved)} onState={onState} />
+      <p>Export your saved edit as one MP4. Export processing may incur usage charges.</p>
+      <details className="pro-film-review" open={unresolvedRanges.length > 0}><summary>Film review {unresolvedRanges.length ? `(${unresolvedRanges.length} unresolved ranges)` : "and dialogue precautions"}</summary><p>Trimming also cuts native dialogue and audio. Listen to the edited film; planned subtitle timing is an estimate, not speech transcription.</p><ul>{saved.filter(clip => unresolvedRanges.includes(clip) || clip.sourceIn > 0 || clip.sourceOut < (clipSource(state, clip)?.duration ?? clip.sourceOut)).map(clip => <li key={clip.id}>{label(state, clip)}: {clip.sourceIn.toFixed(2)}–{clip.sourceOut.toFixed(2)}s source range{unresolvedRanges.includes(clip) ? " — review required" : " — chosen range"}.</li>)}</ul>{unresolvedRanges.length > 0 && <button type="button" disabled={busy || unresolvedRanges.some(clip => clip.stale)} onClick={() => void run({kind:"reviewFilmRanges", expectedRevision:state.revision})}>I reviewed these ranges and dialogue</button>}</details>
+      <EditorExport projectId={projectId} state={state} problem={exportProblem(state, saved)} onState={onState} onSubtitles={mode => run({kind:"subtitles",mode,expectedRevision:state.revision})} busy={busy} />
     </dialog>
  </div>;
 }

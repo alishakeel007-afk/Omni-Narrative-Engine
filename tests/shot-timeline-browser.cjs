@@ -68,10 +68,10 @@ const {
       exact: true
     }).click();
     await page.getByRole('button', {
-      name: 'Render MP4'
+      name: 'Export MP4'
     }).waitFor();
     await page.getByRole('button', {
-      name: 'Render MP4'
+      name: 'Export MP4'
     }).click();
     assert.equal(await page.evaluate(() => localStorage.getItem('export')), 'requested');
     console.log('PASS: selected shots to timeline, authorized preview, drag reorder, fresh-source relink guard and integrated export dialog.');

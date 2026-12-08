@@ -12,12 +12,16 @@ export function EditorExport({
   projectId,
   state,
   problem,
-  onState
+  onState,
+  onSubtitles,
+  busy = false,
 }: {
   projectId: string;
   state: StudioState;
   problem: string | null;
   onState: (state: StudioState) => void;
+  onSubtitles?: (mode: "with" | "without") => Promise<boolean>;
+  busy?: boolean;
 }) {
   const pending = state.renderJobs?.findLast(item => !["complete", "error"].includes(item.status));
   const [requestId, setRequestId] = useState<string | null>(pending?.requestId ?? null);
@@ -79,6 +83,11 @@ export function EditorExport({
   const duration = filmDuration(clips);
   const hasCaptions = clips.some(clip => (clip.texts?.length ?? 0) > 0);
   const hasAudio = clips.some(clip => Boolean(clipSource(state, clip)?.take.nativeAudio || state.scenes.find(scene => scene.id === clip.sceneId)?.musicUrl));
+  const changeSubtitles = async (mode: "with" | "without") => {
+    setError("");
+    try { if (!await onSubtitles?.(mode)) setError("The subtitle preference was not saved. Your previous captions remain. Check the workspace error and retry."); }
+    catch (cause) { setError(cause instanceof Error ? cause.message : "The subtitle preference could not be saved."); }
+  };
   return <div className="editor-export-panel">
       <div className="editor-export-preview" aria-hidden="true">
       <span>MP4</span>
@@ -89,7 +98,7 @@ export function EditorExport({
       </div>
     </div>
       <div className="editor-export-main">
-        <p className="edit-eyebrow">READY TO EXPORT</p>
+        <p className="edit-eyebrow">{problem || job?.status === "needs_attention" ? "REVIEW REQUIRED" : running ? "EXPORT IN PROGRESS" : "READY TO EXPORT"}</p>
         <h3>{running ? "Preparing your film" : "Export your finished film"}</h3>
         <dl className="editor-export-summary">
           <div>
@@ -101,22 +110,12 @@ export function EditorExport({
           <dd>{duration.toFixed(3)}s</dd>
         </div>
           <div>
-          <dt>Timeline</dt>
-          <dd>{clips.length} clip{clips.length === 1 ? "" : "s"}</dd>
-        </div>
-          <div>
-          <dt>Format</dt>
-          <dd>MP4</dd>
-        </div>
-          <div>
-          <dt>Captions</dt>
-          <dd>{hasCaptions ? "Included" : "None added"}</dd>
-        </div>
-          <div>
-          <dt>Audio</dt>
-          <dd>{hasAudio ? "Included" : "Check source media"}</dd>
+          <dt>Subtitles</dt>
+          <dd>{onSubtitles ? <select aria-label="Film subtitles" value={state.filmSubtitles ?? (hasCaptions ? "" : "without")} disabled={busy || Boolean(running)} onChange={event => void changeSubtitles(event.target.value as "with" | "without")}><option value="" disabled>Saved captions (choose preference)</option><option value="with">With subtitles</option><option value="without">Without subtitles</option></select> : hasCaptions ? "Included" : "None added"}</dd>
         </div>
         </dl>
+        {state.filmSubtitles === "with" && <p>Planned dialogue across the edited film; estimated timing, not transcription. Saved manual captions take priority within their clips. Review the preview before export.</p>}
+        <p>{hasAudio ? "Native audio included at saved levels." : "Audio follows the saved source and volume settings."}</p>
         {running ? <div className="editor-export-progress" role="status">
         <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
         <span>{currentStatus === "rendering" ? "Rendering your film" : currentStatus === "queued" ? "Render queued" : "Preparing your film"}</span>
@@ -131,9 +130,9 @@ export function EditorExport({
       </div> : null}
       </div>
       <div className="editor-export-action">
-        <button type="button" disabled={Boolean(problem) || Boolean(running) || job?.status === "needs_attention"} onClick={() => void start()} title={problem ?? undefined} className="editor-export-button">
+        <button type="button" disabled={busy || Boolean(problem) || Boolean(running) || job?.status === "needs_attention"} onClick={() => void start()} title={problem ?? undefined} className="editor-export-button">
           {running ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <Download className="h-4 w-4" aria-hidden />}
-          {running ? "Exporting…" : "Render MP4"}
+          {running ? "Exporting…" : "Export MP4"}
         </button>
       </div>
       {job?.status === "needs_attention" && <p role="alert">This export has an uncertain outcome. Resolve the existing job before submitting another render.</p>}

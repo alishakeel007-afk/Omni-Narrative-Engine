@@ -74,6 +74,7 @@ import {
   splitClip,
   trimClip,
   trimReviewKey,
+  reviewFilmRanges,
   undo as undoEdit,
 } from "@/lib/film/edit";
 import { listSceneJobs } from "@/lib/studio/scene-jobs";
@@ -274,6 +275,8 @@ const actionSchema = z.discriminatedUnion("action", [
         sourceOut: z.number().min(0).max(600).optional(),
       }),
       z.object({ kind: z.literal("reviewTrim"), clipId: z.string().max(100) }),
+      z.object({ kind: z.literal("reviewFilmRanges"), expectedRevision: z.number().int().min(0) }),
+      z.object({ kind: z.literal("subtitles"), mode: z.enum(["with", "without"]), expectedRevision: z.number().int().min(0) }),
       z.object({
         kind: z.literal("split"),
         clipId: z.string().max(100),
@@ -1363,7 +1366,15 @@ export async function POST(req: Request, context: Context) {
       // while the editor was open shows as stale instead of being used.
       const current = markStaleClips(state, state.clips ?? []);
 
-      if (operation.kind === "undo" || operation.kind === "redo") {
+      if (operation.kind === "subtitles") {
+        if (operation.expectedRevision !== loaded.state.revision) throw new StudioError("The film changed. Reload before changing subtitles.", 409);
+        state.filmSubtitles = operation.mode;
+      } else if (operation.kind === "reviewFilmRanges") {
+        if (operation.expectedRevision !== loaded.state.revision) throw new StudioError("The film changed. Review its current ranges.", 409);
+        const result = reviewFilmRanges(state, current);
+        if ("problem" in result) throw new StudioError(result.problem);
+        state = pushHistory(state, result.clips);
+      } else if (operation.kind === "undo" || operation.kind === "redo") {
         const moved = operation.kind === "undo" ? undoEdit(state) : redoEdit(state);
         if ("problem" in moved) throw new StudioError(moved.problem);
         state = moved;
