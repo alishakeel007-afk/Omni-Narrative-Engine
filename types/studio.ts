@@ -622,6 +622,8 @@ export type StudioState = {
    * studio keeps compiling until it is removed.
    */
   clips?: TimelineClip[];
+  /** Undefined preserves historical manual overlays; explicit choices affect presentation/export only. */
+  filmSubtitles?: "with" | "without";
   history?: { past: EditSnapshot[]; future: EditSnapshot[] };
   /** Cached guided proposals, keyed by a context fingerprint. */
   suggestions?: Record<string, { choices: StudioChoice[]; createdAt: string }>;
@@ -811,6 +813,7 @@ export function normalizeStudioState(raw: unknown): StudioState {
   state.language = state.language === "ur" ? "ur" : "en";
   state.assist = state.assist ?? "guided";
   state.format = state.format ?? "landscape";
+  if (state.filmSubtitles !== "with" && state.filmSubtitles !== "without") delete state.filmSubtitles;
 
   if (!state.clips) {
     state.clips = state.timeline

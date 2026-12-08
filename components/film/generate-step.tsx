@@ -331,7 +331,7 @@ export function GenerateStep({
   };
 
   return (
-    <div className="space-y-6">
+    <div className="produce-refined space-y-6">
       <ActionErrorToast message={queueError || error} onDismiss={() => { setQueueError(""); setError(""); }} />
       {error ? <p role="alert" className="rounded-xl border border-[var(--line)] px-4 py-3 text-sm font-medium text-[var(--ink)]">{error}</p> : null}
       {queueError && <div role="alert" className="rounded-xl border border-[var(--line)] px-4 py-3 text-sm"><p>{queueError} {hasJobSnapshot ? "The displayed job counts are last known and may be out of date." : "No live job status has been retrieved yet."} Do not resubmit until status is reconciled.</p><button type="button" className="film-text-button" onClick={() => void refresh()}>Refresh job status</button></div>}
@@ -353,6 +353,7 @@ export function GenerateStep({
         <div><strong>{queueReady || hasJobSnapshot ? approvedBoards : "—"}</strong><span>Approved storyboards{!queueReady && hasJobSnapshot ? " (last known)" : ""}</span></div>
         <div><strong>{queueReady || hasJobSnapshot ? readyVideos : "—"}</strong><span>Video takes ready{!queueReady && hasJobSnapshot ? " (last known)" : ""}</span></div>
         <div><strong>{plannedDuration ? `${plannedDuration.toFixed(1)}s` : "—"}</strong><span>{unplanned ? "Partial planned duration" : "Estimated planned duration"}</span></div>
+        <div><strong>{queueReady || hasJobSnapshot ? attentionCount : "—"}</strong><span>Shot jobs needing attention{!queueReady && hasJobSnapshot ? " (last known)" : ""}</span></div>
       </div>
       {!queueReady && <p className="film-help">Workspace contains {(state.storyboards ?? []).filter(board => board.status === "complete" && board.assetId && board.assetUrl).length} saved storyboard versions. Current approval and job status require a successful refresh.</p>}
       {unplanned > 0 && shots.length > 0 && <p className="production-partial-note">{unplanned} {unplanned === 1 ? "scene has" : "scenes have"} no saved shot plan. The duration is partial, but eligible shots can still be produced.</p>}

@@ -160,9 +160,8 @@ const downloadOnly = process.argv.includes('--download');
     }).waitFor();
     assert.deepEqual(await page.evaluate(() => window.qaState.clips.map(c => c.sourceTakeId)), ['short', 'five', 'seven', 'nine', 'twelve']);
     assert.equal(await page.evaluate(() => window.qaDuration()), 38);
-    await page.getByRole('button', {
-      name: 'Add planned dialogue captions'
-    }).first().click();
+    await page.locator('.pro-inspector > summary').click();
+    await page.getByRole('button',{name:'Add planned dialogue captions',exact:true}).click();
     const text = page.getByLabel('Overlay 1 text').first();
     await text.fill('Edited source-aligned caption');
     await text.blur();
@@ -195,9 +194,7 @@ const downloadOnly = process.argv.includes('--download');
     assert.equal(first.sourceOut - first.sourceIn, 2);
     assert.equal(first.texts[0].start, .5);
     assert.equal(first.texts[0].end, 2);
-    await page.getByRole('button', {
-      name: 'Confirm range reviewed'
-    }).click();
+    assert.equal(first.trimReview,JSON.stringify([first.sourceTakeId,first.sourceIn,first.sourceOut]),'Deliberate valid trim is already reviewed');
     await page.locator('.pro-clip').nth(0).dragTo(page.locator('.pro-clip').nth(1));
     await page.waitForFunction(() => window.qaState.clips[0].sourceTakeId === 'five');
     await drag('Trim the start of clip 1', 24); // 5 -> 4.5
@@ -267,13 +264,13 @@ const downloadOnly = process.argv.includes('--download');
       exact: true
     }).click();
     await page.getByRole('button', {
-      name: 'Render MP4',
+      name: 'Export MP4',
       exact: true
     }).click();
     await page.getByRole('alert').getByText('Synthetic renderer unavailable; edits preserved.').waitFor();
     assert.equal(await page.evaluate(() => window.qaState.clips.length), 5);
     await page.getByRole('button', {
-      name: 'Render MP4',
+      name: 'Export MP4',
       exact: true
     }).click();
     await page.getByText('Export completed', {

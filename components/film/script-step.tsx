@@ -12,6 +12,7 @@ import { ArrowDown, ArrowUp, Plus, Scissors, MessageSquare, Trash2, BookOpen, Cl
 import { previewPreparationRepair } from "@/lib/film/preparation-repair";
 import { VisualBibleEditor } from "./visual-bible-editor";
 import { CharacterPanel } from "./character-panel";
+import { ReferenceImage } from "./reference-image";
 import { PlannedShotsEditor } from "./planned-shots-editor";
 import { StoryQualityReview } from "./story-quality-review";
 import type { DecisionPage } from "./decision-flow";
@@ -87,6 +88,7 @@ export function ScriptStep({
   const mode = state.directionMode;
   const [directionView, setDirectionView] = useState<"assisted" | "manual">("manual");
   const [editingOverview, setEditingOverview] = useState(false);
+  const [overviewCharacterId, setOverviewCharacterId] = useState<string>();
   const [directionCategory, setDirectionCategory] = useState<"camera" | "environment" | "performance" | "sound">("camera");
   const [planning, setPlanning] = useState(false);
   const planningGuard = useRef(false);
@@ -98,9 +100,10 @@ export function ScriptStep({
   const [savingOverview, setSavingOverview] = useState(false);
   const [overviewMessage, setOverviewMessage] = useState("");
   const navigateSection = (next: typeof section) => {
-    if (next === section) return;
-    if (!window.dispatchEvent(new Event("studio:unsaved-check", { cancelable: true })) && !window.confirm("You have unsaved changes. Continue without saving them?")) return;
+    if (next === section) return true;
+    if (!window.dispatchEvent(new Event("studio:unsaved-check", { cancelable: true })) && !window.confirm("You have unsaved changes. Continue without saving them?")) return false;
     setSection(next);
+    return true;
   };
   useEffect(() => setTitle(state.title), [state.title]);
   useEffect(() => setPremise(state.premise), [state.premise]);
@@ -162,7 +165,7 @@ export function ScriptStep({
     } finally { planningGuard.current = false; setPlanning(false); }
   };
 
-  return <div className="space-y-5">
+  return <div className="script-refined space-y-5">
     <nav aria-label="Script workspace sections" className="script-section-nav">
       {([
         ["overview", "Story Overview", BookOpen],
@@ -174,13 +177,13 @@ export function ScriptStep({
     </nav>
 
     <section className="story-overview" hidden={section !== "overview"}>
-      <div className="story-overview-hero">
+      <div className="story-overview-grid"><div className="story-overview-hero">
         <div className="story-overview-eyebrow"><Clapperboard size={17} /> Your film in development</div>
         <h3>{state.title || "Untitled story"}</h3>
         <p>{state.premise || "Your story synopsis will appear here."}</p>
         <div className="story-overview-meta">{state.creativeBrief?.genre && <span>{state.creativeBrief.genre}</span>}<span>{state.scenes.length} {state.scenes.length === 1 ? "scene" : "scenes"}</span><span>{state.characters.length} {state.characters.length === 1 ? "character" : "characters"}</span>{plannedFilmSeconds > 0 ? <span>{plannedFilmSeconds.toFixed(1)}s {missingScenes ? "partial estimate" : "planned"}</span> : null}</div>
         <button type="button" className="story-hero-button" onClick={() => setEditingOverview(value => !value)}>{editingOverview ? "Close editor" : "Edit Story"}</button>
-      </div>
+      </div><aside className="studio-guidance" aria-label="Story preparation"><h3>Before production</h3><ul><li>{state.scenes.length} saved scenes</li><li>{state.characters.filter(character => character.referenceId).length} of {state.characters.length} characters have a reference</li><li>{plannedScenes} of {state.scenes.length} scenes have shot plans</li></ul><p>Review identities and shot assignments. Story review and advanced directing are optional.</p><button type="button" className="film-text-button" onClick={() => navigateSection("quality")}>Review Story (optional)</button></aside></div>
       <div hidden={!editingOverview} className="story-overview-edit">
         <label className="block text-sm">Story title<input className="decision-input mt-2" maxLength={160} value={title} onChange={event => setTitle(event.target.value)} /></label>
         <label className="block text-sm">Story synopsis<textarea className="decision-input mt-2" maxLength={5000} rows={4} value={premise} onChange={event => setPremise(event.target.value)} /></label>
@@ -190,10 +193,12 @@ export function ScriptStep({
       {state.characters.some(character => !character.referenceId) ? <p className="film-help">Next: {state.characters.filter(character => !character.referenceId).length} characters need references for identity conditioning. <button type="button" className="film-text-button" onClick={() => setSection("characters")}>Prepare references</button></p> : missingScenes ? <p className="film-help">Next: plan the remaining scenes. <button type="button" className="film-text-button" onClick={() => setSection("scenes")}>Open scenes and shots</button></p> : state.scenes.length > 0 ? <p className="film-help">Story and references are ready to review. <button type="button" className="film-text-button" onClick={onContinue}>Continue to production</button></p> : null}
       {state.roughIdea && state.roughIdea !== state.premise && <details className="story-original"><summary>Original story idea</summary><p className="film-help">{state.roughIdea}</p></details>}
       {(() => { const repair = previewPreparationRepair(state); return repair.synopsis || repair.shots.length ? <details className="story-original"><summary>Review preparation fixes</summary><p className="film-help">These suggestions use existing scene descriptions and explicit framing words. Shots with media or active jobs are skipped on save.</p>{repair.synopsis && <p className="film-help">Suggested synopsis: {repair.synopsis}</p>}{repair.shots.map(item => <p className="film-help" key={`${item.sceneId}:${item.shotId}`}>{state.scenes.find(scene => scene.id === item.sceneId)?.title ?? "Scene"}, shot {(state.scenes.find(scene => scene.id === item.sceneId)?.plannedShots?.findIndex(shot => shot.id === item.shotId) ?? -1) + 1}: set framing to {item.framing}.</p>)}<button type="button" className="guest-pill" onClick={() => void onAction({action:"repairPreparation",expectedRevision:state.revision})}>Apply these preparation fixes</button></details> : null; })()}
+      <div className="story-outline-heading"><h4>Your cast ({state.characters.length})</h4><button type="button" className="film-text-button" onClick={() => navigateSection("characters")}>Manage characters / Add character</button></div>
+      <div className="story-cast-strip">{state.characters.map(character => <button type="button" className="story-cast-card" key={character.id} onClick={() => { if (navigateSection("characters")) setOverviewCharacterId(character.id); }}><span className="story-cast-portrait">{character.referenceId ? <ReferenceImage projectId={projectId} referenceId={character.referenceId} alt={`Saved reference for ${character.name}`} /> : <Users size={28} aria-hidden />}</span><span><strong>{character.name}</strong><small>{character.locked ? "Identity locked" : "Identity unlocked"}</small><small>{character.referenceId ? "Reference selected" : "Needs reference"}</small><span className="film-text-button">Edit character</span></span></button>)}</div>
       <div className="story-outline-heading"><div><h4>Scene outline</h4><p>{plannedFilmSeconds > 0 ? `${plannedFilmSeconds.toFixed(1)}s ${missingScenes ? "partial estimate" : "estimated"} from planned shots` : "Film length will appear after your shots are planned."}</p></div></div>
       {state.scenes.length ? <ol className="story-scene-cards">{state.scenes.map((scene, index) => <li key={scene.id}>
         <div className="story-scene-art"><Clapperboard size={21} /><span>{String(index + 1).padStart(2, "0")}</span></div>
-        <div className="story-scene-copy"><strong>{scene.title || `Scene ${index + 1}`}</strong><p>{scene.visualAction || scene.description || "No scene action written yet."}</p><small>{scene.plannedShots?.length ?? 0} shots{scene.plannedShots?.length ? ` - ${scene.plannedShots.reduce((sum, shot) => sum + shot.expectedSeconds, 0).toFixed(1)}s` : ""}{scene.characterIds.length ? ` - ${state.characters.filter(character => scene.characterIds.includes(character.id)).map(character => character.name).join(", ")}` : ""}</small></div>
+        <div className="story-scene-copy"><strong>{scene.title || `Scene ${index + 1}`}</strong><p>{scene.visualAction || scene.description || "No scene action written yet."}</p><small>{scene.plannedShots?.length ?? 0} shots{scene.plannedShots?.length ? ` - ${scene.plannedShots.reduce((sum, shot) => sum + shot.expectedSeconds, 0).toFixed(1)}s` : ""}{scene.characterIds.length ? ` - ${state.characters.filter(character => scene.characterIds.includes(character.id)).map(character => character.name).join(", ")}` : ""}</small><details className="story-shot-outline"><summary>Planned shots ({scene.plannedShots?.length ?? 0})</summary><ol>{scene.plannedShots?.map((shot, shotIndex) => <li key={shot.id}><strong>Shot {shotIndex + 1} · {shot.expectedSeconds}s planned</strong><p>{shot.visualAction}</p>{scene.dialogues.filter(line => shot.dialogueIds.includes(line.id ?? "")).map(line => <p key={line.id}>{line.character}: {line.text}</p>)}</li>)}</ol>{!scene.plannedShots?.length && <p>No shot plan yet. Open this scene to plan its shots.</p>}</details></div>
         <button type="button" onClick={() => { setSelectedSceneId(scene.id); setSection("scenes"); }}>Open scene</button>
       </li>)}</ol> : <p className="film-help">Build the story structure in Setup before planning shots.</p>}
       {state.sourceScript?.trim() ? <details className="story-original"><summary>Original user-authored script</summary><pre className="mt-3 whitespace-pre-wrap text-sm">{state.sourceScript}</pre><button type="button" className="film-text-button mt-2" onClick={onEditSetup}>Edit source script in Setup</button></details> : null}
@@ -203,7 +208,7 @@ export function ScriptStep({
     </section>
 
     <section className="character-workspace" hidden={section !== "characters"}>
-      <CharacterPanel projectId={projectId} state={state} onState={onState} {...characterHandlers} />
+      <CharacterPanel projectId={projectId} state={state} onState={onState} initialCharacterId={overviewCharacterId} selectionActive={section === "characters"} {...characterHandlers} />
     </section>
 
     <section className="space-y-4" hidden={section !== "scenes"}>

@@ -163,6 +163,7 @@ const out = path.resolve('deliverables/editor-redesign'),
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     };
     const select = async i => {
+      const inspector=page.locator('.pro-inspector');if(await inspector.getAttribute('open')===null)await inspector.locator(':scope > summary').click();
       await clip(i).locator('.pro-clip-body').click({
         position: {
           x: 18,
@@ -365,9 +366,9 @@ const out = path.resolve('deliverables/editor-redesign'),
     await page.getByRole('dialog', {
       name: 'Export Film'
     }).waitFor();
-    await button('Render MP4').click();
+    await button('Export MP4').click();
     await page.getByRole('alert').getByText('Synthetic renderer unavailable; edits preserved.').waitFor();
-    await button('Render MP4').evaluate(el => {
+    await button('Export MP4').evaluate(el => {
       el.click();
       el.click();
     });
@@ -422,7 +423,7 @@ const out = path.resolve('deliverables/editor-redesign'),
     await page.getByText('This export has an uncertain outcome.', {
       exact: false
     }).waitFor();
-    assert(await button('Render MP4').isDisabled());
+    assert(await button('Export MP4').isDisabled());
     await page.keyboard.press('Escape');
     checks.push('Queued export reload recovery and uncertain-outcome submission guard');
     // Seven-second source remains independent of intended four-second editing guidance.
@@ -461,7 +462,7 @@ const out = path.resolve('deliverables/editor-redesign'),
       name: 'Source media unavailable'
     }).waitFor();
     await button('Export Film').click();
-    assert(await button('Render MP4').isDisabled());
+    assert(await button('Export MP4').isDisabled());
     await button('Close export dialog').click();
     checks.push('Missing media is explicit and blocks export without deleting saved ranges');
     await page.evaluate(() => window.qaEmpty());

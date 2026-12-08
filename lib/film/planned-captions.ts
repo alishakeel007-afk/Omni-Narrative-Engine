@@ -3,7 +3,7 @@ import { spokenDialogue, type PlannedShot, type StudioScene, type StudioTextOver
 export type PlannedCaptionCue = { text: string; start: number; end: number };
 
 /** Estimates timing from assigned script lines; it does not inspect or transcribe audio. */
-export function plannedCaptionCues(scene: StudioScene, shot: PlannedShot, duration: number): { cues: PlannedCaptionCue[]; problem?: string } {
+export function plannedCaptionCues(scene: StudioScene, shot: Pick<PlannedShot, "dialogueIds">, duration: number): { cues: PlannedCaptionCue[]; problem?: string } {
   if (!Number.isFinite(duration) || duration <= 0) return { cues: [], problem: "Video duration is unavailable." };
   if (!shot.dialogueIds.length) return { cues: [], problem: "No dialogue is assigned to this shot." };
   const lines = shot.dialogueIds.map(id => spokenDialogue(scene).find(line => line.id === id));

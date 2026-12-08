@@ -10,6 +10,7 @@ import {
 } from "@/types/studio";
 import { continuityProblem } from "@/lib/studio/identity";
 import { MAX_FILM_CLIPS, MAX_FILM_SECONDS } from "./generate";
+import { plannedCaptionCues, plannedCaptionOverlays } from "./planned-captions";
 
 /**
  * Step 4 as pure functions over a clip list.
@@ -158,6 +159,7 @@ export function trimClip(
   if (!source) return { problem: "This clip's source video is unavailable." };
   const sourceIn = Math.max(0, range.sourceIn ?? clip.sourceIn);
   const sourceOut = Math.min(source.duration, range.sourceOut ?? clip.sourceOut);
+  if (!Number.isFinite(sourceIn) || !Number.isFinite(sourceOut)) return { problem: "Choose a finite source range." };
   if (sourceOut - sourceIn < MIN_CLIP_SECONDS)
     return {
       problem: `A clip has to be at least ${MIN_CLIP_SECONDS}s long. Drag the other edge instead.`,
@@ -174,7 +176,11 @@ export function trimClip(
         const end = Math.min(length, overlayEnd(text) - offset);
         return end > start ? [{ ...text, start, end: text.end ? end : 0 }] : [];
       });
-      return { ...item, sourceIn, sourceOut, ...(texts ? { texts } : {}) };
+      const trimmed = { ...item, sourceIn, sourceOut, ...(texts ? { texts } : {}) };
+      // A deliberate valid range change is the range decision; do not ask again.
+      const take = item.shotId ? state.shotVideoTakes?.find(t => t.id === item.sourceTakeId) : undefined;
+      if (!item.stale && take?.requiresTrimReview && (sourceIn !== item.sourceIn || sourceOut !== item.sourceOut)) trimmed.trimReview = trimReviewKey(trimmed);
+      return trimmed;
     }),
   };
 }
@@ -217,6 +223,10 @@ export function splitClip(
   delete second.fadeIn;
   delete second.texts;
   if (overlays.second) second.texts = overlays.second;
+  if (!clip.stale && clip.trimReview === trimReviewKey(clip)) {
+    first.trimReview = trimReviewKey(first);
+    second.trimReview = trimReviewKey(second);
+  }
   return { clips: [...clips.slice(0, index), first, second, ...clips.slice(index + 1)] };
 }
 
@@ -370,6 +380,35 @@ export function trimReviewKey(clip: TimelineClip) {
   return JSON.stringify([clip.sourceTakeId, clip.sourceIn, clip.sourceOut]);
 }
 
+/** One film-level review for unresolved source ranges, never a freshness bypass. */
+export function reviewFilmRanges(state: StudioState, clips: TimelineClip[]): EditResult {
+  if (clips.some(clip => clip.stale || !clipSource(state, clip))) return { problem: "Relink or remove unavailable sources before reviewing ranges." };
+  return { clips: clips.map(clip => state.shotVideoTakes?.some(t => t.id === clip.sourceTakeId && t.requiresTrimReview) ? { ...clip, trimReview: trimReviewKey(clip) } : clip) };
+}
+
+/** Derived overlays: saved manual captions and media are never overwritten. */
+export function prepareFilmSubtitles(state: StudioState, clips: TimelineClip[]) {
+  const issues: string[] = [];
+  let estimatedClips = 0;
+  const prepared = clips.map(clip => {
+    if (state.filmSubtitles === "without") return { ...clip, texts: [] };
+    if (state.filmSubtitles !== "with" || clip.texts?.length) return clip;
+    const source = clipSource(state, clip);
+    if (!source) { issues.push(`Source unavailable for ${clip.id}.`); return clip; }
+    const scene = source.scene;
+    const shot = clip.shotId ? scene.plannedShots?.find(item => item.id === clip.shotId) : {
+      dialogueIds: scene.dialogues.map(line => line.id).filter((id): id is string => Boolean(id)),
+    };
+    if (!shot) { issues.push(`Shot dialogue is unavailable for ${clip.id}.`); return clip; }
+    if (!shot.dialogueIds.length) return clip;
+    const result = plannedCaptionCues(scene, shot, source.duration);
+    if (result.problem) { issues.push(`${scene.title}: ${result.problem}`); return clip; }
+    estimatedClips++;
+    return { ...clip, texts: plannedCaptionOverlays(result.cues, clip) };
+  });
+  return { clips: prepared, issues, estimatedClips };
+}
+
 export function exportProblem(state: StudioState, clips: TimelineClip[]): string | null {
   if (!clips.length) return "There are no clips to export.";
   if (clips.length > MAX_FILM_CLIPS)
@@ -403,6 +442,10 @@ export function exportProblem(state: StudioState, clips: TimelineClip[]): string
   const total = filmDuration(clips);
   if (total > MAX_FILM_SECONDS)
     return `This story runs ${total.toFixed(1)}s, over the ${MAX_FILM_SECONDS}s limit. Trim or delete a clip.`;
+  if (state.filmSubtitles === "with") {
+    const issue = prepareFilmSubtitles(state, clips).issues[0];
+    if (issue) return `Review subtitles before export: ${issue}`;
+  }
   return null;
 }
 
@@ -471,7 +514,9 @@ export function redo(state: StudioState): StudioState | { problem: string } {
  * exporter's host allowlist will accept.
  */
 export function renderClips(state: StudioState, clips: TimelineClip[]) {
-  return clips.map((clip) => {
+  const prepared = prepareFilmSubtitles(state, clips);
+  if (prepared.issues.length) throw new Error(prepared.issues[0]);
+  return prepared.clips.map((clip) => {
     const source = clipSource(state, clip);
     if (!source) throw new Error("A clip's source video is unavailable.");
     const music =
