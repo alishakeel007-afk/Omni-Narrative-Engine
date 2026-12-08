@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { assertAccountActive } from "./account-policy";
 
 type AdminClaims = {
   sub?: unknown;
@@ -33,14 +34,7 @@ export type AdminPrincipal = { id: string; email?: string };
 export async function getAdminPrincipal(): Promise<AdminPrincipal | null> {
   try {
     const auth = (await createClient()).auth;
-    if (typeof auth.getClaims === "function") {
-      const { data, error } = await auth.getClaims();
-      const claims = data?.claims as AdminClaims | undefined;
-      if (!error && claims?.sub && adminClaimAllowed(claims)) {
-        return { id: String(claims.sub), ...(typeof claims.email === "string" ? { email: claims.email } : {}) };
-      }
-      return null;
-    }
+    // Privileged actions require current Auth data, including role revocation.
     const { data, error } = await auth.getUser();
     if (error || !data.user) return null;
     const claims: AdminClaims = {
@@ -48,7 +42,9 @@ export async function getAdminPrincipal(): Promise<AdminPrincipal | null> {
       email: data.user.email,
       app_metadata: data.user.app_metadata,
     };
-    return adminClaimAllowed(claims) ? { id: data.user.id, email: data.user.email } : null;
+    if (!adminClaimAllowed(claims)) return null;
+    await assertAccountActive(data.user.id);
+    return { id: data.user.id, email: data.user.email };
   } catch {
     return null;
   }

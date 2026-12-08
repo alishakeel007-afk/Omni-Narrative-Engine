@@ -17,6 +17,7 @@ export type AdminRequestRow = {
   attempts: number;
   error: string | null;
   costUsd: number | null;
+  costEstimate: import("./modal-cost").ModalCostEstimate | null;
   credits: number | null;
   inputTokens: number | null;
   outputTokens: number | null;
@@ -73,6 +74,12 @@ export type AdminOverview = {
   usage: {
     recordedCostUsd: number;
     jobsWithCost: number;
+    estimatedCostUsd: number;
+    jobsWithEstimatedCost: number;
+    jobsWithLifecycleCost: number;
+    jobsWithOtherCost: number;
+    costEstimateNote: string;
+    timingLookups: { attempted: number; recovered: number; unavailable: number; remaining: number };
     jobsWithCredits: number;
     recordedCredits: number;
     inputTokens: number;

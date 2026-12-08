@@ -1,6 +1,7 @@
 import { createClient } from "@/lib/supabase/server";
 import { StudioError } from "./store";
 import { AUTH_REQUIRED_MESSAGE, AUTH_UNAVAILABLE_MESSAGE, authFailureKind } from "@/lib/auth/session-errors";
+import { assertAccountActive } from "@/lib/admin/account-policy";
 
 /** Authenticate before reading, saving, or starting any paid work. */
 export async function requireStudioUser() {
@@ -13,16 +14,17 @@ export async function requireStudioUser() {
     const auth = (await createClient()).auth;
     if (typeof auth.getClaims === "function") {
       const { data, error } = await auth.getClaims();
-      if (data?.claims.sub && !error) return { id: data.claims.sub };
+      if (data?.claims.sub && !error) { await assertAccountActive(data.claims.sub); return { id: data.claims.sub }; }
       failure = error;
     } else {
       // Older clients can still verify a session with the Auth server. Never
       // substitute getSession(), which does not independently verify identity.
       const { data, error } = await auth.getUser();
-      if (data?.user && !error) return { id: data.user.id };
+      if (data?.user && !error) { await assertAccountActive(data.user.id); return { id: data.user.id }; }
       failure = error;
     }
   } catch (error) {
+    if (error instanceof StudioError) throw error;
     failure = error;
   }
   if (authFailureKind(failure) === "expired") throw new StudioError(AUTH_REQUIRED_MESSAGE, 401);

@@ -82,7 +82,7 @@ def main():
                     destination.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copyfile(local, destination)
                     aliases.append(destination.stem)
-                required = [entrypoint, "workers.video.deployment_config", "workers.video.model_cache", "workers.video.inference", *sorted(set(aliases))]
+                required = [entrypoint, "workers.video.deployment_config", "workers.video.model_cache", "workers.video.inference", "workers.video.compute_lifecycle", *sorted(set(aliases))]
                 program = '''
 import importlib,json,sys
 from pathlib import Path

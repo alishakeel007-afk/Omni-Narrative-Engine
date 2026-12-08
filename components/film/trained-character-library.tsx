@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { studioFetch as fetch } from "@/lib/auth/studio-fetch";
 import type { TrainedCharacter } from "@/lib/film/character-generation";
 
 type LibraryCharacter = Omit<TrainedCharacter, "endpointKey">;

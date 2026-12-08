@@ -200,7 +200,8 @@ function projectContext(state: StudioState) {
     visualStyle: state.visualStyle,
     creativeBrief: state.creativeBrief,
     language: state.language ?? "en",
-    characters: state.characters.map(({ id, name, appearance, details, locked, narrativeRole, personality, motivation, background, relationships, wardrobeDefault }) => ({ id, name, appearance, details, locked, narrativeRole, personality, motivation, background, relationships, wardrobeDefault })),
+    characters: state.characters.map(({ id, name, appearance, details, locked, narrativeRole, personality, motivation, background, relationships, wardrobeDefault, generation }) => ({ id, name, appearance, details, locked, narrativeRole, personality, motivation, background, relationships, wardrobeDefault, generationSource: generation?.source ?? "custom" })),
+    trainedShotConstraint: state.characters.some(character => character.generation?.source === "trained") ? "Every shot showing a trained character must show only that character. Use separate singles, reaction shots and off-screen dialogue to preserve all story events and lines. Do not invent verified multi-person LoRA conditioning, omit a character or change an existing authored scene without review." : undefined,
     scenes: state.scenes.map((scene) => ({
       id: scene.id,
       title: scene.title,

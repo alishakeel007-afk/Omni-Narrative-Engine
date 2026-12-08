@@ -38,6 +38,8 @@ gpu_image = (
     .pip_install(f"git+https://github.com/Lightricks/LTX-2.git@{UPSTREAM}#subdirectory=packages/ltx-core", f"git+https://github.com/Lightricks/LTX-2.git@{UPSTREAM}#subdirectory=packages/ltx-pipelines")
     .run_commands("python -c 'from ltx_pipelines.distilled import DistilledPipeline; from ltx_pipelines.a2vid_two_stage import A2VidPipelineTwoStage; print(\"LTX import ready\")'")
     .env({"HF_HOME": "/models/hf", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+          "LTX_BILLING_GPU": os.getenv("LTX_GPU", "A100-80GB"),
+          "LTX_BILLING_MEMORY_MB": os.getenv("LTX_GPU_MEMORY_MB", "98304"),
           **({"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"} if config.distilled_only else {}),
           "LTX_A2V_STEPS": os.getenv("LTX_A2V_STEPS", "30"),
           "LTX_MAX_AUDIO_SECONDS": os.getenv("LTX_MAX_AUDIO_SECONDS", "10")})
@@ -70,12 +72,19 @@ def prepare_models(download: bool = False, audio: bool = False):
 class VideoWorker:
     @modal.enter()
     def load(self):
+        from workers.video.compute_lifecycle import ComputeLifecycle
+        self.billing = ComputeLifecycle(jobs, idle_window=30)
         from ltx_inference import Engine
         if not Path("/models/ltx25/ready").exists():
             raise RuntimeError("Run prepare_models with download=True before generation.")
         # Engine builds its pipeline on first use, so container start does not
         # load weights for a pipeline this job may not need.
         self.engine = Engine("/models/ltx25")
+
+    @modal.exit()
+    def record_idle_cost(self):
+        if hasattr(self, "billing"):
+            self.billing.close()
 
     @modal.method()
     def generate(self, job_id: str, payload: dict):
@@ -84,7 +93,12 @@ class VideoWorker:
         import torch
         from ltx_service import probe, safe_failure, mux_scripted_speech
         started = time.time()
-        jobs[job_id] = {**jobs[job_id], "status": "rendering", "started_at": started}
+        lifecycle = self.billing.begin(job_id)
+        jobs[job_id] = {**jobs[job_id], "status": "rendering", "started_at": started,
+                       "compute_lifecycle": lifecycle,
+                       "compute_resources": {"gpu": os.getenv("LTX_BILLING_GPU", "A100-80GB"),
+                                             "cpu_cores": 0.125,
+                                             "memory_mb": int(os.getenv("LTX_BILLING_MEMORY_MB", "98304"))}}
         # The CPU API leaves prepared conditioning audio on this volume.
         artifacts.reload()
         torch.cuda.reset_peak_memory_stats()
@@ -107,6 +121,8 @@ class VideoWorker:
             jobs[job_id] = {**jobs[job_id], "status": "complete", "seconds": round(time.time() - started, 2), **usage(), **metadata}
         except Exception as error:
             jobs[job_id] = {**jobs[job_id], "status": "error", "seconds": round(time.time() - started, 2), **usage(), "error": safe_failure(error)}
+        finally:
+            self.billing.finish()
         return {"id": job_id, "status": jobs[job_id]["status"]}
 
 

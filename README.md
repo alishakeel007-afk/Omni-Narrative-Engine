@@ -1,5 +1,9 @@
 # Omni-Narrative Engine
 
+See [Character Studio setup and manual testing](docs/CHARACTER_STUDIO.md) for the
+deployed Ali/Hashir/Nadeem LoRAs, the Distilled/Dev routing distinction and current
+verification limits.
+
 The `final-final` branch combines `main-with-new-ui-landing-ltx` and `new-work`.
 See [the integration decisions and verification](docs/FINAL_BRANCH_INTEGRATION.md)
 before configuring providers or applying database migrations. Run

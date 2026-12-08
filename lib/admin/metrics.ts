@@ -1,6 +1,8 @@
 import type { StudioState } from "@/types/studio";
 import type { AdminOverview, AdminRequestRow, AdminWorkspaceRow, LatencyMetric, MetricDistribution, ScoreMetric } from "./types";
 import { prisma } from "@/lib/prisma";
+import { estimateModalCost } from "./modal-cost";
+import { recoverModalTimings } from "./modal-timings";
 
 export type AdminJobSource = {
   id: string; workspaceId: string; kind: string; status: string; phase: string; snapshot: unknown;
@@ -34,6 +36,7 @@ function usageFor(job: AdminJobSource) {
   return {
     provider: text(take.provider) ?? text(result.provider),
     costUsd: firstNumber(sources, ["costUsd", "cost_usd", "usd", "cost"]),
+    costEstimate: estimateModalCost(take),
     credits: firstNumber(sources, ["credits", "creditsUsed", "credits_used"]),
     inputTokens: firstNumber(sources, ["inputTokens", "input_tokens", "promptTokens", "prompt_tokens"]),
     outputTokens: firstNumber(sources, ["outputTokens", "output_tokens", "completionTokens", "completion_tokens"]),
@@ -96,7 +99,7 @@ export function buildAdminOverview(jobs: AdminJobSource[], workspaces: AdminWork
   const evaluations = workspaces.flatMap(workspace => stateFor(workspace.state).shotEvaluations ?? []);
   const supplementalRequests = workspaces.flatMap<AdminRequestRow>(workspace => {
     const state = stateFor(workspace.state);
-    const base = { workspaceId: workspace.id, workspaceTitle: workspace.title, attempts: 1, costUsd: null, credits: null, inputTokens: null, outputTokens: null, totalTokens: null, executionSeconds: null } as const;
+    const base = { workspaceId: workspace.id, workspaceTitle: workspace.title, attempts: 1, costUsd: null, costEstimate: null, credits: null, inputTokens: null, outputTokens: null, totalTokens: null, executionSeconds: null } as const;
     const evaluationRows = (state.shotEvaluations ?? []).map<AdminRequestRow>(item => ({
       ...base, id: item.id, kind: "evaluation", target: "shot-evaluation", provider: item.modelVersion || null, status: item.status, phase: item.status,
       createdAt: item.createdAt, updatedAt: item.completedAt ?? item.createdAt, latencyMs: item.durationMs ?? null, error: item.error?.message ?? null,
@@ -120,6 +123,7 @@ export function buildAdminOverview(jobs: AdminJobSource[], workspaces: AdminWork
   const latencyByKind = Object.fromEntries([...new Set(jobRequests.map(item => item.kind))].map(kind => [kind, latency(jobRequests.filter(item => item.kind === kind).map(item => item.latencyMs).filter((value): value is number => value !== null))]));
   const tokenJobs = requests.filter(item => item.inputTokens !== null || item.outputTokens !== null || item.totalTokens !== null);
   const costJobs = requests.filter(item => item.costUsd !== null);
+  const estimatedJobs = requests.filter(item => item.costUsd === null && item.costEstimate !== null);
   const creditJobs = requests.filter(item => item.credits !== null);
   const terminal = jobRequests.filter(item => terminalStatuses.has(item.status)).length;
   const successful = jobRequests.filter(item => successfulStatuses.has(item.status)).length;
@@ -149,10 +153,15 @@ export function buildAdminOverview(jobs: AdminJobSource[], workspaces: AdminWork
     },
     usage: {
       recordedCostUsd: metric(costJobs.map(item => item.costUsd!)), jobsWithCost: costJobs.length,
+      estimatedCostUsd: metric(estimatedJobs.map(item => item.costEstimate!.costUsd)), jobsWithEstimatedCost: estimatedJobs.length,
+      jobsWithLifecycleCost: estimatedJobs.filter(item => item.costEstimate!.startupSeconds !== null).length,
+      jobsWithOtherCost: estimatedJobs.filter(item => item.costEstimate!.otherUsd !== null).length,
+      costEstimateNote: "Estimated allocated cost at Modal Functions list rates checked 8 Dec 2026: (execution + recorded startup + attributed idle) × (GPU + requested CPU + requested RAM rates), plus configured other charges when supplied. Startup is charged once to the first video; idle gaps to the preceding video. The final idle tail uses the 30-second deployment window until reuse or shutdown settles it. Missing overhead is unknown, not zero. Older jobs assume A100-80GB, 96 GiB RAM, and 0.125 CPU cores standard or 4 trained. Pre-hook platform startup, resource bursting, API services, storage, network and shared costs need billing reconciliation or an explicit other-cost allocation. Discounts and credits are not applied. Not an invoice or complete account spend.",
+      timingLookups: { attempted: 0, recovered: 0, unavailable: 0, remaining: 0 },
       jobsWithCredits: creditJobs.length, recordedCredits: metric(creditJobs.map(item => item.credits!)),
       inputTokens: metric(tokenJobs.map(item => item.inputTokens ?? 0)), outputTokens: metric(tokenJobs.map(item => item.outputTokens ?? 0)), totalTokens: metric(tokenJobs.map(item => item.totalTokens ?? ((item.inputTokens ?? 0) + (item.outputTokens ?? 0)))),
-      jobsWithTokens: tokenJobs.length, unreportedCostJobs: requests.length - costJobs.length, balance: null,
-      balanceReason: "The configured providers do not expose a balance through the stored job contract. Only provider-reported usage persisted with a request is totaled.",
+      jobsWithTokens: tokenJobs.length, unreportedCostJobs: requests.length - costJobs.length - estimatedJobs.length, balance: null,
+      balanceReason: "The configured providers do not expose a balance through the stored job contract. Compute estimates do not reveal remaining credits or the final invoice.",
     },
     requests: requests.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)), workspaces: workspaceRows,
   };
@@ -173,6 +182,9 @@ export async function loadAdminOverview() {
       select: { id: true, userId: true, title: true, revision: true, state: true, updatedAt: true },
     }),
   ]);
-  return buildAdminOverview(jobs, workspaces, jobsTotal);
+  const timingLookups = await recoverModalTimings(jobs);
+  const overview = buildAdminOverview(jobs, workspaces, jobsTotal);
+  overview.usage.timingLookups = timingLookups;
+  return overview;
 }
 

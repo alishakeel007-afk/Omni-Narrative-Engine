@@ -1,7 +1,9 @@
 import { registeredCharacter, sameCharacterGeneration } from "@/lib/film/character-generation";
+import { ensureTrainedReferences } from "@/lib/studio/trained-character-reference";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { requireStudioUser } from "@/lib/studio/auth";
+import { reserveAccountUsage } from "@/lib/admin/account-policy";
 import { DATABASE_UNAVAILABLE_MESSAGE, databaseFailure, isDatabaseUnavailable } from "@/lib/studio/database-recovery";
 import { createHash, randomUUID } from "node:crypto";
 import { assertGeneratedMediaStorage } from "@/lib/supabase-storage";
@@ -422,6 +424,7 @@ export async function DELETE(_req: Request, context: Context) {
   }
 }
 export async function POST(req: Request, context: Context) {
+  const createdTrainedReferences: string[] = [];
   let portraitPhase: "not_submitted" | "may_have_submitted" | undefined;
   let portraitRequestKey: string | undefined;
   let portraitRecoveryStage: "request_lookup" | "spool_lookup" | "storage" | "workspace_publication" | undefined;
@@ -543,6 +546,7 @@ export async function POST(req: Request, context: Context) {
         }));
       }
       try {
+        await reserveAccountUsage(user.id, "image", `portrait:${loaded.project.id}:${message.requestId ?? message.id}:${message.imageRequest.variation}`);
         if (isPortrait) portraitPhase = "may_have_submitted";
         message.image = await startChatImage(
           loaded.project.id,
@@ -975,6 +979,7 @@ export async function POST(req: Request, context: Context) {
             );
           if (scene!.takes.length >= 30)
             throw new StudioError("This scene has reached its take limit.");
+          if (body.kind === "image" || body.kind === "video") await reserveAccountUsage(user.id, body.kind, `legacy:${loaded.project.id}:${state.operation!.id}`);
           const take = await startMedia(
             state,
             loaded.project.id,
@@ -1154,6 +1159,7 @@ export async function POST(req: Request, context: Context) {
     } else if (body.action === "script") {
       const unavailable = generationBlockedReason(state.language);
       if (unavailable) throw new StudioError(unavailable, 409);
+      await reserveAccountUsage(user.id, "story", `script:${loaded.project.id}:${randomUUID()}`);
       const script = await generateFilmScript({
         state: state.storyInputMode === "idea" ? { ...state, sourceScript: undefined } : state,
         idea: state.premise || state.title,
@@ -1507,6 +1513,7 @@ export async function POST(req: Request, context: Context) {
           return { ...previous, ...details, generation, origin: "user" as const, setupDefined: true, locked: previous?.locked ?? false };
         });
         state.characters = [...others, ...updates];
+        await ensureTrainedReferences(loaded.project.id, state, createdTrainedReferences);
       }
       if (patch.premise !== undefined) state.roughIdea = patch.premise;
       // An explicit switch invalidates generated takes, but never rewrites
@@ -1599,6 +1606,7 @@ export async function POST(req: Request, context: Context) {
       ...(notices.length ? { notices } : {}),
     });
   } catch (error) {
+    if (createdTrainedReferences.length && error instanceof StudioError && error.status === 409) await prisma.filmReference.deleteMany({ where: { id: { in: createdTrainedReferences } } }).catch(() => {});
     if (portraitRecoveryStage) console.warn("[studio-portrait-recovery]", JSON.stringify({ stage: portraitRecoveryStage, outcome: "failed", status: error instanceof StudioError ? error.status : 500 }));
     if (portraitPhase) console.warn("[studio-portrait]", JSON.stringify({ event: "request_not_completed", requestKey: portraitRequestKey, phase: portraitPhase, status: error instanceof StudioError ? error.status : 500 }));
     if (portraitRecoveryStage === "workspace_publication" && !(error instanceof StudioError && error.status === 409)) return failure(new StudioError("The image may be stored, but workspace publication could not be confirmed. The retained output is preserved; refresh before retrying storage recovery.", 503));

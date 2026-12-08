@@ -21,6 +21,7 @@ import { correctionSuggestions } from "@/lib/film/quality-report";
 import { shotVideoCurrent } from "./shot-video-state";
 import { hasRetainedStoryboard } from "./storyboard-spool";
 import { sceneReferenceProblem } from "@/lib/film/reference";
+import { admitAccountUsage, assertAccountActive } from "@/lib/admin/account-policy";
 
 export const json = (value: unknown) => JSON.parse(JSON.stringify(value));
 export const activeJobs = ["queued", "waiting", "running"];
@@ -166,6 +167,7 @@ export async function enqueueSceneJob(
   workspaceId: string,
   input: JobInput,
 ) {
+  await assertAccountActive(userId);
   const loaded = await loadStudio(userId, workspaceId);
   const existing = await prisma.filmSceneJob.findUnique({
     where: {
@@ -448,6 +450,7 @@ export async function enqueueSceneJob(
         // Character videos acquire a checked scene image as an explicit job
         // dependency; its completion never auto-selects it in the project.
         snapshot.direct = false;
+        await admitAccountUsage(tx, userId, "image", `job:${workspaceId}:${input.requestId}:reference`);
         const reference = await tx.filmSceneJob.create({
           data: {
             workspaceId,
@@ -467,6 +470,7 @@ export async function enqueueSceneJob(
         dependsOnId = reference.id;
       }
       transactionMark("job_write");
+      if (kind === "video" || kind === "image") await admitAccountUsage(tx, userId, kind, `job:${workspaceId}:${input.requestId}`);
       const created = await tx.filmSceneJob.create({
         data: {
           workspaceId,
@@ -565,6 +569,10 @@ export async function changeSceneJob(
     const snapshot = job.snapshot as unknown as JobSnapshot | null;
     const target = snapshot?.storyboard ? `storyboard:${snapshot.storyboard.shotId}` : snapshot?.shotVideo ? `video:${snapshot.shotVideo.shotId}` : null;
     const retry = async (tx: typeof prisma) => {
+      await assertAccountActive(userId, tx);
+      if (!job.providerTake && !retained && (job.kind === "video" || job.kind === "image")) {
+        await admitAccountUsage(tx, userId, job.kind, `retry:${job.id}:${job.attempts}`);
+      }
       if (target) {
         const lockKey = `${workspaceId}:${job.sceneId}:${target}`;
         await tx.$queryRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))::text`;
@@ -574,8 +582,7 @@ export async function changeSceneJob(
       const updated = await tx.filmSceneJob.updateMany({ where: { id, workspaceId, userId, status: job.status }, data: { status: job.dependsOnId ? "waiting" : "queued", phase: retained ? "retained" : job.providerTake ? "poll" : "prepare", cancelRequested: false, error: null } });
       if (!updated.count) throw new StudioError("This job changed. Refresh its status before retrying.", 409);
     };
-    if (target) await prisma.$transaction(async tx => retry(tx as typeof prisma), { timeout: 30000, maxWait: 10000 });
-    else await retry(prisma);
+    await prisma.$transaction(async tx => retry(tx as typeof prisma), { timeout: 30000, maxWait: 10000 });
   }
 }
 // Each attempt reloads the latest state and appends/replaces only this result.

@@ -21,7 +21,8 @@ assert.throws(()=>routing.resolveVideoGeneration(cast,['unknown'],registry),/vis
 assert.throws(()=>routing.resolveVideoGeneration(cast,['trained']),/unavailable/,'No fake production registration');
 assert.throws(()=>routing.resolveVideoGeneration(cast,['trained'],[{...registered,availability:'unavailable'}]),/unavailable/);
 assert.throws(()=>routing.resolveVideoGeneration([{...trained,generation:{...trained.generation,artifactId:'attacker-path'}}],['trained'],registry),/registration changed/);
-assert.equal(routing.trainedCharacters.length,0,'No verified registry delivered');
+assert.deepEqual(routing.trainedCharacters.map(item=>item.id),['ali','hashir','nadeem']);
+for(const item of routing.trainedCharacters){assert.match(item.artifactVersion,/^[a-f0-9]{64}$/);assert.match(item.referenceSha256,/^[a-f0-9]{64}$/);assert.equal(item.refinement,'dev-character-distilled-lora-x2');}
 
 class StudioError extends Error { constructor(message,status=400){super(message);this.status=status;} }
 const env = {STUDIO_LTX_URL:'https://legacy.example',STUDIO_LTX_DISTILLED_URL:'https://standard.example',STUDIO_LTX_TRAINED_FIXTURE_PERSON_URL:'https://trained.example',STUDIO_LTX_TOKEN:'mock-token'};
@@ -54,6 +55,11 @@ const input = {prompt:'Fixture only',identity:[],continuityKey:'fixture',seconds
   }
   healthOverride={...trainedHealth,character_artifact_id:'wrong'};
   await assert.rejects(()=>ltx.startLtxVideo({...input,identity:[{characterId:'trained',generation:trained.generation}]}),/does not match/);
+  const digestRoute={...route,characters:[{...route.characters[0],artifactVersion:'a'.repeat(64)}]};
+  healthOverride={...trainedHealth,character_artifact_version:'a'.repeat(64),character_artifact_sha256:'b'.repeat(64),character_artifact_verified:true,character_lora_cached:true};
+  await assert.rejects(()=>ltx.assertLtxGenerationHealth(digestRoute,121),/checksum/);
+  healthOverride.character_artifact_sha256='a'.repeat(64);await ltx.assertLtxGenerationHealth(digestRoute,121);
+  healthOverride.active_character_lora=false;await assert.rejects(()=>ltx.assertLtxGenerationHealth(digestRoute,121),/checksum/);
   assert.equal(posts.length,3,'No POST or retry for rejected workflows');
   console.log('PASS: deterministic routing, explicit registry binding, off-screen cast, unsupported combinations, health gating, artifact mismatch, unchanged payload schema, endpoint isolation, historical polling and no retries. All providers mocked.');
 })().catch(error=>{console.error(error);process.exitCode=1});

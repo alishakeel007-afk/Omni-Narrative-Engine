@@ -43,7 +43,7 @@ export async function updateSession(request: NextRequest) {
 
   // The only authenticated surfaces: the project list and the four-step film
   // workflow. The story-engine routes that used to be here are gone.
-  const protectedRoutes = ['/dashboard', '/film', '/story', '/account', '/admin'];
+  const protectedRoutes = ['/dashboard', '/character-studio', '/film', '/story', '/account', '/admin'];
 
   const pathname = request.nextUrl.pathname;
   const isProtectedRoute = protectedRoutes.some(route => pathname === route || pathname.startsWith(`${route}/`));

@@ -3,11 +3,13 @@
 import { useMemo, useState } from "react";
 import { Activity, AlertTriangle, BarChart3, CircleDollarSign, Clock3, Database, Film, RefreshCw, ShieldCheck, Users } from "lucide-react";
 import type { AdminOverview, MetricDistribution } from "@/lib/admin/types";
+import { AdminUsersPanel } from "@/components/admin/users-panel";
 
-type View = "overview" | "generation" | "quality" | "failures" | "usage" | "workspaces";
+type View = "overview" | "generation" | "quality" | "failures" | "usage" | "workspaces" | "users";
 
 const number = new Intl.NumberFormat("en-US");
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
+const rateMoney = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 8 });
 const percent = (value: number | null) => value === null ? "Unavailable" : `${(value * 100).toFixed(1)}%`;
 const score = (value: number | null) => value === null ? "Unavailable" : value.toFixed(3);
 const duration = (value: number | null) => {
@@ -50,26 +52,27 @@ export function AdminDashboardScreen({ initial }: { initial: AdminOverview }) {
   const requests = useMemo(() => data.requests.filter(item => !query.trim() || [item.workspaceTitle, item.kind, item.target, item.provider, item.status, item.phase, item.error].some(value => value?.toLowerCase().includes(query.toLowerCase()))), [data.requests, query]);
   const generationRequests = requests.filter(item => !["shot-evaluation", "story-review", "export"].includes(item.target));
   const failures = requests.filter(item => ["failed", "blocked", "needs_attention"].includes(item.status));
-  const tabs: [View, string][] = [["overview", "Overview"], ["generation", "Generation"], ["quality", "Consistency evidence"], ["failures", "Failures"], ["usage", "Cost & usage"], ["workspaces", "Workspaces"]];
+  const tabs: [View, string][] = [["overview", "Overview"], ["users", "Users"], ["generation", "Generation"], ["quality", "Consistency"], ["failures", "Errors"], ["usage", "Usage"], ["workspaces", "Stories"]];
 
   return <main className="admin-shell">
     <section className="admin-hero">
-      <div><p className="admin-kicker">Omni operations</p><h1>Admin command center</h1><p>Generation health, evidence quality, provider usage and project throughput from the application’s durable records.</p></div>
+      <div><p className="admin-kicker">Omni Narrative</p><h1>Administration</h1><p>Manage users, monitor generation and review results.</p></div>
       <button type="button" onClick={() => void refresh()} disabled={loading}><RefreshCw className={loading ? "animate-spin" : ""} size={17} aria-hidden /> {loading ? "Refreshing" : "Refresh data"}</button>
     </section>
-    <div className="admin-meta"><span>Updated {when(data.generatedAt)}</span><span>{data.scope.workspacesLoaded} workspaces</span><span>{data.scope.jobsLoaded} of {data.scope.jobsTotal} jobs loaded</span>{data.scope.jobsTruncated ? <strong>Request detail is capped; headline job totals remain authoritative.</strong> : null}</div>
+    <div className="admin-meta"><span>Updated {when(data.generatedAt)}</span><span>{data.scope.workspacesLoaded} stories</span><span>{data.scope.jobsLoaded} of {data.scope.jobsTotal} queue requests</span>{data.scope.jobsTruncated ? <strong>Generation metrics cover the latest {data.scope.jobsLoaded} requests.</strong> : null}</div>
     {error ? <p className="admin-error" role="alert">{error}</p> : null}
     <nav className="admin-tabs" aria-label="Admin dashboard sections">{tabs.map(([id, label]) => <button key={id} type="button" aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>{label}</button>)}</nav>
+    {view === "users" ? <AdminUsersPanel /> : null}
 
     {view === "overview" ? <>
       <section className="admin-card-grid">
         <Card label="Active generation" value={data.generation.active} note="Queued, waiting or running" icon={<Activity />} />
-        <Card label="Successful jobs" value={data.generation.successful} note={`${percent(data.generation.successRate)} of resolved success/failure outcomes`} icon={<Film />} />
-        <Card label="Attention / failures" value={data.generation.failed} note="Failed, blocked or uncertain outcome" icon={<AlertTriangle />} />
-        <Card label="End-to-end P50" value={duration(data.generation.latency.p50Ms)} note={`P95 ${duration(data.generation.latency.p95Ms)}`} icon={<Clock3 />} />
+        <Card label="Completed requests" value={data.generation.successful} note={`${percent(data.generation.successRate)} completion rate`} icon={<Film />} />
+        <Card label="Needs attention" value={data.generation.failed} note="Failed, blocked or unconfirmed" icon={<AlertTriangle />} />
+        <Card label="Typical completion time" value={duration(data.generation.latency.p50Ms)} note={`95% completed within ${duration(data.generation.latency.p95Ms)}`} icon={<Clock3 />} />
         <Card label="Independent videos" value={data.media.videos} note={`${data.media.selectedVideos} selected for projects`} icon={<BarChart3 />} />
         <Card label="Evaluation coverage" value={percent(data.evaluation.coverage)} note={`${data.evaluation.evaluatedVideos} of ${data.evaluation.totalVideos} takes evaluated`} icon={<ShieldCheck />} />
-        <Card label="Recorded spend" value={money.format(data.usage.recordedCostUsd)} note={`${data.usage.jobsWithCost} requests reported cost`} icon={<CircleDollarSign />} />
+        <Card label="Tracked request cost" value={money.format(data.usage.recordedCostUsd + data.usage.estimatedCostUsd)} note={`${data.usage.jobsWithCost} reported, ${data.usage.jobsWithEstimatedCost} estimated. Not total account spend.`} icon={<CircleDollarSign />} />
         <Card label="Projects" value={data.media.workspaces} note={`${data.media.scenes} scenes · ${data.media.plannedShots} planned shots`} icon={<Database />} />
       </section>
       <div className="admin-two"><Distribution title="Job status" data={data.generation.jobs} /><Distribution title="Request target" data={data.generation.targets} /></div>
@@ -86,7 +89,8 @@ export function AdminDashboardScreen({ initial }: { initial: AdminOverview }) {
       <section className="admin-card-grid compact"><Card label="Face evidence average" value={score(data.evaluation.faceSimilarity.average)} note={`${data.evaluation.faceSimilarity.count} compatible normalized scores; not accuracy`} icon={<Users />} /><Card label="Wardrobe evidence average" value={score(data.evaluation.wardrobeEvidenceScore.average)} note={`${data.evaluation.wardrobeEvidenceScore.count} recorded scores; semantics may vary`} icon={<ShieldCheck />} /><Card label="Evaluation coverage" value={percent(data.evaluation.coverage)} note={`${data.evaluation.evaluatedVideos} evaluated takes`} icon={<BarChart3 />} /><Card label="Evaluation P50" value={duration(data.evaluation.duration.p50Ms)} note={`P95 ${duration(data.evaluation.duration.p95Ms)}`} icon={<Clock3 />} /></section>
       <div className="admin-two"><Distribution title="Face identity verdicts" data={data.evaluation.face} note="Identity and wardrobe are evaluated independently." /><Distribution title="Shot-specific wardrobe verdicts" data={data.evaluation.wardrobe} note="Unavailable or insufficient evidence is not a mismatch." /></div>
       <div className="admin-two"><Distribution title="Evaluation records" data={data.evaluation.evaluations} /><Distribution title="Model versions" data={data.evaluation.modelVersions} /></div>
-      <Notice>Similarity is a model score under the recorded policy, not model accuracy. Character consistency claims should cite coverage, match/mismatch/uncertain distributions, policy/model versions and calibrated validation evidence together.</Notice>
+      <section className="admin-panel"><h3>Where these results come from</h3><p>In Production, select a finished shot video and choose Evaluate in its review section. The evaluator samples the saved video and compares character evidence with the approved references and that shot’s expected wardrobe. Results are saved with the story, then counted here when you refresh.</p><p className="admin-muted">Face scores require a configured identity model. Wardrobe verdicts require the optional vision evaluator; it does not produce a numeric wardrobe score. No configured evaluator means unavailable evidence, not a failed character. Counts include evaluation history. Coverage counts distinct takes with completed evaluation records, even if an evaluator was unavailable. It is not a pass rate or model accuracy.</p></section>
+      <Notice>Similarity is a model score under the recorded policy, not model accuracy. Use coverage, verdict counts, model versions and calibrated validation results together when presenting character consistency.</Notice>
     </> : null}
 
     {view === "failures" ? <>
@@ -95,9 +99,10 @@ export function AdminDashboardScreen({ initial }: { initial: AdminOverview }) {
     </> : null}
 
     {view === "usage" ? <>
-      <section className="admin-card-grid compact"><Card label="Recorded cost" value={money.format(data.usage.recordedCostUsd)} note={`${data.usage.jobsWithCost} requests`} icon={<CircleDollarSign />} /><Card label="Recorded credits" value={number.format(data.usage.recordedCredits)} note={`${data.usage.jobsWithCredits} requests`} icon={<CircleDollarSign />} /><Card label="Recorded tokens" value={number.format(data.usage.totalTokens)} note={`${data.usage.jobsWithTokens} requests`} icon={<BarChart3 />} /><Card label="Unreported cost" value={data.usage.unreportedCostJobs} note="No stored provider cost field" icon={<AlertTriangle />} /></section>
+      <section className="admin-card-grid compact"><Card label="Reported cost" value={money.format(data.usage.recordedCostUsd)} note={`${data.usage.jobsWithCost} requests with provider charges`} icon={<CircleDollarSign />} /><Card label="Estimated video cost" value={money.format(data.usage.estimatedCostUsd)} note={`${data.usage.jobsWithEstimatedCost} requests with measured execution time`} icon={<Clock3 />} /><Card label="Recorded tokens" value={number.format(data.usage.totalTokens)} note={`${data.usage.jobsWithTokens} requests. GPU video cost is time-based.`} icon={<BarChart3 />} /><Card label="Cost unavailable" value={data.usage.unreportedCostJobs} note="No charge or usable execution measurement" icon={<AlertTriangle />} /></section>
+      <section className="admin-panel"><h3>How video cost is estimated</h3><p>{data.usage.costEstimateNote}</p><p className="admin-muted">Startup and idle included for {data.usage.jobsWithLifecycleCost} estimated requests. Other costs allocated for {data.usage.jobsWithOtherCost}. Requests without these records have only a partial cost estimate.</p><p className="admin-muted">Provider usage checks: {data.usage.timingLookups.recovered} recovered, {data.usage.timingLookups.unavailable} unavailable, {data.usage.timingLookups.remaining} beyond the 20-request lookup limit. Checks do not generate videos.</p><a href="https://modal.com/pricing" target="_blank" rel="noreferrer">Modal pricing</a><p className="admin-muted">Recorded credits used: {number.format(data.usage.recordedCredits)} from {data.usage.jobsWithCredits} requests.</p></section>
       <section className="admin-panel admin-balance"><p className="admin-kicker">Provider balance</p><h3>Unavailable from the current provider contracts</h3><p>{data.usage.balanceReason}</p><dl><div><dt>Input tokens</dt><dd>{number.format(data.usage.inputTokens)}</dd></div><div><dt>Output tokens</dt><dd>{number.format(data.usage.outputTokens)}</dd></div><div><dt>Total tokens</dt><dd>{number.format(data.usage.totalTokens)}</dd></div></dl></section>
-      <Notice>Zero means zero recorded usage, not zero billable usage. Provider balance and per-request charges require those providers to return billing metadata or a separately authorized billing API integration.</Notice>
+      <Notice>Reported charges take precedence over estimates and are never counted twice. Missing timing stays unavailable, not free. Failed generation can also incur compute cost. Remaining credits and final charges require billing data from Modal.</Notice>
       <RequestTable rows={requests} query={query} setQuery={setQuery} title="Per-request usage" />
     </> : null}
 
@@ -106,6 +111,37 @@ export function AdminDashboardScreen({ initial }: { initial: AdminOverview }) {
 }
 
 function RequestTable({ rows, query, setQuery, title = "Request detail" }: { rows: AdminOverview["requests"]; query: string; setQuery: (value: string) => void; title?: string }) {
-  return <section className="admin-panel admin-table-panel"><header><div><p className="admin-kicker">Durable queue</p><h3>{title}</h3></div><label><span className="sr-only">Filter requests</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Filter workspace, status, provider…" /></label></header><div className="admin-table-wrap"><table><thead><tr><th>Request</th><th>Status</th><th>Provider</th><th>Latency</th><th>Usage</th><th>Created</th></tr></thead><tbody>{rows.slice(0, 200).map(item => <tr key={item.id}><td><strong>{item.workspaceTitle}</strong><small>{item.target} · {item.kind} · {item.id.slice(0, 8)}</small>{item.error ? <em title={item.error}>{item.error}</em> : null}</td><td><span className={`admin-status is-${item.status}`}>{item.status}</span><small>{item.phase} · attempt {item.attempts}</small></td><td>{item.provider ?? "Unreported"}</td><td>{duration(item.latencyMs)}{item.executionSeconds !== null ? <small>{item.executionSeconds.toFixed(1)} s provider execution</small> : null}</td><td><span>{item.costUsd === null ? "Cost unreported" : money.format(item.costUsd)}</span><small>{item.totalTokens === null ? "Tokens unreported" : `${number.format(item.totalTokens)} tokens`}</small></td><td>{when(item.createdAt)}</td></tr>)}{!rows.length ? <tr><td colSpan={6} className="admin-empty">No matching requests.</td></tr> : null}</tbody></table></div>{rows.length > 200 ? <p className="admin-muted">Showing the newest 200 matching rows. Headline metrics use all {rows.length} loaded rows.</p> : null}</section>;
+  return <section className="admin-panel admin-table-panel">
+    <header><div><p className="admin-kicker">Durable queue</p><h3>{title}</h3></div><label><span className="sr-only">Filter requests</span><input value={query} onChange={event => setQuery(event.target.value)} placeholder="Filter workspace, status, provider…" /></label></header>
+    <div className="admin-table-wrap"><table>
+      <thead><tr><th>Request</th><th>Status</th><th>Provider</th><th>Latency</th><th>Usage</th><th>Created</th></tr></thead>
+      <tbody>{rows.slice(0, 200).map(item => <tr key={item.id}>
+        <td><strong>{item.workspaceTitle}</strong><small>{item.target} · {item.kind} · {item.id.slice(0, 8)}</small>{item.error ? <em title={item.error}>{item.error}</em> : null}</td>
+        <td><span className={`admin-status is-${item.status}`}>{item.status}</span><small>{item.phase} · attempt {item.attempts}</small></td>
+        <td>{item.provider ?? "Unreported"}</td>
+        <td>{duration(item.latencyMs)}{item.executionSeconds !== null ? <small>{item.executionSeconds.toFixed(1)} s provider execution</small> : null}</td>
+        <td><RequestCost item={item} /><small>{item.totalTokens === null ? "Tokens unreported" : `${number.format(item.totalTokens)} tokens`}</small></td>
+        <td>{when(item.createdAt)}</td>
+      </tr>)}{!rows.length ? <tr><td colSpan={6} className="admin-empty">No matching requests.</td></tr> : null}</tbody>
+    </table></div>
+    {rows.length > 200 ? <p className="admin-muted">Showing the newest 200 matching rows. Headline metrics use all {rows.length} loaded rows.</p> : null}
+  </section>;
+}
+
+function RequestCost({ item }: { item: AdminOverview["requests"][number] }) {
+  if (item.costUsd !== null) return <span>{money.format(item.costUsd)} reported</span>;
+  const estimate = item.costEstimate;
+  if (!estimate) return <span>Cost unavailable</span>;
+  const partial = estimate.startupSeconds === null || estimate.idleSeconds === null || estimate.otherUsd === null;
+  return <details><summary>{money.format(estimate.costUsd)} {partial ? "partial estimate" : "estimated"} ({(estimate.costUsd * 100).toFixed(2)} cents)</summary>
+    <small>Execution: {estimate.executionSeconds.toFixed(1)} s, {money.format(estimate.executionUsd)}</small>
+    <small>Startup: {estimate.startupSeconds === null ? "unavailable" : `${estimate.startupSeconds.toFixed(1)} s, ${money.format(estimate.startupUsd!)}`}</small>
+    <small>Idle: {estimate.idleSeconds === null ? "unavailable" : `${estimate.idleSeconds.toFixed(1)} s, ${money.format(estimate.idleUsd!)}`} {estimate.idleBasis === "configured-window" ? "(provisional tail)" : estimate.idleBasis === "observed" ? "(observed)" : ""}</small>
+    <small>{estimate.allocatedSeconds.toFixed(1)} allocated seconds × {rateMoney.format(estimate.usdPerSecond)} per second</small>
+    <small>Other charges: {estimate.otherUsd === null ? estimate.otherCostSource === "invalid-configuration" ? "invalid allocation setting" : "unavailable" : `${money.format(estimate.otherUsd)} configured allocation`}</small>
+    <small>{estimate.gpu}, {estimate.cpuCores} CPU cores, {estimate.memoryGib} GiB RAM</small>
+    <small>GPU {money.format(estimate.gpuUsd)}, CPU {money.format(estimate.cpuUsd)}, memory {money.format(estimate.memoryUsd)}</small>
+    <small>{estimate.resourceSource === "provider" ? "Provider-reported allocation" : "Assumed deployment defaults"}. {estimate.rateVersion}</small>
+  </details>;
 }
 

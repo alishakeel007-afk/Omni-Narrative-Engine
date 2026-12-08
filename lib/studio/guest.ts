@@ -1,6 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { createStudio, loadStudio, saveStudio, StudioError } from "./store";
+import { accountControlsEnabled, assertProjectAllowance } from "@/lib/admin/account-policy";
 import { directorReply } from "./ai";
 import type { FilmAssist, FilmLanguage, StudioState, StudioTab } from "@/types/studio";
 import { generationBlockedReason } from "@/lib/film/language";
@@ -184,7 +185,7 @@ export async function claimGuest(
       "Wait for your director's reply before continuing.",
       409,
     );
-  const changed = await prisma.filmWorkspace.updateMany({
+  const transfer = (db: Pick<typeof prisma, "filmWorkspace">) => db.filmWorkspace.updateMany({
     where: {
       id,
       userId: loaded.project.userId,
@@ -201,6 +202,9 @@ export async function claimGuest(
       ),
     },
   });
+  const changed = accountControlsEnabled()
+    ? await prisma.$transaction(async tx => { await assertProjectAllowance(tx, userId); return transfer(tx as typeof prisma); }, { timeout: 30000, maxWait: 10000 })
+    : await transfer(prisma);
   if (!changed.count)
     throw new StudioError("This conversation changed. Please try again.", 409);
   return { id, state: (await loadStudio(userId, id)).state };

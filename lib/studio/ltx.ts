@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { modalExecutionUsage } from "./modal-usage";
 import { getEnvValue } from "@/lib/env";
 import { clipFrames, clipLengthProblem, framesToSeconds } from "@/lib/film/duration";
 import { StudioError } from "./store";
@@ -10,7 +11,7 @@ import { resolveVideoGeneration, sameVideoGeneration, type VideoGenerationRoute 
 export function nativeVideoEnabled() {
   return getEnvValue(["STUDIO_VIDEO_BACKEND"]) === "modal-ltx";
 }
-export async function ltxRequest(path: string, body?: object, route?: VideoGenerationRoute, method?: "DELETE") {
+export async function ltxRequest(path: string, body?: object, route?: VideoGenerationRoute, method?: "DELETE", signal?: AbortSignal) {
   if (route && !/^[a-z][a-z0-9-]{0,63}$/.test(route.endpointKey)) throw new StudioError("Invalid registered video endpoint.");
   const prefix = route?.workflow === "dev-character" ? `STUDIO_LTX_TRAINED_${route.endpointKey.replace(/-/g, "_").toUpperCase()}` : "STUDIO_LTX_DISTILLED";
   const endpoint = route ? getEnvValue(route.workflow === "distilled" ? [`${prefix}_URL`, "STUDIO_LTX_URL"] : [`${prefix}_URL`]) : getEnvValue(["STUDIO_LTX_URL"]);
@@ -38,7 +39,7 @@ export async function ltxRequest(path: string, body?: object, route?: VideoGener
     ...(body ? { body: JSON.stringify(body) } : {}),
     redirect: "error",
     cache: "no-store",
-    signal: AbortSignal.timeout(45000),
+    signal: signal ?? AbortSignal.timeout(45000),
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
@@ -59,6 +60,7 @@ export async function assertLtxGenerationHealth(route: VideoGenerationRoute, fra
   if (health.frame_rate !== 24 || health.frame_step !== 8 || !Number.isInteger(health.max_video_frames) || health.max_video_frames < frames) throw new StudioError("This generation method does not confirm support for the requested frame count at 24 FPS. No generation was submitted.", 503);
   if (route.workflow === "dev-character") {
     const character = route.characters[0];
+    if (/^[a-f0-9]{64}$/.test(character?.artifactVersion ?? "") && (health.active_character_lora !== true || health.character_lora_cached !== true || health.character_artifact_verified !== true || health.character_artifact_sha256 !== character.artifactVersion)) throw new StudioError("The trained character endpoint did not verify the registered weight checksum. No generation was submitted.", 503);
     if (health.transformer !== "dev" || health.refinement !== route.refinement || health.trained_character_id !== character?.libraryId || health.character_artifact_id !== character?.artifactId || health.character_artifact_version !== character?.artifactVersion) throw new StudioError("The trained-character deployment does not match the registered character and refinement configuration. No generation was submitted.", 503);
   } else if (health.transformer !== "distilled" || health.active_character_lora !== false) throw new StudioError("The standard video endpoint must confirm Distilled generation without an active trained-character LoRA. No generation was submitted.", 503);
 }
@@ -256,7 +258,10 @@ export async function pollLtxVideo(
   ).json();
   if (!["queued", "rendering", "complete", "error"].includes(detail.status))
     throw new StudioError("Invalid video job status.", 502);
-  take.status = detail.status;
+  // A finished render still needs archival. Keep recovery pollable if archival fails.
+  take.status = detail.status === "complete" && !take.stored ? "rendering" : detail.status;
+  const usage = modalExecutionUsage(detail);
+  if (usage) take.usage = usage;
   if (detail.status === "error") {
     take.error = detail.error || "Video generation failed.";
     return;
@@ -272,6 +277,7 @@ export async function pollLtxVideo(
     );
     take.url = saved.publicUrl;
     take.stored = true;
+    take.status = "complete";
     take.nativeAudio = true;
     take.duration = saved.measuredDuration ?? (Number.isFinite(detail.duration) && detail.duration > 0 ? detail.duration : undefined);
     take.durationSource = saved.measuredDuration !== undefined ? "ffprobe" : "provider";

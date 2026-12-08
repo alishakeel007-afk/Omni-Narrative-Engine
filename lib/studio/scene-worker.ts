@@ -22,6 +22,7 @@ import { json, publishSceneTake, type JobSnapshot } from "./scene-jobs";
 import type { StudioTake } from "@/types/studio";
 import type { FilmSceneJob } from "@prisma/client";
 import { clipSeconds as resolveClipSeconds } from "@/lib/film/duration";
+import { assertAccountActive } from "@/lib/admin/account-policy";
 import { createWorkerPoller, singleFlight } from "./worker-polling";
 import { resolveVideoGeneration, sameVideoGeneration } from "@/lib/film/character-generation";
 import { createDatabaseRecovery } from "./database-recovery";
@@ -285,6 +286,7 @@ export async function runSceneJob(
       await update({ providerTake: json(generated), phase: "publish" });
     }
     if (job.phase === "prepare") {
+      await assertAccountActive(job.userId);
       const current = await loadStudio(job.userId, job.workspaceId);
       const currentScene = current.state.scenes.find(
         (scene) => scene.id === job.sceneId,
@@ -481,7 +483,11 @@ export async function runSceneJob(
     while (take.status !== "complete") {
       await owns();
       if (take.provider === "qwen") await pollQwenImage(job.workspaceId, take);
-      else if (take.provider === "modal-ltx") await pollLtxVideo(job.workspaceId, job.sceneId, take);
+      else if (take.provider === "modal-ltx") {
+        // Preserve measured compute even if archiving a finished video fails.
+        try { await pollLtxVideo(job.workspaceId, job.sceneId, take); }
+        catch (error) { await update({ providerTake: json(take) }); throw error; }
+      }
       else {
         const detail = await magicHour(
           `/${take.kind === "image" ? "image" : "video"}-projects/${encodeURIComponent(take.providerId)}`,

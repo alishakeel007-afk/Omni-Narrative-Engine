@@ -5,6 +5,9 @@ import { markStaleClips } from "@/lib/film/edit";
 import type { CharacterReferenceImage } from "./character-crop";
 import { shotVideoCurrent } from "./shot-video-state";
 import { databaseErrorDetails } from "./database-error";
+import { accountControlsEnabled, assertProjectAllowance } from "@/lib/admin/account-policy";
+import { StudioError } from "./errors";
+export { StudioError } from "./errors";
 
 function refreshFreshness(state: StudioState) {
   for (const scene of state.scenes) {
@@ -20,14 +23,6 @@ function refreshFreshness(state: StudioState) {
   return state;
 }
 
-export class StudioError extends Error {
-  constructor(
-    message: string,
-    public status = 400,
-  ) {
-    super(message);
-  }
-}
 export async function loadStudio(userId: string, projectId: string) {
   const project = await prisma.filmWorkspace.findFirst({
     where: { id: projectId, userId },
@@ -81,13 +76,16 @@ export async function saveStudio(
   return next;
 }
 export async function createStudio(userId: string) {
-  const project = await prisma.filmWorkspace.create({
+  const create = (db: Pick<typeof prisma, "filmWorkspace">) => db.filmWorkspace.create({
     data: {
       userId,
       title: EMPTY_STUDIO.title,
       state: JSON.parse(JSON.stringify(EMPTY_STUDIO)),
     },
   });
+  const project = accountControlsEnabled() && !userId.startsWith("guest:")
+    ? await prisma.$transaction(async tx => { await assertProjectAllowance(tx, userId); return create(tx as typeof prisma); }, { timeout: 30000, maxWait: 10000 })
+    : await create(prisma);
   return { id: project.id, state: structuredClone(EMPTY_STUDIO) };
 }
 export async function referenceData(workspaceId: string, id: string, includeAnalysisCrop = false): Promise<CharacterReferenceImage> {

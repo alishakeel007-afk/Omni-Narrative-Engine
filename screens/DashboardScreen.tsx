@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { Route } from "next";
+import Link from "next/link";
 import { ArrowUpRight, BookOpen, Film, Loader2, Plus, Trash2 } from "lucide-react";
 import { ProtectedRoute } from "@/components/protected-route";
 import { clearProjectBrowserData, readStudioEntry, removeStudioEntry, linkStudioEntry } from "@/lib/studio/entry";
@@ -197,6 +198,8 @@ export default function DashboardScreen() {
             {creating ? "Creating story…" : "Create a story"}
           </button>
         </header>
+
+        <Link href={"/character-studio" as Route} className="my-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--line)] bg-white p-6"><span><strong className="block text-lg">Character Studio</strong><span className="mt-1 block text-sm text-[var(--muted)]">Choose Ali, Hashir or Nadeem, and bring a trained identity into your story.</span></span><span className="inline-flex items-center gap-2 text-sm font-semibold">Explore trained characters <ArrowUpRight size={18} aria-hidden /></span></Link>
 
         {error ? (
           <p
