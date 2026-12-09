@@ -46,6 +46,8 @@ assert.deepEqual([...shotsAffectedByRevision(dialogueScene,{title:scene.title,vi
   const prepare = loadTs('lib/studio/shot-request.ts',{'./store':store});
   let form;
   const cloud = loadTs('lib/studio/cloudflare.ts',{'./store':store,'@/lib/env':{getEnvValue:n=>({CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),CLOUDFLARE_API_TOKEN:'token'})[n[0]]||''},'@/lib/supabase-storage':{uploadToSupabaseStorage:async()=>({publicUrl:'https://storage.example/image.png'})},fetch:async(_url,init)=>{form=init.body;return new Response(JSON.stringify({result:{image:image.toString('base64')}}),{headers:{'content-type':'application/json'}})}});
+  await assert.rejects(()=>prepare.prepareFluxShot({userId:'owner',workspaceId:'w',sceneId:'s',shotId:shot.id}), /Confirm the visible cast/);
+  shot.castReview=false; // The user explicitly confirmed the inferred visible cast.
   let prepared = await prepare.prepareFluxShot({userId:'owner',workspaceId:'w',sceneId:'s',shotId:shot.id});
   assert.deepEqual(prepared.request.referenceIds,['r1']); await cloud.startCloudflareImage('w',prepared.request);
   assert.match(form.get('prompt'),/Inside the antique shop/); assert.match(form.get('prompt'),/image 0 = Victor/); assert.doesNotMatch(form.get('prompt'),/Adam features/);

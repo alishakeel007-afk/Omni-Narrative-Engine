@@ -13,7 +13,6 @@ const navLinks: { href: Route; label: string }[] = [
   { href: "/character-studio" as Route, label: "Character Studio" },
   { href: "/dashboard?new=1" as Route, label: "New story" },
   { href: "/guide" as Route, label: "How it works" },
-  { href: "/research" as Route, label: "Research Lab" },
 ];
 import { PublicBrand } from "@/components/public/public-shell";
 
@@ -161,7 +160,7 @@ export function Navbar() {
 
   // A film page belongs to the project list it was opened from.
   const isActive = (href: string) =>
-    (href.includes("?") ? false : pathname === href || (href === "/research" && pathname.startsWith("/research/")) || (href === "/dashboard" && (pathname.startsWith("/story/") || pathname.startsWith("/film/"))));
+    (href.includes("?") ? false : pathname === href || (href === "/dashboard" && (pathname.startsWith("/story/") || pathname.startsWith("/film/"))));
 
   return (
     <header className="sticky top-0 z-30 border-b border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-2xl shadow-card">

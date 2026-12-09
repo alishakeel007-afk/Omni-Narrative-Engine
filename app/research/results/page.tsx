@@ -1,9 +1,0 @@
-import { ArtifactDisplay, Pending, ResearchHero } from "@/components/research/research-ui";
-import { loadResearchData } from "@/lib/research/server";
-
-export const dynamic = "force-dynamic";
-export default async function ResearchResults() {
-  const data = await loadResearchData();
-  const artifacts = [["Story comparison", data.story], ["Independent human review", data.humanPublic], ["Character identity", data.identity]] as const;
-  return <><ResearchHero eyebrow="Experimental results" title="Evidence, provenance and open work">Synthetic rules, mock pipeline exercises and empirical studies answer different questions. Only curated and validated research artifacts are presented here.</ResearchHero><section className="research-section"><div className="research-status-grid"><div><strong>Rule benchmark</strong><span>{data.benchmark ? `Available · ${data.benchmark.total} synthetic cases` : `${data.benchmarkStatus} artifact`}</span></div><div><strong>Pipeline mock</strong><span>{data.mockPilotPresent ? "Available · mock only" : "Pending or invalid"}</span></div>{artifacts.map(([label, item]) => <div key={label}><strong>{label}</strong><span>{item.status === "available" ? item.artifact.evidenceType === "mock" ? "Mock only" : "Available · empirical artifact" : item.status}</span></div>)}</div><p className="research-note">Mock outputs are not live experiments. A source's stated protocol and limitations must be reviewed before comparing groups.</p></section>{artifacts.map(([label, item]) => <section key={label} className="research-section"><h2>{label}</h2>{item.status === "available" ? <ArtifactDisplay artifact={item.artifact}/> : <Pending title={`${label}: ${item.status}`}>No validated public artifact is available for this section. No values are substituted for missing evidence.</Pending>}</section>)}</>;
-}
