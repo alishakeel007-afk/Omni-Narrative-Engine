@@ -52,6 +52,7 @@
     "test:studio:state": "node tests/studio-state.cjs",
     "test:studio:workflow": "node tests/studio-workflow.cjs",
     "test:worker": ".\\.venv-modal\\Scripts\\python.exe tests/video-worker.py && .\\.venv-modal\\Scripts\\python.exe tests/modal-compute-lifecycle.py",
+    "test:character-training": "node tests/character-training-storage.cjs && node tests/character-training-prep.cjs",
     "test:training": ".venv-modal/Scripts/python.exe tests/training-config.py",
     "test:studio:entry:browser": "node tests/studio-guided-browser.cjs",
     "test:studio:story-quality:browser": "node tests/story-quality-browser.cjs",

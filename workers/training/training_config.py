@@ -65,10 +65,13 @@ class CharacterLoRASettings:
     gradient_accumulation_steps: int = 2
     dropout: float = 0.0
     include_ffn: bool = True
+    class_description: str = CLASS_DESCRIPTION
 
     def validated(self) -> "CharacterLoRASettings":
         validate_run_id(self.run_id)
         validate_trigger(self.trigger_word)
+        if not 3 <= len(self.class_description.strip()) <= 120:
+            raise ValueError("class_description must contain 3-120 characters")
         if self.width < 256 or self.height < 256 or self.width % 32 or self.height % 32:
             raise ValueError("width and height must be at least 256 and divisible by 32")
         if not 25 <= self.steps <= 5000:
@@ -162,37 +165,37 @@ def build_training_config(settings: CharacterLoRASettings) -> dict[str, Any]:
                 "samples": [
                     {
                         "prompt": (
-                            f"{settings.trigger_word}, {CLASS_DESCRIPTION}, front-facing close portrait, "
+                            f"{settings.trigger_word}, {settings.class_description}, front-facing close portrait, "
                             "neutral expression, soft daylight, plain dark shirt."
                         )
                     },
                     {
                         "prompt": (
-                            f"{settings.trigger_word}, {CLASS_DESCRIPTION}, three-quarter waist-up portrait, "
+                            f"{settings.trigger_word}, {settings.class_description}, three-quarter waist-up portrait, "
                             "natural expression, warm window light, blue shirt."
                         )
                     },
                     {
                         "prompt": (
-                            f"{settings.trigger_word}, {CLASS_DESCRIPTION}, profile close portrait, "
+                            f"{settings.trigger_word}, {settings.class_description}, profile close portrait, "
                             "looking into the distance, overcast daylight."
                         )
                     },
                     {
                         "prompt": (
-                            f"{settings.trigger_word}, {CLASS_DESCRIPTION}, front-facing full-body shot, "
+                            f"{settings.trigger_word}, {settings.class_description}, front-facing full-body shot, "
                             "standing naturally in a black jacket against a simple studio background."
                         )
                     },
                     {
                         "prompt": (
-                            f"{settings.trigger_word}, {CLASS_DESCRIPTION}, medium portrait wearing a green shirt "
+                            f"{settings.trigger_word}, {settings.class_description}, medium portrait wearing a green shirt "
                             "in a modern cafe, clothing and location not present in the training photographs."
                         )
                     },
                     {
                         "prompt": (
-                            f"{settings.trigger_word}, {CLASS_DESCRIPTION}, walking slowly and turning his head "
+                            f"{settings.trigger_word}, {settings.class_description}, walking slowly and turning their head "
                             "toward the camera on a rainy city street, cinematic medium-full shot."
                         )
                     },

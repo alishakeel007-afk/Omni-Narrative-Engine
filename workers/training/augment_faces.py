@@ -8,6 +8,8 @@ decision is written to ``augmentation-manifest.json`` for reproducibility.
 from __future__ import annotations
 
 import argparse
+import base64
+from io import BytesIO
 import json
 import math
 import re
@@ -16,7 +18,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Protocol
 
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageDraw, ImageOps, UnidentifiedImageError
 
 from dataset_tools import load_dataset_rows, validate_dataset
 
@@ -132,24 +134,49 @@ class OpenCVHaarFaceDetector:
         return retained[0] if retained else None
 
 
-def normalize_original_caption(caption: str, *, trigger_word: str = "nadeem") -> str:
+def normalize_original_caption(
+    caption: str,
+    *,
+    trigger_word: str = "nadeem",
+    class_description: str = "photo of a man",
+) -> str:
     """Remove the stable identity sentence so the trigger owns the identity."""
     trigger = trigger_word.strip().lower()
     if not re.fullmatch(r"[a-z][a-z0-9-]{2,31}", trigger):
         raise ValueError("trigger_word must be 3-32 lowercase letters, numbers or hyphens")
+    subject = class_description.strip().rstrip(" ,.")
+    if not 3 <= len(subject) <= 120:
+        raise ValueError("class_description must contain 3-120 characters")
     value = re.sub(rf"^{re.escape(trigger)},\s*", "", caption.strip(), flags=re.IGNORECASE)
     value = IDENTITY_PREFIX.sub("", value).strip(" ,.")
     if not value:
-        return "photo of a man"
-    if value.lower() == "photo of a man" or value.lower().startswith("photo of a man,"):
+        return subject
+    if value.lower() == subject.lower() or value.lower().startswith(f"{subject.lower()},"):
         return value[0].lower() + value[1:]
-    return f"photo of a man, {value[0].lower() + value[1:]}"
+    return f"{subject}, {value[0].lower() + value[1:]}"
 
 
-def face_crop_caption(caption: str) -> str:
+ZOOM_FRAMINGS: dict[str, tuple[float, str]] = {
+    "face-close": (2.4, "close face portrait of"),
+    "head-shoulders": (3.6, "head and shoulders portrait of"),
+    "upper-body": (5.5, "upper body portrait of"),
+}
+
+
+def face_crop_caption(
+    caption: str,
+    *,
+    class_description: str = "a man",
+    variant: str = "face-close",
+) -> str:
     """Describe only visible facial variables, not the source's full-body pose."""
     lowered = caption.lower()
-    details = ["close face portrait of a man"]
+    subject = class_description.strip()
+    if not 1 <= len(subject) <= 120:
+        raise ValueError("class_description must contain 1-120 characters")
+    if variant not in ZOOM_FRAMINGS:
+        raise ValueError("Unsupported crop variant")
+    details = [f"{ZOOM_FRAMINGS[variant][1]} {subject}"]
     if "side profile" in lowered or "profile" in lowered:
         details.append("profile view")
     elif "three-quarter" in lowered or "side-facing" in lowered:
@@ -225,6 +252,96 @@ def _expanded_square(
     return left, top, left + side, top + side
 
 
+def prepare_face_crop(
+    image_bytes: bytes,
+    *,
+    detector: FaceDetector | None = None,
+    crop_size: int = 768,
+    crop_scale: float = 2.4,
+    minimum_face_pixels: int = 96,
+    minimum_sharpness: float = 20.0,
+) -> dict:
+    """Create one quality-gated crop candidate while preserving the original."""
+    if not 32 <= len(image_bytes) <= 4 * 1024 * 1024:
+        raise ValueError("Image bytes must be between 32 bytes and 4 MiB")
+    if crop_size < 256 or crop_size % 32:
+        raise ValueError("crop_size must be at least 256 and divisible by 32")
+    if not 1.4 <= crop_scale <= 6.0:
+        raise ValueError("crop_scale must be between 1.4 and 6.0")
+    try:
+        with Image.open(BytesIO(image_bytes)) as opened:
+            opened.verify()
+        with Image.open(BytesIO(image_bytes)) as opened:
+            image = ImageOps.exif_transpose(opened).convert("RGB")
+    except (OSError, UnidentifiedImageError) as error:
+        raise ValueError("Image bytes are not a supported readable still image") from error
+    if image.width < 256 or image.height < 256 or image.width * image.height > 40_000_000:
+        raise ValueError("Image dimensions are outside the supported range")
+    face_detector = detector or OpenCVHaarFaceDetector()
+    detection = face_detector.detect(image)
+    if detection is None:
+        return {"status": "no_face", "reason": "No face was detected; the original image is unchanged."}
+    if min(detection.width, detection.height) < minimum_face_pixels:
+        return {"status": "quality_gate_failed", "reason": "The detected face is too small for a useful crop."}
+    sharpness = _face_sharpness(image, detection)
+    if sharpness < minimum_sharpness:
+        return {"status": "quality_gate_failed", "reason": "The detected face is too soft for a useful crop."}
+    crop_box = _expanded_square(image, detection, crop_scale=crop_scale)
+    crop = image.crop(crop_box).resize((crop_size, crop_size), Image.Resampling.LANCZOS)
+    output = BytesIO()
+    crop.save(output, format="JPEG", quality=95, subsampling=0)
+    return {
+        "status": "ready_for_review",
+        "image_base64": base64.b64encode(output.getvalue()).decode("ascii"),
+        "width": crop_size,
+        "height": crop_size,
+        "crop_box": list(crop_box),
+        "detector": detection.detector,
+        "sharpness": round(sharpness, 2),
+    }
+
+
+def prepare_zoom_crops(
+    image_bytes: bytes,
+    *,
+    detector: FaceDetector | None = None,
+    crop_size: int = 768,
+    minimum_face_pixels: int = 96,
+    minimum_sharpness: float = 20.0,
+) -> dict:
+    """Create quality-gated crops at several zoom levels; originals stay intact.
+
+    A face that fails the detector or quality gate yields the single-crop failure
+    result. Wider framings that would duplicate an earlier crop (the source is
+    already tightly framed) are skipped rather than stored twice.
+    """
+    crops: list[dict] = []
+    seen_boxes: set[tuple[int, ...]] = set()
+    for variant, (scale, _label) in ZOOM_FRAMINGS.items():
+        result = prepare_face_crop(
+            image_bytes,
+            detector=detector,
+            crop_size=crop_size,
+            crop_scale=scale,
+            minimum_face_pixels=minimum_face_pixels,
+            minimum_sharpness=minimum_sharpness,
+        )
+        if result["status"] != "ready_for_review":
+            return result
+        box = tuple(result["crop_box"])
+        if box in seen_boxes:
+            continue
+        seen_boxes.add(box)
+        crops.append({
+            "variant": variant,
+            "image_base64": result["image_base64"],
+            "width": result["width"],
+            "height": result["height"],
+            "crop_box": result["crop_box"],
+        })
+    return {"status": "ready_for_review", "crops": crops}
+
+
 def write_contact_sheet(
     images_dir: str | Path,
     output_path: str | Path,
@@ -272,6 +389,7 @@ def augment_dataset(
     minimum_detection_rate: float = 0.70,
     exclude_sources: set[str] | None = None,
     trigger_word: str = "nadeem",
+    class_description: str = "photo of a person",
     manual_face_boxes: dict[str, tuple[int, int, int, int]] | None = None,
 ) -> dict:
     """Copy every original and add at most one verified face crop per image."""
@@ -309,7 +427,11 @@ def augment_dataset(
         stem = f"{index:03d}_{_safe_stem(relative)}"
         original_relative = Path("originals") / f"{stem}{input_path.suffix.lower()}"
         shutil.copy2(input_path, output / original_relative)
-        original_caption = normalize_original_caption(row["caption"], trigger_word=trigger_word)
+        original_caption = normalize_original_caption(
+            row["caption"],
+            trigger_word=trigger_word,
+            class_description=class_description,
+        )
         rows.append({"video": original_relative.as_posix(), "caption": original_caption})
 
         record: dict = {
@@ -360,7 +482,10 @@ def augment_dataset(
             crop = image.crop(crop_box).resize((crop_size, crop_size), Image.Resampling.LANCZOS)
             crop_relative = Path("faces") / f"{stem}_face.jpg"
             crop.save(output / crop_relative, format="JPEG", quality=95, subsampling=0)
-            crop_caption = face_crop_caption(row["caption"])
+            crop_caption = face_crop_caption(
+                row["caption"],
+                class_description=class_description.removeprefix("photo of ").strip(),
+            )
             rows.append({"video": crop_relative.as_posix(), "caption": crop_caption})
             accepted += 1
             record.update({
@@ -391,6 +516,7 @@ def augment_dataset(
         "minimum_face_pixels": minimum_face_pixels,
         "minimum_sharpness": minimum_sharpness,
         "trigger_word": trigger_word,
+        "class_description": class_description,
         "contact_sheet": contact_sheet.relative_to(output).as_posix(),
         "dataset_count": result["count"],
         "dataset_sha256": result["dataset_sha256"],
@@ -425,6 +551,11 @@ def main() -> None:
         "--trigger-word",
         default="nadeem",
         help="Character trigger to remove from source captions before the trainer prepends it",
+    )
+    parser.add_argument(
+        "--class-description",
+        default="photo of a person",
+        help="Generic subject class prepended to the image captions",
     )
     parser.add_argument(
         "--exclude-source",
@@ -466,6 +597,7 @@ def main() -> None:
         minimum_detection_rate=args.minimum_detection_rate,
         exclude_sources=set(args.exclude_source),
         trigger_word=args.trigger_word,
+        class_description=args.class_description,
         manual_face_boxes=manual_face_boxes,
     )
     summary = {key: value for key, value in result.items() if key != "records"}

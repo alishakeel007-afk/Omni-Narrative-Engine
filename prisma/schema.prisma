@@ -22,6 +22,7 @@ model FilmWorkspace {
   sceneThreads FilmSceneThread[]
   sceneJobs FilmSceneJob[]
   sceneRevisions FilmSceneRevision[]
+  characterTrainingJobs FilmCharacterTrainingJob[]
 
   @@index([userId, updatedAt])
 }
@@ -98,6 +99,71 @@ model FilmReference {
   workspace   FilmWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
 
   @@index([workspaceId])
+}
+
+model FilmCharacterTrainingJob {
+  id String @id @default(uuid())
+  userId String
+  workspaceId String
+  characterId String
+  requestId String
+  runId String @unique
+  triggerToken String @unique
+  trainer String
+  status String @default("draft")
+  phase String @default("upload")
+  progress Int @default(0)
+  currentStep Int?
+  totalSteps Int?
+  etaSeconds Int?
+  costEstimate Json?
+  error String?
+  result Json?
+  prepStatus String @default("idle")
+  prepPhase String @default("idle")
+  prepProgress Int @default(0)
+  prepError String?
+  prepMaxViews Int @default(0)
+  prepLeaseUntil DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  workspace FilmWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
+  images FilmCharacterTrainingImage[]
+
+  @@unique([workspaceId, requestId])
+  @@index([userId, workspaceId, characterId, createdAt])
+  @@index([userId, status, updatedAt])
+}
+
+model FilmCharacterTrainingImage {
+  id String @id @default(uuid())
+  jobId String
+  sourceImageId String?
+  requestId String? @unique
+  ordinal Int
+  objectPath String @unique
+  kind String @default("uploaded")
+  variant String?
+  imageStatus String @default("complete")
+  imageError String?
+  angle String?
+  caption String?
+  captionStatus String @default("ready")
+  captionError String?
+  preprocessStatus String @default("not_requested")
+  preprocessError String?
+  reviewStatus String @default("accepted")
+  width Int
+  height Int
+  sha256 String
+  createdAt DateTime @default(now())
+  job FilmCharacterTrainingJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  sourceImage FilmCharacterTrainingImage? @relation("TrainingImageVariants", fields: [sourceImageId], references: [id], onDelete: Cascade)
+  variants FilmCharacterTrainingImage[] @relation("TrainingImageVariants")
+
+  @@unique([jobId, ordinal])
+  @@index([jobId, reviewStatus, ordinal])
+  @@index([sourceImageId])
 }
 
 // Administrative policies retain ownership history after an Auth account is removed.
