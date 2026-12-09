@@ -13,7 +13,13 @@ import shutil
 import sys
 import time
 import uuid
+import base64
+import binascii
+import hmac
+import urllib.request
 from pathlib import Path
+from typing import Callable
+from urllib.parse import urlparse
 
 import modal
 
@@ -21,6 +27,7 @@ FOLDER = Path(__file__).resolve().parent
 if str(FOLDER) not in sys.path:
     sys.path.insert(0, str(FOLDER))
 
+from augment_faces import face_crop_caption, prepare_zoom_crops
 from dataset_tools import validate_dataset
 from training_config import (
     DEV_TRANSFORMER,
@@ -49,6 +56,7 @@ TRAINER_PYTHON = "/opt/LTX-2/.venv/bin/python"
 
 app = modal.App(APP_NAME)
 hf_secret = modal.Secret.from_name(os.getenv("LTX_HF_SECRET", "my-huggingface-secret"))
+training_api_secret = modal.Secret.from_name(os.getenv("CHARACTER_TRAINING_API_SECRET", "omni-character-training-api"))
 
 # The inference app already owns this v1 volume. Reuse it so the large packed
 # Gemma encoder is not downloaded twice. A new v2 volume stores datasets/runs.
@@ -58,10 +66,13 @@ runs = modal.Volume.from_name(RUNS_VOLUME, create_if_missing=True, version=2)
 control_image = (
     modal.Image.debian_slim(python_version="3.12")
     .pip_install(
+        "fastapi==0.115.12",
         "huggingface-hub==1.7.1",
+        "opencv-python-headless==4.12.0.88",
         "Pillow==11.3.0",
         "PyYAML==6.0.3",
     )
+    .add_local_file(str(FOLDER / "augment_faces.py"), "/root/augment_faces.py", copy=True)
     .add_local_file(str(FOLDER / "training_config.py"), "/root/training_config.py", copy=True)
     .add_local_file(str(FOLDER / "dataset_tools.py"), "/root/dataset_tools.py", copy=True)
 )
@@ -114,7 +125,13 @@ def _status(run_id: str, state: str, **extra: object) -> dict:
     return value
 
 
-def _run_logged(command: list[str], *, cwd: str, log_path: Path) -> None:
+def _run_logged(
+    command: list[str],
+    *,
+    cwd: str,
+    log_path: Path,
+    progress_callback: Callable[[int, int], None] | None = None,
+) -> None:
     import subprocess
 
     log_path.parent.mkdir(parents=True, exist_ok=True)
@@ -133,6 +150,16 @@ def _run_logged(command: list[str], *, cwd: str, log_path: Path) -> None:
         for line in process.stdout:
             print(line, end="", flush=True)
             log.write(line)
+            if progress_callback:
+                match = re.search(
+                    r"\bstep(?:s)?\s*[=:]\s*(\d+)(?:\s*/\s*(\d+))?|\|\s*(\d+)\s*/\s*(\d+)\s*\[",
+                    line,
+                    re.IGNORECASE,
+                )
+                if match:
+                    current = int(match.group(1) or match.group(3))
+                    total = int(match.group(2) or match.group(4) or 0)
+                    progress_callback(current, total)
         return_code = process.wait()
     if return_code:
         raise RuntimeError(f"Command exited with status {return_code}: {' '.join(command)}")
@@ -144,6 +171,8 @@ def _publish_adapter(run_root: Path, adapter: Path, *, checkpoint_step: int | No
     if not manifest_path.is_file():
         raise RuntimeError("run-manifest.json is missing; cannot publish the character adapter")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    if manifest.get("private") is True:
+        raise RuntimeError("Private user adapters cannot be published to the shared character catalog")
     trigger_word = validate_trigger(manifest["settings"]["trigger_word"])
     if not adapter.is_file():
         raise RuntimeError(f"Adapter does not exist: {adapter}")
@@ -165,6 +194,201 @@ def _publish_adapter(run_root: Path, adapter: Path, *, checkpoint_step: int | No
     }
     _atomic_json(published_root / "metadata.json", metadata)
     return metadata
+
+
+def _publish_private_adapter(
+    run_root: Path,
+    adapter: Path,
+    *,
+    owner_hash: str,
+    trigger_word: str,
+    checkpoint_step: int,
+) -> dict:
+    if not re.fullmatch(r"[a-f0-9]{32,64}", owner_hash):
+        raise ValueError("Invalid owner hash for private adapter output")
+    validate_trigger(trigger_word)
+    if not adapter.is_file():
+        raise RuntimeError(f"Adapter does not exist: {adapter}")
+    private_root = Path("/runs/private") / owner_hash / run_root.name
+    private_root.mkdir(parents=True, exist_ok=True)
+    destination = private_root / "weights.safetensors"
+    temporary = private_root / "weights.safetensors.tmp"
+    shutil.copy2(adapter, temporary)
+    temporary.replace(destination)
+    metadata = {
+        "owner_hash": owner_hash,
+        "run_id": run_root.name,
+        "trigger_word": trigger_word,
+        "checkpoint_step": checkpoint_step,
+        "model_revision": MODEL_REVISION,
+        "trainer_commit": TRAINER_COMMIT,
+        "created_at": time.time(),
+    }
+    _atomic_json(private_root / "metadata.json", metadata)
+    return {"private_adapter_path": str(destination), **metadata}
+
+
+@app.function(image=control_image, timeout=300)
+def preprocess_training_image(image_base64: str, caption: str) -> dict:
+    if not isinstance(image_base64, str) or len(image_base64) > 5_600_000:
+        raise ValueError("The encoded source image exceeds the supported size")
+    if not isinstance(caption, str) or not 8 <= len(caption.strip()) <= 1200:
+        raise ValueError("The training caption must contain 8-1200 characters")
+    try:
+        image_bytes = base64.b64decode(image_base64, validate=True)
+    except (ValueError, binascii.Error) as error:
+        raise ValueError("The encoded source image is invalid") from error
+    result = prepare_zoom_crops(image_bytes)
+    if result["status"] == "ready_for_review":
+        for crop in result["crops"]:
+            crop["caption"] = face_crop_caption(
+                caption, class_description="a person", variant=crop["variant"]
+            )
+    return result
+
+
+def _private_training_input(payload: dict) -> tuple[str, str, str, str, list[dict]]:
+    run_id = validate_run_id(str(payload.get("runId", "")))
+    owner_hash = str(payload.get("ownerHash", ""))
+    if not re.fullmatch(r"[a-f0-9]{32,64}", owner_hash):
+        raise ValueError("ownerHash is invalid")
+    trigger_word = validate_trigger(str(payload.get("triggerWord", "")))
+    storage_origin = str(payload.get("storageOrigin", ""))
+    parsed_origin = urlparse(storage_origin)
+    if parsed_origin.scheme != "https" or not parsed_origin.hostname or parsed_origin.username or parsed_origin.password or parsed_origin.path not in ("", "/") or parsed_origin.query or parsed_origin.fragment:
+        raise ValueError("storageOrigin must be an HTTPS origin")
+    images = payload.get("images")
+    if not isinstance(images, list) or not 6 <= len(images) <= 100:
+        raise ValueError("The private training run must contain 6-100 reviewed images")
+    prepared: list[dict] = []
+    for image in images:
+        if not isinstance(image, dict):
+            raise ValueError("Each training image must be an object")
+        caption = image.get("caption")
+        image_url = image.get("signedUrl")
+        if not isinstance(caption, str) or not 8 <= len(caption.strip()) <= 1200:
+            raise ValueError("Each training image needs a valid generated caption")
+        parsed_url = urlparse(image_url if isinstance(image_url, str) else "")
+        if parsed_url.scheme != "https" or parsed_url.netloc != parsed_origin.netloc or parsed_url.username or parsed_url.password:
+            raise ValueError("A training image URL is outside the configured private storage origin")
+        prepared.append({"signed_url": image_url, "caption": caption.strip()})
+    return run_id, owner_hash, trigger_word, storage_origin, prepared
+
+
+def _download_private_training_image(url: str, storage_origin: str) -> tuple[bytes, str]:
+    origin = urlparse(storage_origin)
+    request = urllib.request.Request(url, headers={"Accept": "image/*"})
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, message, headers, new_url):
+            return None
+    opener = urllib.request.build_opener(NoRedirect)
+    with opener.open(request, timeout=45) as response:
+        final = urlparse(response.geturl())
+        if final.scheme != "https" or final.netloc != origin.netloc:
+            raise ValueError("Private image storage redirected outside its configured origin")
+        declared = response.headers.get("Content-Length")
+        if declared and (not declared.isdigit() or int(declared) > 4 * 1024 * 1024):
+            raise ValueError("A source image exceeds the 4 MiB limit")
+        data = response.read(4 * 1024 * 1024 + 1)
+    if not 32 <= len(data) <= 4 * 1024 * 1024:
+        raise ValueError("A source image is empty or exceeds the 4 MiB limit")
+    from PIL import Image, ImageOps, UnidentifiedImageError
+    import io
+    try:
+        with Image.open(io.BytesIO(data)) as opened:
+            opened.verify()
+        with Image.open(io.BytesIO(data)) as opened:
+            image_format = (opened.format or "").upper()
+            image = ImageOps.exif_transpose(opened).convert("RGB")
+            width, height = image.size
+    except (OSError, UnidentifiedImageError) as error:
+        raise ValueError("A signed storage object is not a valid image") from error
+    if image_format not in {"JPEG", "PNG", "WEBP"} or min(width, height) < 256 or width * height > 40_000_000:
+        raise ValueError("A source image has an unsupported format or dimensions")
+    normalized = io.BytesIO()
+    image.save(normalized, format=image_format, quality=95)
+    return normalized.getvalue(), {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}[image_format]
+
+
+@app.function(
+    image=control_image,
+    volumes={"/runs": runs},
+    timeout=45 * 60,
+)
+def prepare_private_training(payload: dict) -> dict:
+    run_id, owner_hash, trigger_word, storage_origin, images = _private_training_input(payload)
+    runs.reload()
+    run_root = Path("/runs") / run_id
+    status_path = run_root / "status.json"
+    if status_path.is_file():
+        existing = json.loads(status_path.read_text(encoding="utf-8"))
+        if not hmac.compare_digest(str(existing.get("owner_hash", "")), owner_hash):
+            raise ValueError("The private run belongs to another owner")
+        return {
+            "run_id": run_id,
+            "status": existing.get("status", "queued"),
+            "progress": existing.get("progress", 0),
+        }
+
+    _status(run_id, "preparing", owner_hash=owner_hash, phase="staging", progress=1, total_steps=1000)
+    try:
+        dataset_root = run_root / "dataset"
+        image_root = dataset_root / "images"
+        image_root.mkdir(parents=True, exist_ok=True)
+        dataset_rows = []
+        from augment_faces import normalize_original_caption
+        for index, image in enumerate(images, start=1):
+            data, extension = _download_private_training_image(image["signed_url"], storage_origin)
+            filename = f"{index:03d}.{extension}"
+            (image_root / filename).write_bytes(data)
+            caption = normalize_original_caption(
+                image["caption"],
+                trigger_word=trigger_word,
+                class_description="photo of a person",
+            )
+            dataset_rows.append({"video": f"images/{filename}", "caption": caption})
+        (dataset_root / "dataset.json").write_text(json.dumps(dataset_rows, ensure_ascii=False, indent=2), encoding="utf-8")
+        dataset = validate_dataset(dataset_root)
+        settings = CharacterLoRASettings(
+            run_id=run_id,
+            trigger_word=trigger_word,
+            steps=1000,
+            rank=32,
+            class_description="photo of a person",
+        ).validated()
+        yaml_text = dump_training_config(settings)
+        manifest = json.loads(manifest_json(settings, yaml_text))
+        manifest.update({
+            "owner_hash": owner_hash,
+            "dataset_sha256": dataset["dataset_sha256"],
+            "dataset_count": dataset["count"],
+            "dataset_warnings": dataset["warnings"],
+            "suggested_bucket": dataset["suggested_bucket"],
+            "private": True,
+        })
+        (run_root / "resolved-config.yaml").write_text(yaml_text, encoding="utf-8")
+        (run_root / "run-manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        runs.commit()
+
+        _status(run_id, "preparing", owner_hash=owner_hash, phase="preflight", progress=4, total_steps=1000)
+        check = preflight.remote(run_id)
+        if not check.get("ready"):
+            raise RuntimeError("The pinned trainer preflight did not pass")
+        _status(run_id, "queued", owner_hash=owner_hash, phase="queued", progress=5, total_steps=1000)
+        train_character.spawn(run_id, False, owner_hash, trigger_word, False)
+        return {"run_id": run_id, "status": "starting", "progress": 5}
+    except Exception as error:
+        _status(
+            run_id,
+            "error",
+            owner_hash=owner_hash,
+            phase="failed",
+            progress=0,
+            total_steps=1000,
+            failed_at=time.time(),
+            error=f"{type(error).__name__}: {error}"[:500],
+        )
+        raise
 
 
 @app.function(
@@ -304,16 +528,33 @@ print("PREFLIGHT_JSON=" + json.dumps({
         "/runs": runs,
     },
 )
-def train_character(run_id: str, overwrite_preprocess: bool = False) -> dict:
+def train_character(
+    run_id: str,
+    overwrite_preprocess: bool = False,
+    owner_hash: str | None = None,
+    trigger_word: str | None = None,
+    publish_shared: bool = True,
+) -> dict:
     """Preprocess a staged image dataset and train one character adapter."""
     run_id = validate_run_id(run_id)
+    if owner_hash is not None and not re.fullmatch(r"[a-f0-9]{32,64}", owner_hash):
+        raise ValueError("Invalid owner hash")
+    if trigger_word is not None:
+        trigger_word = validate_trigger(trigger_word)
+    if owner_hash and publish_shared:
+        raise ValueError("Private character runs cannot publish to the shared character catalog")
+    if not owner_hash and not publish_shared:
+        raise ValueError("A private owner is required for private adapter output")
     models.reload()
     runs.reload()
     run_root = Path("/runs") / run_id
     config_path = run_root / "resolved-config.yaml"
     log_path = run_root / "logs" / "training.log"
     started = time.time()
-    _status(run_id, "starting", started_at=started)
+    manifest_path = run_root / "run-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8")) if manifest_path.is_file() else {}
+    total_steps = int(manifest.get("settings", {}).get("steps", 1000))
+    _status(run_id, "starting", started_at=started, owner_hash=owner_hash, phase="starting", progress=5, total_steps=total_steps)
     try:
         missing = [name for name in TRAINING_MODEL_FILES if not (Path("/models/ltx25") / name).is_file()]
         if missing:
@@ -321,18 +562,46 @@ def train_character(run_id: str, overwrite_preprocess: bool = False) -> dict:
         if not config_path.is_file():
             raise RuntimeError("resolved-config.yaml is missing; stage the run before training")
 
-        _status(run_id, "preprocessing", started_at=started)
+        _status(run_id, "preprocessing", started_at=started, owner_hash=owner_hash, phase="preprocessing", progress=10, total_steps=total_steps)
         preprocess = [TRAINER_PYTHON, "scripts/preprocess.py", str(config_path)]
         if overwrite_preprocess:
             preprocess.append("--overwrite")
         _run_logged(preprocess, cwd=TRAINER_ROOT, log_path=log_path)
         runs.commit()
 
-        _status(run_id, "training", started_at=started)
+        _status(run_id, "training", started_at=started, owner_hash=owner_hash, phase="training", progress=15, current_step=0, total_steps=total_steps)
+        last_persisted_step = 0
+        last_persisted_at = time.time()
+
+        def update_progress(current: int, total: int) -> None:
+            nonlocal last_persisted_step, last_persisted_at
+            bounded_total = max(1, total or total_steps)
+            bounded_current = min(max(0, current), bounded_total)
+            now = time.time()
+            if bounded_current < bounded_total and bounded_current - last_persisted_step < 10 and now - last_persisted_at < 5:
+                return
+            elapsed = max(0, time.time() - started)
+            eta = round(elapsed * (bounded_total - bounded_current) / bounded_current) if bounded_current else None
+            progress = min(95, 15 + round(80 * bounded_current / bounded_total))
+            _status(
+                run_id,
+                "training",
+                started_at=started,
+                owner_hash=owner_hash,
+                phase="training",
+                progress=progress,
+                current_step=bounded_current,
+                total_steps=bounded_total,
+                eta_seconds=eta,
+            )
+            last_persisted_step = bounded_current
+            last_persisted_at = now
+
         _run_logged(
             [TRAINER_PYTHON, "scripts/train.py", str(config_path)],
             cwd=TRAINER_ROOT,
             log_path=log_path,
+            progress_callback=update_progress if owner_hash else None,
         )
 
         checkpoints = sorted((run_root / "outputs" / "checkpoints").glob("step_*/weights.safetensors"))
@@ -343,16 +612,29 @@ def train_character(run_id: str, overwrite_preprocess: bool = False) -> dict:
             raise RuntimeError("Training exited successfully but no weights.safetensors was produced")
         final_adapter = checkpoints[-1]
         final_step = int(final_adapter.parent.name.removeprefix("step_"))
-        published = _publish_adapter(run_root, final_adapter, checkpoint_step=final_step)
+        published = _publish_private_adapter(
+            run_root,
+            final_adapter,
+            owner_hash=owner_hash,
+            trigger_word=trigger_word or manifest["settings"]["trigger_word"],
+            checkpoint_step=final_step,
+        ) if owner_hash else _publish_adapter(run_root, final_adapter, checkpoint_step=final_step)
         result = _status(
             run_id,
             "complete",
             started_at=started,
             completed_at=time.time(),
             duration_seconds=round(time.time() - started, 2),
-            adapter_path=str(final_adapter),
-            published_adapter_path=published["published_adapter_path"],
-            character_name=published["character_name"],
+            owner_hash=owner_hash,
+            phase="complete",
+            progress=100,
+            current_step=final_step,
+            total_steps=total_steps,
+            eta_seconds=0,
+            adapter_path=str(final_adapter) if not owner_hash else None,
+            published_adapter_path=published.get("published_adapter_path"),
+            private_adapter_path=published.get("private_adapter_path"),
+            character_name=published.get("character_name"),
             published_checkpoint_step=final_step,
             checkpoints=[str(path) for path in checkpoints],
         )
@@ -363,10 +645,39 @@ def train_character(run_id: str, overwrite_preprocess: bool = False) -> dict:
             "error",
             started_at=started,
             failed_at=time.time(),
+            owner_hash=owner_hash,
+            phase="failed",
+            progress=0,
             duration_seconds=round(time.time() - started, 2),
             error=f"{type(error).__name__}: {error}",
         )
         raise
+
+
+@app.function(image=control_image, volumes={"/runs": runs}, timeout=300)
+def delete_private_training_job(run_id: str, owner_hash: str) -> dict:
+    run_id = validate_run_id(run_id)
+    if not re.fullmatch(r"[a-f0-9]{32,64}", owner_hash):
+        raise ValueError("Invalid owner hash")
+    runs.reload()
+    run_root = Path("/runs") / run_id
+    status_path = run_root / "status.json"
+    private_root = Path("/runs/private") / owner_hash / run_id
+    if not status_path.is_file():
+        if private_root.is_dir():
+            shutil.rmtree(private_root)
+            runs.commit()
+        return {"deleted": True, "status": "not_found"}
+    status = json.loads(status_path.read_text(encoding="utf-8"))
+    if not hmac.compare_digest(str(status.get("owner_hash", "")), owner_hash):
+        raise ValueError("Private training job not found")
+    if status.get("status") in {"preparing", "queued", "starting", "preprocessing", "training"}:
+        raise ValueError("An active training job cannot be deleted")
+    shutil.rmtree(run_root)
+    if private_root.is_dir():
+        shutil.rmtree(private_root)
+    runs.commit()
+    return {"deleted": True, "status": "deleted"}
 
 
 @app.function(image=control_image, volumes={"/runs": runs.with_mount_options(read_only=True)}, timeout=120)
@@ -377,6 +688,141 @@ def run_status(run_id: str) -> dict:
     if not path.is_file():
         return {"run_id": run_id, "status": "not_found"}
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+@app.function(
+    image=control_image,
+    secrets=[training_api_secret],
+    volumes={"/runs": runs},
+    timeout=180,
+)
+@modal.asgi_app()
+def character_training_api():
+    from fastapi import FastAPI, Request
+    from fastapi.responses import JSONResponse
+
+    def with_request(handler):
+        # `from __future__ import annotations` turns annotations into strings that
+        # FastAPI resolves from module globals, where this locally imported Request
+        # does not exist, so it would be treated as a required query parameter.
+        handler.__annotations__ = {"request": Request}
+        return handler
+
+    api = FastAPI()
+
+    def authorize(request: Request) -> bool:
+        expected = os.getenv("CHARACTER_TRAINING_WORKER_TOKEN", "")
+        supplied = request.headers.get("authorization", "")
+        if not expected or not supplied.startswith("Bearer "):
+            return False
+        return hmac.compare_digest(supplied[7:], expected)
+
+    @api.get("/v1/health")
+    async def health():
+        return {"ok": True, "api": "character-training-v1"}
+
+    @api.post("/v1/jobs/start")
+    @with_request
+    async def start_job(request: Request):
+        if not authorize(request):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict):
+                raise ValueError("The training request must be an object")
+            _private_training_input(payload)
+            prepare_private_training.spawn(payload)
+            return JSONResponse({
+                "runId": payload["runId"],
+                "status": "queued",
+                "progress": 0,
+            }, status_code=202)
+        except (ValueError, KeyError, TypeError) as error:
+            return JSONResponse({"error": str(error)[:300]}, status_code=400)
+        except Exception:
+            print("[character-training-api] submission failed", flush=True)
+            return JSONResponse({"error": "The private training job could not be submitted."}, status_code=503)
+
+    @api.post("/v1/jobs/status")
+    @with_request
+    async def read_job_status(request: Request):
+        if not authorize(request):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict):
+                raise ValueError("The status request must be an object")
+            run_id = validate_run_id(str(payload.get("runId", "")))
+            owner_hash = str(payload.get("ownerHash", ""))
+            if not re.fullmatch(r"[a-f0-9]{32,64}", owner_hash):
+                raise ValueError("ownerHash is invalid")
+            value = run_status.remote(run_id)
+            if value.get("status") == "not_found":
+                return JSONResponse({"status": "not_found"}, status_code=200)
+            if not hmac.compare_digest(str(value.get("owner_hash", "")), owner_hash):
+                return JSONResponse({"error": "Training job not found."}, status_code=404)
+            error = str(value.get("error", ""))[:300] or None
+            return JSONResponse({
+                "runId": run_id,
+                "status": value.get("status", "unknown"),
+                "phase": value.get("phase", value.get("status", "unknown")),
+                "progress": max(0, min(100, int(value.get("progress", 0)))),
+                "currentStep": value.get("current_step"),
+                "totalSteps": value.get("total_steps"),
+                "etaSeconds": value.get("eta_seconds"),
+                "error": error,
+                "completedAt": value.get("completed_at"),
+                "durationSeconds": value.get("duration_seconds"),
+                "checkpointStep": value.get("published_checkpoint_step"),
+            }, status_code=200)
+        except (ValueError, KeyError, TypeError) as error:
+            return JSONResponse({"error": str(error)[:300]}, status_code=400)
+        except Exception:
+            print("[character-training-api] status read failed", flush=True)
+            return JSONResponse({"error": "The private training status could not be read."}, status_code=503)
+
+    @api.post("/v1/jobs/delete")
+    @with_request
+    async def delete_job(request: Request):
+        if not authorize(request):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict):
+                raise ValueError("The delete request must be an object")
+            run_id = validate_run_id(str(payload.get("runId", "")))
+            owner_hash = str(payload.get("ownerHash", ""))
+            if not re.fullmatch(r"[a-f0-9]{32,64}", owner_hash):
+                raise ValueError("ownerHash is invalid")
+            result = delete_private_training_job.remote(run_id, owner_hash)
+            return JSONResponse({"deleted": bool(result.get("deleted"))}, status_code=200)
+        except ValueError as error:
+            return JSONResponse({"error": str(error)[:300]}, status_code=409)
+        except Exception:
+            print("[character-training-api] deletion failed", flush=True)
+            return JSONResponse({"error": "The private training output could not be deleted."}, status_code=503)
+
+    @api.post("/v1/images/preprocess")
+    @with_request
+    async def preprocess_image(request: Request):
+        if not authorize(request):
+            return JSONResponse({"error": "Unauthorized"}, status_code=401)
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict):
+                raise ValueError("The preprocessing request must be an object")
+            image_base64 = payload.get("imageBase64")
+            caption = payload.get("caption")
+            if not isinstance(image_base64, str) or not isinstance(caption, str):
+                raise ValueError("The image and caption are required")
+            return JSONResponse(preprocess_training_image.remote(image_base64, caption), status_code=200)
+        except (ValueError, KeyError, TypeError) as error:
+            return JSONResponse({"error": str(error)[:300]}, status_code=400)
+        except Exception:
+            print("[character-training-api] preprocessing failed", flush=True)
+            return JSONResponse({"error": "The face crop could not be prepared."}, status_code=503)
+
+    return api
 
 
 @app.function(image=control_image, volumes={"/runs": runs}, timeout=300)

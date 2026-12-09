@@ -253,3 +253,94 @@ export function getSupabasePublicUrl(bucket: string, path: string) {
   const config = requireSupabaseStorageConfig();
   return `${config.url}/storage/v1/object/public/${bucket}/${path}`;
 }
+
+/** Verifies that a training bucket exists, is private and accepts training-sized images. */
+export async function assertPrivateStorageBucket(bucket: string) {
+  let config;
+  try { config = requireSupabaseStorageConfig(); } catch {
+    throw new StudioError("Private training storage is not configured. Set the server-side Supabase URL and service-role key.", 503);
+  }
+  let response: Response;
+  try {
+    response = await fetch(`${config.url}/storage/v1/bucket/${encodeURIComponent(bucket)}`, {
+      headers: { apikey: config.serviceRoleKey, Authorization: `Bearer ${config.serviceRoleKey}` },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+    });
+  } catch {
+    throw new StudioError(`The private ${bucket} bucket could not be verified. Nothing was uploaded; check Supabase connectivity and retry.`, 503);
+  }
+  if (!response.ok) throw new StudioError(`Create the private ${bucket} Storage bucket before using character training.`, 503);
+  const body: unknown = await response.json().catch(() => null);
+  const info = body && typeof body === "object" ? body as Record<string, unknown> : {};
+  if (info.public !== false) throw new StudioError(`The ${bucket} bucket must not be public. Character training images stay private.`, 503);
+  const limit = info.file_size_limit;
+  if (typeof limit === "number" && limit < 4 * 1024 * 1024) {
+    throw new StudioError(`The ${bucket} bucket file limit must be at least 4 MiB.`, 503);
+  }
+}
+
+export async function uploadPrivateStorageObject(params: { bucket: string; path: string; body: Uint8Array; contentType: string }) {
+  try {
+    await uploadToSupabaseStorage({ bucket: params.bucket, path: params.path, body: params.body as unknown as BodyInit, contentType: params.contentType, signal: AbortSignal.timeout(60000) });
+  } catch {
+    throw new StudioError("The private training image could not be stored. Nothing was submitted; retry shortly.", 503);
+  }
+}
+
+export async function readPrivateStorageObject(bucket: string, path: string, maxBytes: number): Promise<Buffer<ArrayBuffer>> {
+  const config = requireSupabaseStorageConfig();
+  let response: Response;
+  try {
+    response = await fetch(`${config.url}/storage/v1/object/${encodeURIComponent(bucket)}/${path.split("/").map(encodeURIComponent).join("/")}`, {
+      headers: { apikey: config.serviceRoleKey, Authorization: `Bearer ${config.serviceRoleKey}` },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(30000),
+    });
+  } catch {
+    throw new StudioError("A private training image could not be read. Retry shortly.", 503);
+  }
+  if (!response.ok) throw new StudioError("A private training image is unavailable in storage.", response.status === 404 ? 404 : 503);
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) throw new StudioError("A private training image exceeds the supported size.", 502);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (!bytes.length || bytes.length > maxBytes) throw new StudioError("A private training image is empty or exceeds the supported size.", 502);
+  return bytes;
+}
+
+export async function deletePrivateStorageObjects(bucket: string, paths: string[]) {
+  if (!paths.length) return;
+  const config = requireSupabaseStorageConfig();
+  const response = await fetch(`${config.url}/storage/v1/object/${encodeURIComponent(bucket)}`, {
+    method: "DELETE",
+    headers: { apikey: config.serviceRoleKey, Authorization: `Bearer ${config.serviceRoleKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ prefixes: paths }),
+    signal: AbortSignal.timeout(30000),
+    redirect: "error",
+  });
+  if (!response.ok) throw new StudioError("Private training files could not be deleted. Retry deletion.", 503);
+}
+
+/** Short-lived signed read URL for the training worker only; never shown to browsers. */
+export async function createPrivateSignedUrl(bucket: string, path: string, expiresInSeconds: number) {
+  const config = requireSupabaseStorageConfig();
+  const response = await fetch(`${config.url}/storage/v1/object/sign/${encodeURIComponent(bucket)}/${path.split("/").map(encodeURIComponent).join("/")}`, {
+    method: "POST",
+    headers: { apikey: config.serviceRoleKey, Authorization: `Bearer ${config.serviceRoleKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ expiresIn: expiresInSeconds }),
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw new StudioError("A signed training image URL could not be created. Training was not started.", 503);
+  const body: unknown = await response.json().catch(() => null);
+  const signed = body && typeof body === "object" ? (body as Record<string, unknown>).signedURL : undefined;
+  if (typeof signed !== "string" || !signed.startsWith("/")) throw new StudioError("Storage returned an invalid signed URL. Training was not started.", 503);
+  return `${config.url}/storage/v1${signed}`;
+}
+
+export function privateStorageOrigin() {
+  return new URL(requireSupabaseStorageConfig().url).origin;
+}

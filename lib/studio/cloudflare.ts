@@ -180,3 +180,56 @@ export async function archiveRetainedCloudflareImage(workspaceId: string, jobId:
   } catch (error) { console.error("[studio-image]", JSON.stringify({ event: "retained_output_archive_failed", provider: "cloudflare", stage, category: error instanceof ImageArchiveError ? error.category : "unknown", ...(error instanceof ImageArchiveError && error.status ? { status: error.status } : {}) })); throw new StudioError("The image is retained, but storage could not be verified. Retry storage recovery without another image request.", 503); }
 
 }
+
+const VIEW_PROMPTS: Record<string, string> = {
+  front: "the same person photographed from directly in front, face toward the camera",
+  "three-quarter": "the same person photographed from a three-quarter angle, head turned about 45 degrees",
+  profile: "the same person photographed in side profile, face turned 90 degrees",
+  back: "the same person photographed from behind, back of head and shoulders toward the camera",
+};
+
+/**
+ * One paid Cloudflare call that renders a requested camera angle from a private reference.
+ * The result is only a candidate; callers must keep it out of training until the owner accepts it.
+ */
+export async function generatePrivateCharacterView(reference: Buffer, angle: string): Promise<Buffer> {
+  const account = getEnvValue(["CLOUDFLARE_ACCOUNT_ID"]);
+  const token = getEnvValue(["CLOUDFLARE_API_TOKEN"]);
+  if (!account || !token) throw new StudioError("Cloudflare image generation is not configured. Save CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN on the server.", 503);
+  if (!/^[a-f0-9]{32}$/i.test(account)) throw new StudioError("Check CLOUDFLARE_ACCOUNT_ID: use the account ID from your Cloudflare dashboard.", 503);
+  const description = VIEW_PROMPTS[angle];
+  if (!description) throw new StudioError("Choose a supported character angle.", 400);
+  const input = await sharp(reference, { limitInputPixels: 40_000_000 }).rotate()
+    .resize({ width: CLOUDFLARE_REFERENCE_MAX_SIDE, height: CLOUDFLARE_REFERENCE_MAX_SIDE, fit: "inside", withoutEnlargement: true }).png().toBuffer();
+  const form = new FormData();
+  form.set("input_image_0", new Blob([new Uint8Array(input)], { type: "image/png" }), "reference.png");
+  form.set("prompt", `Photograph of ${description}, matching the person in image 0 exactly: same face, hair, build and clothing. Plain neutral background, natural lighting, no text.`);
+  form.set("width", "1024"); form.set("height", "1024");
+  let response: Response;
+  try {
+    response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${CLOUDFLARE_IMAGE_MODEL}`, {
+      method: "POST", headers: { Authorization: `Bearer ${token}` }, body: form, signal: AbortSignal.timeout(120000), redirect: "error",
+    });
+  } catch {
+    throw new StudioError("Cloudflare did not confirm the generated view. Check the candidate status before generating another.", 502);
+  }
+  if (!response.ok) {
+    throw new StudioError(response.status === 401 || response.status === 403
+      ? "Cloudflare denied image generation. Check that the API token has Workers AI permission for this account."
+      : response.status === 429 ? "Cloudflare image generation is busy or its allowance is exhausted. Please try later."
+      : `Cloudflare could not finish this view (${response.status}). No other image provider was used.`, response.status === 429 ? 429 : 502);
+  }
+  let bytes: Buffer;
+  if ((response.headers.get("content-type") ?? "").includes("json")) {
+    const data = await response.json();
+    const encoded = data.result?.image ?? data.image;
+    if (data.success === false || typeof encoded !== "string" || !encoded || encoded.length > 28_000_000) throw new StudioError("Cloudflare returned no usable image.", 502);
+    bytes = Buffer.from(encoded.replace(/^data:image\/\w+;base64,/, ""), "base64");
+  } else {
+    const buffer = await response.arrayBuffer();
+    if (buffer.byteLength > 20_000_000) throw new StudioError("Cloudflare returned an image larger than the supported limit.", 502);
+    bytes = Buffer.from(buffer);
+  }
+  try { return await sharp(bytes, { limitInputPixels: 40_000_000 }).png().toBuffer(); }
+  catch { throw new StudioError("Cloudflare returned invalid image data.", 502); }
+}

@@ -69,7 +69,7 @@ export async function prepareLtxShot(input: { userId: string; workspaceId: strin
 }
 
 /** Prepare a future shot job only from an explicitly selected, current storyboard. */
-export async function prepareApprovedStoryboardVideo(input: { userId: string; workspaceId: string; sceneId: string; shotId: string; storyboardId: string; expectedRevision: number; providerSeconds?: number; correction?: ShotPromptCorrection }) {
+export async function prepareApprovedStoryboardVideo(input: { userId: string; workspaceId: string; sceneId: string; shotId: string; storyboardId: string; expectedRevision: number; providerSeconds?: number; correction?: ShotPromptCorrection; editInstruction?: string }) {
   const { state } = await loadStudio(input.userId, input.workspaceId);
   if (state.revision !== input.expectedRevision) throw new Error("Workspace changed; reload before generating.");
   const scene = state.scenes.find(item => item.id === input.sceneId);
@@ -88,7 +88,11 @@ export async function prepareApprovedStoryboardVideo(input: { userId: string; wo
   const corrected = input.correction ? buildShotPrompt({ state, scene, shot, provider: "modal-ltx", kind: "video", correction: input.correction }) : built;
   const identity = state.characters.filter(character => shot.characterIds.includes(character.id)).map(identityProfile);
   const generationRoute = resolveVideoGeneration(state.characters, shot.characterIds);
-  const request = { generationRoute, prompt: corrected.prompt, imageUrl: board.assetUrl, identity, continuityKey: built.provenance.requirementsSnapshot, seconds: duration.providerSeconds, intendedSeconds: shot.expectedSeconds, requestedFrames: duration.frames, fps: duration.fps, requiresTrimReview: duration.requiresTrimReview };
+  // A user-requested revision is appended to the unchanged shot prompt so cast, dialogue and duration stay authoritative.
+  const editInstruction = input.editInstruction?.trim();
+  const finalPrompt = editInstruction ? `${corrected.prompt}
+Requested revision (change only this; keep the cast, dialogue, duration and everything else unchanged): ${editInstruction}` : corrected.prompt;
+  const request = { generationRoute, prompt: finalPrompt, imageUrl: board.assetUrl, identity, continuityKey: built.provenance.requirementsSnapshot, seconds: duration.providerSeconds, intendedSeconds: shot.expectedSeconds, requestedFrames: duration.frames, fps: duration.fps, requiresTrimReview: duration.requiresTrimReview };
   const provenance = { ...built.provenance, generationRoute, prompt: built.prompt, storyboardId: board.id, storyboardFingerprint: board.fingerprint, conditioningAssetIds: [board.assetId], requestedFrames: duration.frames };
-  return { request, provenance: { ...provenance, prompt: corrected.prompt }, fingerprint: createHash("sha256").update(JSON.stringify(provenance)).digest("hex") };
+  return { request, provenance: { ...provenance, prompt: finalPrompt, ...(editInstruction ? { editInstruction } : {}) }, fingerprint: createHash("sha256").update(JSON.stringify(provenance)).digest("hex") };
 }

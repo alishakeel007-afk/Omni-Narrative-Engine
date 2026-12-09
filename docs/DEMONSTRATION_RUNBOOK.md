@@ -10,7 +10,6 @@
 4. Review a shot, request a storyboard only if authorized, select and approve it, then request an independent video. Show real queue states or use previously generated approved media. Selection and review of saved history do not themselves generate media.
 5. Explain face and clothing review separately: the partner face model is pending, and unavailable or uncertain evidence is not a failure. Clothing review and explicit targeted correction can incur additional provider calls. Never present mock results as trained-model evidence.
 6. Assemble selected shots; demonstrate trim/reorder, captions and sound, then export MP4 through the configured service. Explain that changing a selected take does not silently replace an edited timeline source.
-7. Open Research Lab and show the labelled synthetic benchmark, case explorer and pending live comparative, human and trained-model research. Synthetic performance is not real-world accuracy.
 
 When the partner model arrives, agree preprocessing, model and contract versions, score semantics and subject association, then run the authorized interoperability and calibration checks before claiming successful integration.
 

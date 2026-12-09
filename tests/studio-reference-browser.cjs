@@ -90,7 +90,7 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
     browser = await chromium.launch({ headless: true, channel: "chrome" });
     const page = await browser.newPage({ viewport: { width: 1440, height: 1300 } });
     const revealHistorical = async (image = false) => {
-      await page.getByText(/^Legacy scene-video workflow.*for historical projects$/).click();
+      await page.getByText("Earlier scene videos", { exact: true }).click();
       if (image) await page.getByText("Add a reference image (optional)", { exact: true }).click();
     };
     page.setDefaultTimeout(12000);
@@ -101,7 +101,7 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
       const color = getComputedStyle(node).color; node.remove(); return color;
     });
     // Exercise preserved historical controls behind the existing legacy section.
-    await page.getByText("Legacy scene-video workflow · for historical projects", { exact: true }).click();
+    await page.getByText("Earlier scene videos", { exact: true }).click();
     await expect(page.getByText("Need to change something first?", { exact: true })).toBeVisible();
     await page.getByText("Add a reference image (optional)", { exact: true }).click();
     const progress = page.getByRole("progressbar", { name: "Story completion", exact: true });

@@ -47,7 +47,7 @@ export type JobInput = {
    */
   plan?: boolean;
   storyboard?: { shotId: string; expectedRevision: number };
-  shotVideo?: { shotId: string; storyboardId: string; expectedRevision: number; providerSeconds?: number };
+  shotVideo?: { shotId: string; storyboardId: string; expectedRevision: number; providerSeconds?: number; editInstruction?: string };
   correction?: { takeId: string; evaluationId: string; characterId: string };
 };
 export type JobSnapshot = {
@@ -181,7 +181,7 @@ export async function enqueueSceneJob(
     const target = (existing.snapshot as unknown as JobSnapshot).storyboard;
     const videoTarget = (existing.snapshot as unknown as JobSnapshot).shotVideo;
     const oldCorrection = (existing.snapshot as unknown as JobSnapshot).correction;
-    if (existing.userId !== userId || existing.text !== input.text || (target?.shotId ?? null) !== (input.storyboard?.shotId ?? null) || (videoTarget?.shotId ?? null) !== (input.shotVideo?.shotId ?? null) || (videoTarget?.storyboardId ?? null) !== (input.shotVideo?.storyboardId ?? null) || (input.shotVideo?.providerSeconds !== undefined && videoTarget?.request?.seconds !== input.shotVideo.providerSeconds) || (oldCorrection?.originalTakeId ?? null) !== (input.correction?.takeId ?? null) || (oldCorrection?.evaluationId ?? null) !== (input.correction?.evaluationId ?? null) || (oldCorrection?.characterId ?? null) !== (input.correction?.characterId ?? null) || ((input.storyboard || input.shotVideo) && existing.sceneId !== input.sceneId))
+    if (existing.userId !== userId || existing.text !== input.text || (target?.shotId ?? null) !== (input.storyboard?.shotId ?? null) || (videoTarget?.shotId ?? null) !== (input.shotVideo?.shotId ?? null) || (videoTarget?.storyboardId ?? null) !== (input.shotVideo?.storyboardId ?? null) || (input.shotVideo?.providerSeconds !== undefined && videoTarget?.request?.seconds !== input.shotVideo.providerSeconds) || ((videoTarget?.provenance as { editInstruction?: string } | undefined)?.editInstruction ?? null) !== (input.shotVideo?.editInstruction?.trim() ?? null) || (oldCorrection?.originalTakeId ?? null) !== (input.correction?.takeId ?? null) || (oldCorrection?.evaluationId ?? null) !== (input.correction?.evaluationId ?? null) || (oldCorrection?.characterId ?? null) !== (input.correction?.characterId ?? null) || ((input.storyboard || input.shotVideo) && existing.sceneId !== input.sceneId))
       throw new StudioError(
         "This submission key belongs to another request.",
         409,
@@ -230,7 +230,7 @@ export async function enqueueSceneJob(
     if (input.storyboard || input.kind !== "video" || !input.sceneId || input.sceneId !== scene.id || input.threadId || input.parentJobId || input.parentTakeId) throw new StudioError("A shot video requires its scene and approved storyboard.");
     if (input.shotVideo.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before generating a shot video.", 409);
     try {
-      const prepared = await prepareApprovedStoryboardVideo({ userId, workspaceId, sceneId: scene.id, shotId: input.shotVideo.shotId, storyboardId: input.shotVideo.storyboardId, expectedRevision: input.shotVideo.expectedRevision, providerSeconds: input.shotVideo.providerSeconds, correction });
+      const prepared = await prepareApprovedStoryboardVideo({ userId, workspaceId, sceneId: scene.id, shotId: input.shotVideo.shotId, storyboardId: input.shotVideo.storyboardId, expectedRevision: input.shotVideo.expectedRevision, providerSeconds: input.shotVideo.providerSeconds, correction, editInstruction: input.shotVideo.editInstruction });
       const shot = scene.plannedShots?.find(item => item.id === input.shotVideo!.shotId);
       if (!shot || prepared.provenance.requirementsSnapshot !== plannedShotRequirements(loaded.state, scene, shot)) throw new StudioError("The shot changed while preparing the request.", 409);
       shotVideo = { takeId: input.requestId, shotId: shot.id, storyboardId: input.shotVideo.storyboardId, fingerprint: prepared.fingerprint, request: prepared.request, provenance: prepared.provenance };

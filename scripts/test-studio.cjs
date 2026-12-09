@@ -149,6 +149,7 @@ module.exports = { loadTs };
 // Node-only suites. Each file also runs standalone via `require.main`.
 const SUITES = [
   "tests/admin-collection.cjs",
+  "tests/admin-video-lab.cjs",
   "tests/user-facing-errors.cjs",
   "tests/studio-auth.cjs",
   "tests/studio-entry.cjs",

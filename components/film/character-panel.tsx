@@ -37,7 +37,6 @@ type Props = {
 };
 
 const MAX_VIEWS = 6;
-const MAX_CHARACTERS = 12;
 
 /**
  * Characters for Step 2.
@@ -60,7 +59,6 @@ export function CharacterPanel({
   onAction,
   onState,
 }: Props) {
-  const [adding, setAdding] = useState(false);
   const [selectedId, setSelectedId] = useState(characterId ?? state.characters[0]?.id ?? "");
   useEffect(() => { if (initialCharacterId && selectionActive) setSelectedId(initialCharacterId); }, [initialCharacterId, selectionActive]);
   useEffect(() => { if (!characterId && !state.characters.some(character => character.id === selectedId)) setSelectedId(state.characters[0]?.id ?? ""); }, [characterId, selectedId, state.characters]);
@@ -73,40 +71,10 @@ export function CharacterPanel({
         <span className="character-library-portrait">{character.referenceId ? <ReferenceImage projectId={projectId} referenceId={character.referenceId} alt="" /> : <UserRound aria-hidden size={30} />}</span>
         <span><strong>{character.name}</strong><small>{status} · {Math.max(character.references?.length ?? 0, character.referenceId ? 1 : 0)} references</small></span>
       </button>; })}</div> : null}
-      {state.characters.length === 0 ? <p className="film-help">No characters yet. Add one below, or build a script in Setup.</p> :
+      {state.characters.length === 0 ? <p className="film-help">No characters yet. Define your cast in Create, or build your story there to have Omni create them.</p> :
         <ul className="mt-3 grid gap-3">{state.characters.filter(character => !characterId || character.id === characterId).map(character => <CharacterCard key={character.id} active={Boolean(characterId) || selectedId === character.id} projectId={projectId} state={state} character={character} onCharacter={onCharacter} onReference={onReference} onUpload={onUpload} onAction={onAction} onState={onState} />)}</ul>}
       <details className="character-audio-note"><summary>About character voices</summary><p>{state.language === "ur" ? "Existing voice settings and media are preserved. Switch production to English in Setup before generating new clips." : "English speech is generated with each clip. Voice is not selectable in this version and may differ between clips."}</p></details>
 
-      {!characterId || characterId === "new" ? <>
-      <form className="mt-3 flex flex-wrap gap-2" onSubmit={async event => {
-        event.preventDefault();
-        const form = event.currentTarget;
-        const name = String(new FormData(form).get("name") || "").trim();
-        if (name && await onAction({ action: "createCharacter", name, expectedRevision: state.revision })) form.reset();
-      }}>
-        <input name="name" aria-label="New character name" required maxLength={100} placeholder="New character name" className="rounded-lg border border-[var(--line)] px-3 py-2 text-sm" />
-        <button type="submit" className="guest-pill" disabled={state.characters.length >= MAX_CHARACTERS}>Add without a photo</button>
-      </form>
-
-      {adding ? (
-        <AddCharacter
-          revision={state.revision}
-          onCancel={() => setAdding(false)}
-          onUpload={onUpload}
-          taken={state.characters.map((item) => item.name.trim().toLowerCase())}
-        />
-      ) : (
-        <button
-          type="button"
-          onClick={() => setAdding(true)}
-          disabled={state.characters.length >= MAX_CHARACTERS}
-          className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] px-3 py-1.5 text-xs font-medium text-[var(--ink)] transition hover:bg-black/[0.04] disabled:opacity-50"
-        >
-          <Upload className="h-3.5 w-3.5" aria-hidden />
-          Add a character from a photo
-        </button>
-      )}
-      </> : null}
     </section>
   );
 }
@@ -507,105 +475,3 @@ function CharacterCard({
   );
 }
 
-/**
- * Creating a character.
- *
- * This is the one place a name is the address, because the character does not
- * exist yet and has no id. The name is checked against the ones already in the
- * project first, so an upload cannot merge into an existing character by
- * accident.
- */
-function AddCharacter({
-  taken,
-  revision,
-  onUpload,
-  onCancel,
-}: {
-  taken: string[];
-  revision: number;
-  onUpload: Props["onUpload"];
-  onCancel: () => void;
-}) {
-  const [name, setName] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const file = useRef<HTMLInputElement>(null);
-  const clash = taken.includes(name.trim().toLowerCase());
-
-  return (
-    <div className="mt-3 rounded-xl border border-[var(--line)] p-4">
-      <label className="block">
-        <span className="text-xs font-medium text-[var(--ink)]">Name <span className="font-normal text-[var(--muted)]">Optional</span></span>
-        <input
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-          placeholder="Name them now, or later"
-          className="mt-1.5 w-full rounded-lg border border-[var(--line)] px-3 py-2 text-sm text-[var(--ink)] outline-none placeholder:text-[var(--muted)] focus:border-[var(--ink)]"
-        />
-      </label>
-      {clash ? (
-        <p className="mt-1.5 text-xs font-medium text-[var(--ink)]">
-          {name.trim()} is already in this project. Use a different name, or add
-          a view to the existing character instead.
-        </p>
-      ) : null}
-      <input
-        ref={file}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        className="hidden"
-        onChange={(event) => {
-          const chosen = event.target.files?.[0];
-          event.target.value = "";
-          if (!chosen) return;
-          void (async () => {
-            setBusy(true);
-            setError("");
-            const form = new FormData();
-            form.set("file", chosen);
-            form.set("name", name.trim());
-            form.set("view", "Primary");
-            form.set("createCharacter", "true");
-            form.set("expectedRevision", String(revision));
-            const problem = await onUpload(form);
-            setBusy(false);
-            if (problem) setError(problem);
-            else onCancel();
-          })();
-        }}
-      />
-      {error ? (
-        <p role="alert" className="mt-2 text-xs font-medium text-[var(--ink)]">
-          {error}
-        </p>
-      ) : null}
-      <div className="mt-3 flex gap-2">
-        <button
-          type="button"
-          disabled={clash || busy}
-          onClick={() => file.current?.click()}
-          className="inline-flex items-center gap-1.5 rounded-full bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--ink)] transition hover:opacity-90 disabled:opacity-50"
-        >
-          {busy ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden />
-          ) : (
-            <Upload className="h-3.5 w-3.5" aria-hidden />
-          )}
-          {busy ? "Omni is reading the photo…" : "Choose a photo"}
-        </button>
-        <button
-          type="button"
-          onClick={onCancel}
-          className="rounded-full border border-[var(--line)] px-4 py-2 text-xs font-medium text-[var(--ink)] transition hover:bg-black/[0.04]"
-        >
-          Cancel
-        </button>
-      </div>
-      <p className="mt-2 text-xs leading-5 text-[var(--muted)]">
-        Upload a photo alone and Omni will extract an editable appearance. Add
-        a name now or after reviewing it. The photo does not clone a voice,
-        and a likeness is never guaranteed.
-      </p>
-    </div>
-  );
-}

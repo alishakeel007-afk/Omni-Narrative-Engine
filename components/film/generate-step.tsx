@@ -179,7 +179,7 @@ export function GenerateStep({
       if (!scenes.length) return true;
       const blocked = generationBlockedReason(state.language);
       if (blocked) { if (intent) throw new Error(blocked); setError(blocked); return false; }
-      if (!intent && !fixedIds && !await confirmAction(`Generate ${scenes.length} legacy scene ${kind} request(s) for ${scenes.map(item => item.scene.title).join(", ")}? Existing media remains available. This may incur provider charges and video requests may also require reference images.`, { title: "Confirm generation", confirmLabel: "Continue" })) return false;
+      if (!intent && !fixedIds && !await confirmAction(`Create ${kind === "video" ? "a video" : "an image"} for ${scenes.length === 1 ? scenes[0].scene.title : `${scenes.length} scenes`}? Your existing media stays saved. This may use paid generation credits.`, { title: kind === "video" ? "Generate video?" : "Generate image?", confirmLabel: "Generate" })) return false;
       if (kind === "video") for (const item of scenes) { const problem = clipProblem({scene:item.scene, clipSeconds:item.requestedSeconds}); if (problem) { if (intent) throw new Error(problem); setError(problem); return false; } }
       mutation.current++;
       setBusy("submit");
@@ -226,7 +226,7 @@ export function GenerateStep({
   const change = useCallback(
     async (jobId: string, action: "retry" | "cancel") => {
       const job = jobs.find(item => item.id === jobId);
-      if (action === "retry" && !job?.hasRetainedOutput && !job?.hasProviderTake && !await confirmAction("Retry this existing job? It may make a new provider request and incur a charge. Check the previous outcome first.", { title: "Confirm retry", confirmLabel: "Retry job" })) return false;
+      if (action === "retry" && !job?.hasRetainedOutput && !job?.hasProviderTake && !await confirmAction("Try this again? This may use paid generation credits.", { title: "Try again?", confirmLabel: "Try again" })) return false;
       mutation.current++;
       setBusy(jobId);
       setError("");
@@ -387,8 +387,8 @@ export function GenerateStep({
       <StoryboardPanel capability={capability} projectId={projectId} state={state} jobs={jobs} fresh={storyboardFresh} videoFresh={shotVideoFresh} ready={queueReady} onState={onState} refresh={refreshAfterMutation} onPlanShots={onPlanShots ?? (() => onGoToStep("script"))} initialSceneId={initialSceneId} returnContext={returnContext} onContextConsumed={onContextConsumed} onReviewCharacters={onReviewCharacters} onAppendShot={(sceneId, shotId) => void appendShots(sceneId, shotId)} onAppendScene={sceneId => void appendShots(sceneId)} assemblyBusy={Boolean(busy)} />
       {shots.length > 0 && <section className="production-assembly"><div><h2>{!queueReady ? "Video readiness unavailable" : currentSelected.length ? "Add selected videos to the timeline" : "Choose videos for the timeline"}</h2>{!queueReady ? <p>Refresh live status to check selected takes before assembly.</p> : <><p>{currentSelected.length} current selected {currentSelected.length === 1 ? "take" : "takes"} · {shots.length - currentSelected.length} shots without a current selection · {included} already on the timeline{currentSelected.length && durationKnown ? ` · ${selectedDuration.toFixed(1)}s selected footage` : ""}.</p><p>{currentSelected.length === 0 ? "Select a current video take to assemble." : currentSelected.length <= included ? "All current selected shots are already on the timeline." : "Add available shots now; existing timeline edits are preserved and missing shots can be added later."}</p></>}</div><div className="flex flex-wrap gap-2"><button type="button" className="guest-pill" disabled={!queueReady || Boolean(busy) || currentSelected.length <= included} onClick={() => void appendShots(undefined, undefined, true, true)}>Assemble Film &amp; Continue</button>{state.clips?.length ? <button type="button" className="decision-next" onClick={() => onGoToStep("edit")}>Open Editor</button> : null}</div></section>}
       {historical && <details className="rounded-xl border border-[var(--line)] p-4">
-        <summary className="cursor-pointer font-semibold">Legacy scene-video workflow · for historical projects</summary>
-        <p className="film-help mt-2">This path creates one video per scene. Keep using it for existing scene-based workspaces and media; new shot-based production starts above.</p>
+        <summary className="cursor-pointer font-semibold">Earlier scene videos</summary>
+        <p className="film-help mt-2">Your story has videos made one scene at a time. You can keep working with them here. New videos are made shot by shot above.</p>
       {offered.length ? (
         <section role="alertdialog" aria-labelledby="generate-all-title" aria-describedby="generate-all-body" className="generate-offer">
           <p id="generate-all-title" tabIndex={-1} ref={offerHeading} className="text-base font-semibold text-[var(--ink)] outline-none">

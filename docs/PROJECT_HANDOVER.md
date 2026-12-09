@@ -124,6 +124,21 @@ all three may share a story but trained video shots require a solo visible cast.
 See [TRAINED_LIBRARY_AVAILABILITY.md](TRAINED_LIBRARY_AVAILABILITY.md) for exact
 settings, live evidence, identity bindings, limitations and verification.
 No inference, deployment, data mutation, restart, commit or push was performed.
+## UI consistency follow-up
+
+The in-progress Setup refinement now presents the Quick story, Short film and Extended story choices with duration guidance, includes the existing 3 min target preset, and renders the existing Animation illustration at card size. Selected studio controls use full lime with near-black text; selected top navigation labels switch to white on hover. Native radio/select controls and the custom production dropdown use the shared lime/dark palette.
+
+Produce no longer shows the Production details disclosure. The assembly card, legacy Video length control, storyboard More actions panel and scene number badge use the same dark surfaces and readable selected states. Error strings from storyboard, production batch and job-status actions pass through the existing user-facing error translator; status errors retain a refresh action and the no-resubmission warning.
+
+On the public homepage, the current step is indicated by the lime number circle instead of filling the full-width step button; the shared `aria-current` styling is limited to current-page navigation. The guest Continue button now uses near-black text on lime, and the public motion toggle retains its own styling.
+
+Focused verification passed: Setup refinement, production layout/theme, studio controls, production batch and storyboard, and friendly-error browser checks, plus TypeScript compilation. Broader `studio-refinement-browser.cjs` remains blocked by its missing `deliverables/final-qa/seven.mp4` fixture; `stage2-workspace-browser.cjs` currently has an ambiguous duplicate “Review Story (optional)” locator. These unrelated harness issues were not changed. No generation, production data mutation, deployment, restart, commit or push was performed.
+
+## Accessible confirmation follow-up
+
+All application `window.confirm` calls now use the root-mounted `ConfirmationProvider` and an accessible, focus-managed alert dialog. Confirm/cancel choices, Escape, backdrop cancellation, focus trapping/restoration, and queued requests are handled in-app; browser-owned `beforeunload` prompts remain unchanged. Isolated component browser fixtures mount the provider, and paid-action tests explicitly exercise cancellation and confirmation without contacting live providers.
+
+Verification passed: TypeScript, setup refinement/composer, character panel, story-quality review, storyboard panel, duration recovery, shot-plan sync, trained-character setup, shot-video panel, variable-duration video, studio controls, production layout, guided workflow, and user-facing error browser checks. No live generation or production mutation was performed. Some pre-existing browser fixtures remain blocked by missing generated assets or stale/ambiguous locators, including the shot-evaluation CSS fixture, quality-report/batch-generation controls, and the known Stage 2 duplicate review locator.
 
 ## Read-only independent Distilled verification (8 December 2026)
 
@@ -1009,3 +1024,7 @@ The combined offline inventory passed 111/111 after replacing a private-project 
 V9 image and video prompts include concise physical-anatomy and object-contact guidance; these are prompts, not a detection or quality guarantee. The approved Mastermind Scene 4 Shot 2 storyboard visibly contains a phone hand plus two keyboard hands, and the saved video retains that defect at 0:00. This instance starts in the storyboard; no media was regenerated.
 
 The editor can explicitly add a shot's exact essential text as an editable, removable editorial overlay on its selected clip. Editorial overlays remain when film subtitles are disabled and coexist with planned dialogue subtitles. The role is saved with the clip and removed from the strict exporter payload; legacy unmarked text retains caption behavior. The editor does not truncate essential text over 500 characters, instead asking for revision. The overlay is flat, not motion-tracked. Duplicate editorial overlays on a clip are blocked. Focused unit, browser, mocked provider/evaluation, synthetic FFmpeg, TypeScript and diff checks passed; no provider calls, build, restart, database changes or deployment occurred. Live generative and authenticated production acceptance remain outstanding.
+
+## Automatic character-training pipeline
+
+Rebuilt after uncommitted work was lost mid-session. One "Prepare dataset" action now captions, crops at three zoom levels (close face, head and shoulders, upper body), and optionally generates up to three missing angles (consented, review-before-training), persisted in `FilmCharacterTraining*` tables with resumable lease-based progress. Shared steps are in `lib/studio/character-training-steps.ts`, orchestration in `character-training-prep.ts`, UI in `components/film/character-training-panel.tsx` (Character > Training tab). See `docs/CHARACTER_TRAINING.md`. Verified: new Node suites, Python zoom-crop test, TypeScript. Not verified: live Modal/vision/Cloudflare, migrations, browser UI. Preparation does not advance with every tab closed. No migration, deployment, paid call, commit or push was performed.

@@ -62,3 +62,11 @@ export function estimateModalCost(value: unknown, otherAllocation = process.env.
     gpu, gpuCount, cpuCores, memoryGib, resourceSource: fromProvider ? "provider" : "deployment-defaults",
     rateVersion: MODAL_PRICING.version, usdPerSecond: unitRate };
 }
+
+/** Compute-only list-price estimate for one worker run of the given size and duration. */
+export function estimateModalResourceCost(params: { gpu: string; cpuCores: number; memoryGib: number; seconds: number }) {
+  const gpuRate = gpuRates[params.gpu];
+  if (!gpuRate || !positive(params.cpuCores) || !positive(params.memoryGib) || !positive(params.seconds)) return null;
+  const computeUsd = params.seconds * (gpuRate + params.cpuCores * MODAL_PRICING.cpuCoreSecond + params.memoryGib * MODAL_PRICING.gibSecond);
+  return { computeUsd: Math.round(computeUsd * 100) / 100, rateVersion: MODAL_PRICING.version };
+}

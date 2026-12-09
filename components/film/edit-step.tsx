@@ -4,7 +4,7 @@ import { studioFetch as fetch } from "@/lib/auth/studio-fetch";
 import { ErrorNotice } from "@/components/ui/error-notice";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Undo2, Redo2, Scissors, Trash2, RotateCcw, Plus, Minus, Maximize, Play, Pause, ChevronLeft, ChevronRight, Download, Captions, Film } from "lucide-react";
+import { Pencil, Undo2, Redo2, Scissors, Trash2, RotateCcw, Plus, Minus, Maximize, Play, Pause, ChevronLeft, ChevronRight, Download, Captions, Film } from "lucide-react";
 import { clipLength, clipSource, clipSpans, exportProblem, filmDuration, markStaleClips, overlaysAt, seek, trimReviewKey, prepareFilmSubtitles } from "@/lib/film/edit";
 import { plannedCaptionCues, plannedCaptionOverlays } from "@/lib/film/planned-captions";
 import { MAX_FILM_CLIPS } from "@/lib/film/generate";
@@ -13,6 +13,8 @@ import { EditorThumbnail } from "./editor-thumbnail";
 import { storyOrder } from "@/lib/film/shot-timeline";
 import { TimelinePlayback } from "./timeline-playback";
 import { EditorExport } from "./editor-export";
+import { ClipEditPanel } from "./clip-edit-panel";
+import type { ClipCapability } from "@/lib/film/duration";
 type Operation = Record<string, unknown>;
 type Props = {
   projectId: string;
@@ -21,6 +23,7 @@ type Props = {
   onEdit: (op: Operation) => Promise<boolean>;
   onBackToGenerate: () => void;
   onAppend?: (sceneId: string, shotId?: string) => Promise<void>;
+  capability?: ClipCapability;
   saveState?: "idle" | "saving" | "saved" | "failed";
 };
 const stamp = (s: number) => `${Math.floor(s / 60).toString().padStart(2, "0")}:${(s % 60).toFixed(2).padStart(5, "0")}`;
@@ -52,6 +55,7 @@ export function EditStep({
   onEdit,
   onBackToGenerate,
   onAppend,
+  capability,
   saveState = "idle"
 }: Props) {
   const saved = useMemo(() => markStaleClips(state, state.clips ?? []), [state]);
@@ -75,7 +79,8 @@ export function EditStep({
     [captions, setCaptions] = useState(false),
     [zoom, setZoom] = useState<number | null>(null),
     [width, setWidth] = useState(800),
-    [open, setOpen] = useState(false);
+    [open, setOpen] = useState(false),
+    [editingClip, setEditingClip] = useState<string | null>(null);
   const rangeOnly = useRef<string | null>(null);
   const lock = useRef(false),
     viewport = useRef<HTMLDivElement>(null),
@@ -522,6 +527,9 @@ export function EditStep({
       })}>
         <ChevronRight />
       </button>
+      <button aria-label="Edit clip with a description" title="Edit the selected clip by describing a change" disabled={busy || !chosen || !!draft} onClick={() => chosen && setEditingClip(chosen.id)}>
+        <Pencil />
+      </button>
       <button disabled={busy || !clips.length} onClick={() => void run({
         kind: "restoreStoryOrder",
         expectedRevision: state.revision
@@ -605,6 +613,7 @@ export function EditStep({
       </div>
       <p className="pro-timeline-status" role="status">{draft ? `Trimming ${draft.sourceIn.toFixed(3)}s → ${draft.sourceOut.toFixed(3)}s · ${(draft.sourceOut - draft.sourceIn).toFixed(3)}s effective` : `${stamp(time)} / ${stamp(total)} · Non-destructive edits · Native audio preserved`}</p>
     </section>
+  {editingClip && saved.find(c => c.id === editingClip) && <ClipEditPanel projectId={projectId} state={state} clip={saved.find(c => c.id === editingClip)!} capability={capability} onClose={() => setEditingClip(null)} onState={onState} onGoToGenerate={onBackToGenerate} />}
   <dialog ref={dialog} className="pro-export-dialog" onCancel={() => setOpen(false)} onClose={() => setOpen(false)} aria-label="Export Film">
       <button className="pro-dialog-close" onClick={() => setOpen(false)} aria-label="Close export dialog">×</button>
       <p>Export your saved edit as one MP4. Export processing may incur usage charges.</p>

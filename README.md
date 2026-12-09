@@ -11,7 +11,7 @@ before configuring providers or applying database migrations. Run
 
 OmniNarrative is an English-language filmmaking studio: start with an idea or script, prepare scenes and shots, review characters and storyboards, generate independent video takes, then edit and export a film. Character references help condition generation; they do not guarantee likeness. Quality review and correction remain advisory and user-directed.
 
-The application uses Next.js/React/TypeScript, Prisma with PostgreSQL, Supabase authentication and storage, a durable scene worker, external text/image/video providers and an optional partner identity inference service. The video worker provides LTX generation and MP4 assembly. The Research Lab presents synthetic benchmarks and explicitly reviewed public research artifacts; it does not run experiments.
+The application uses Next.js/React/TypeScript, Prisma with PostgreSQL, Supabase authentication and storage, a durable scene worker, external text/image/video providers and an optional partner identity inference service. The video worker provides LTX generation and MP4 assembly.
 
 ## Setup and operation
 
@@ -27,14 +27,12 @@ Supabase requires `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` an
 
 FFmpeg and ffprobe must be available on the application server's PATH for representative-frame extraction; the export/video service has its own FFmpeg and runtime requirements. The application and worker need writable temporary storage. Long-running jobs require a durable worker process; an ephemeral web-only deployment is insufficient. Enforce ingress request-size, timeout and authenticated abuse limits; app-level multipart limits do not replace ingress protection or distributed rate limits. Do not automatically retry ambiguous provider submissions: a `needs_attention` job requires checking the provider before another paid request.
 
-## Workflow and research
+## Workflow
 
 1. **Setup:** enter an idea or preserve a pasted script; creative settings are optional.
 2. **Script & Characters:** review scenes, dialogue, shots, references and optional story-quality findings.
 3. **Generate Video:** generate and approve storyboards, request shot videos and explicitly select takes. Face and clothing checks are separate; unavailable evidence is not a mismatch.
 4. **Edit & Export:** assemble selected media, trim, arrange, caption and export MP4. Existing timeline clips do not silently switch takes.
-
-The public Research Lab is at `/research`; its [guide](docs/research/RESEARCH_LAB.md) explains the validated artifact format. Its available benchmark is developer-authored synthetic data, not real-world accuracy. The trained partner checkpoint, calibrated thresholds, human ratings and live comparative research remain pending. Story-level review does not establish video-to-script alignment.
 
 For a safe presentation and release checks, see [demonstration runbook](docs/DEMONSTRATION_RUNBOOK.md), [final testing checklist](docs/FINAL_TESTING_CHECKLIST.md), [implementation audit](docs/FINAL_IMPLEMENTATION_AUDIT.md) and [implementation closure](docs/IMPLEMENTATION_CLOSURE.md). These distinguish mocked results from live verification and paid operations.
 
