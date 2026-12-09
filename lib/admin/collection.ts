@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { buildAdminOverview, type AdminJobSource, type AdminWorkspaceSource } from "./metrics";
 import { recoverModalTimings } from "./modal-timings";
 import type { AdminOverview, AdminRequestRow } from "./types";
+import { buildVideoLab, type VideoLabJobSource, type VideoLabReport, type VideoLabWorkspaceSource } from "./video-lab";
 import { databaseErrorDetails } from "@/lib/studio/database-error";
 
 export type AdminSection = "generation" | "production" | "usage";
@@ -176,4 +177,50 @@ export async function loadAdminRequestDetail(id: string) {
     FROM "FilmWorkspace" w CROSS JOIN (VALUES ('shotEvaluations'),('storyQuality'),('renderJobs')) source(key)
     CROSS JOIN LATERAL jsonb_array_elements(${array(Prisma.sql`w.state->source.key`)}) e WHERE e->>'id' = ${id} LIMIT 1`);
   return supplemental[0]?.detail ?? null;
+}
+
+type VideoLabWorkspaceRow = { id: string; title: string; scenes: VideoLabWorkspaceSource["scenes"]; characters: VideoLabWorkspaceSource["characters"]; takes: VideoLabWorkspaceSource["takes"]; evaluations: VideoLabWorkspaceSource["evaluations"]; selected: Record<string, string> | null };
+
+/** Compact, content-free projection: no prompts, dialogue, names or media addresses leave the database. */
+async function videoLabSource() {
+  return cached("video-lab", async () => {
+    const [workspaceRows, jobRows] = await Promise.all([
+      timedAdminQuery("video-lab-workspaces", () => prisma.$queryRaw<VideoLabWorkspaceRow[]>`SELECT w.id, w.title,
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', s->'id', 'title', s->'title', 'shots',
+          (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', p->'id', 'characterIds', ${array(Prisma.sql`p->'characterIds'`)}, 'expectedSeconds', p->'expectedSeconds')), '[]'::jsonb)
+            FROM jsonb_array_elements(${array(Prisma.sql`s->'plannedShots'`)}) p))), '[]'::jsonb)
+          FROM jsonb_array_elements(${array(Prisma.sql`w.state->'scenes'`)}) s) AS scenes,
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', c->'id', 'trained', c->'generation'->>'source' = 'trained')), '[]'::jsonb)
+          FROM jsonb_array_elements(${array(Prisma.sql`w.state->'characters'`)}) c) AS characters,
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', t->'id', 'sceneId', t->'sceneId', 'shotId', t->'shotId', 'createdAt', t->'createdAt',
+          'duration', t->'duration', 'durationSource', t->'durationSource', 'intendedSeconds', t->'intendedSeconds', 'providerSeconds', t->'providerSeconds',
+          'requiresTrimReview', t->'requiresTrimReview', 'stale', t->'stale', 'corrected', t->'correction' IS NOT NULL AND t->'correction' <> 'null'::jsonb,
+          'edited', COALESCE(t->>'prompt', '') LIKE '%Requested revision (change only this%', 'recipeVersion', t->'recipeVersion')), '[]'::jsonb)
+          FROM jsonb_array_elements(${array(Prisma.sql`w.state->'shotVideoTakes'`)}) t) AS takes,
+        (SELECT COALESCE(jsonb_agg(jsonb_build_object('takeId', e->'takeId', 'status', e->'status', 'createdAt', e->'createdAt', 'completedAt', e->'completedAt',
+          'durationMs', e->'durationMs', 'modelVersion', e->'modelVersion', 'policyVersion', e->'policyVersion',
+          'evidenceFrames', jsonb_array_length(${array(Prisma.sql`e->'evidence'`)}), 'error', e->'error'->'message',
+          'results', (SELECT COALESCE(jsonb_agg(jsonb_build_object('face', jsonb_build_object('status', r->'face'->'status', 'score', r->'face'->'score'),
+            'clothing', jsonb_build_object('status', r->'clothing'->'status', 'score', r->'clothing'->'score'))), '[]'::jsonb)
+            FROM jsonb_array_elements(${array(Prisma.sql`e->'results'`)}) r))), '[]'::jsonb)
+          FROM jsonb_array_elements(${array(Prisma.sql`w.state->'shotEvaluations'`)}) e) AS evaluations,
+        CASE WHEN jsonb_typeof(w.state->'selectedShotVideos') = 'object' THEN w.state->'selectedShotVideos' ELSE '{}'::jsonb END AS selected
+        FROM "FilmWorkspace" w WHERE jsonb_array_length(${array(Prisma.sql`w.state->'shotVideoTakes'`)}) > 0
+        ORDER BY w."updatedAt" DESC, w.id DESC LIMIT 500`),
+      timedAdminQuery("video-lab-jobs", () => prisma.$queryRaw<(AdminJobSource & { requestId: string })[]>`SELECT ${jobProjection}, j."requestId"
+        FROM "FilmSceneJob" j JOIN "FilmWorkspace" w ON w.id = j."workspaceId"
+        WHERE j.kind = 'video' AND j."snapshot"->'shotVideo' IS NOT NULL AND j."snapshot"->'shotVideo' <> 'null'::jsonb
+        ORDER BY j."createdAt" DESC, j.id DESC LIMIT ${MAX_JOBS}`),
+    ]);
+    const workspaces: VideoLabWorkspaceSource[] = workspaceRows.map(row => ({ ...row, selected: row.selected ?? {} }));
+    const jobs: VideoLabJobSource[] = jobRows.map(job => {
+      const request = buildAdminOverview([job], []).requests[0];
+      return { requestId: job.requestId, workspaceId: job.workspaceId, status: job.status, attempts: job.attempts, createdAt: job.createdAt, updatedAt: job.updatedAt, costUsd: request.costUsd, estimatedCostUsd: request.costEstimate?.costUsd ?? null };
+    });
+    return { report: buildVideoLab(workspaces, jobs), generatedAt: new Date().toISOString() };
+  });
+}
+
+export async function loadVideoLab(): Promise<VideoLabReport> {
+  return (await videoLabSource()).report;
 }

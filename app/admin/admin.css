@@ -132,3 +132,12 @@
 .admin-dialog { color:#f0f3ed; background:#181e19; border-color:#53634e; }
 .admin-dialog::backdrop { background:rgb(0 0 0 / 68%); }
 .admin-dialog footer { background:#181e19; border-color:#354237; }
+
+/* Evaluation lab */
+.admin-facts { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:10px 16px; margin:12px 0 0; }
+.admin-facts dt { font-size:12px; color:var(--admin-muted,#5d6a5f); }
+.admin-facts dd { margin:2px 0 0; font-size:14px; font-weight:600; overflow-wrap:anywhere; }
+.admin-filters { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:14px 0; }
+.admin-filters button[aria-pressed=true] { background:var(--admin-dark); color:white; }
+.admin-filters input[type=search] { flex:1 1 220px; min-height:38px; border:1px solid var(--line,#dfe3db); border-radius:8px; padding:6px 12px; font:inherit; }
+.admin-link { display:block; margin-top:6px; padding:0; border:0; background:transparent; color:inherit; text-decoration:underline; font-size:12px; cursor:pointer; }

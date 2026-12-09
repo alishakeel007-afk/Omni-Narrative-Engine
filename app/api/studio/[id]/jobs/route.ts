@@ -33,7 +33,7 @@ const schema = z.discriminatedUnion("action", [
     plan: z.boolean().optional(),
     instructions: z.string().trim().max(4000).optional(),
     storyboard: z.object({ shotId: z.string().min(1).max(300), expectedRevision: z.number().int().nonnegative() }).strict().optional(),
-    shotVideo: z.object({ shotId: z.string().min(1).max(300), storyboardId: z.string().min(1).max(100), expectedRevision: z.number().int().nonnegative(), providerSeconds: z.number().finite().positive().optional() }).strict().optional(),
+    shotVideo: z.object({ shotId: z.string().min(1).max(300), storyboardId: z.string().min(1).max(100), expectedRevision: z.number().int().nonnegative(), providerSeconds: z.number().finite().positive().optional(), editInstruction: z.string().trim().min(1).max(1500).optional() }).strict().optional(),
     correction: z.object({ takeId: z.string().min(1).max(100), evaluationId: z.string().min(1).max(100), characterId: z.string().min(1).max(100) }).strict().optional(),
   }),
   z.object({ action: z.enum(["cancel", "retry"]), jobId: z.string().uuid() }),

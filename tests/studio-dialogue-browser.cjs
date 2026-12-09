@@ -84,7 +84,7 @@ const expect = baseExpect.configure({ timeout: 10000 });
     await expect(page.locator("#new-dialogue-speech-s")).toContainText("choose 15s or longer");
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
     await page.getByRole("button", { name: "Show generate", exact: true }).click();
-    await page.getByText(/^Legacy scene-video workflow.*for historical projects$/).click();
+    await page.getByText("Earlier scene videos", { exact: true }).click();
     await page.getByRole("radio",{name:"Text only (no scene image)",exact:true}).check();
     await expect(page.getByRole("region", { name: "Video", exact: true })).toContainText("10s scene: aim for about 20 spoken words total");
     await page.getByRole("combobox", { name: "Video length", exact: true }).click();

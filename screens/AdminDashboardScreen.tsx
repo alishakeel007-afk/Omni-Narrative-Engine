@@ -5,10 +5,11 @@ import { Activity, AlertTriangle, BarChart3, CircleDollarSign, Clock3, Database,
 import type { AdminOverview, MetricDistribution } from "@/lib/admin/types";
 import { AdminUsersPanel } from "@/components/admin/users-panel";
 import { AdminRequestHistory } from "@/components/admin/request-history";
+import { AdminEvaluationLab } from "@/components/admin/evaluation-lab";
 import { buildAdminOverview } from "@/lib/admin/metrics";
 import type { AdminSection, AdminSectionData } from "@/lib/admin/collection";
 
-type View = "overview" | "generation" | "quality" | "failures" | "usage" | "workspaces" | "users";
+type View = "overview" | "generation" | "quality" | "lab" | "failures" | "usage" | "workspaces" | "users";
 
 const number = new Intl.NumberFormat("en-US");
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
@@ -66,7 +67,7 @@ export function AdminDashboardScreen({ initial }: { initial?: AdminOverview }) {
     // Only collect on entry or an explicit refresh, never continuously poll providers.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  const tabs: [View, string][] = [["overview", "Overview"], ["users", "Users"], ["generation", "Generation"], ["quality", "Consistency"], ["failures", "Errors"], ["usage", "Usage"], ["workspaces", "Stories"]];
+  const tabs: [View, string][] = [["overview", "Overview"], ["users", "Users"], ["generation", "Generation"], ["quality", "Consistency"], ["lab", "Evaluation lab"], ["failures", "Errors"], ["usage", "Usage"], ["workspaces", "Stories"]];
 
   return <main className="admin-shell">
     <section className="admin-hero">
@@ -76,7 +77,8 @@ export function AdminDashboardScreen({ initial }: { initial?: AdminOverview }) {
     <div className="admin-meta"><span>Metrics are cached for 30 seconds. Refresh after that interval for new data.</span>{ready("production") ? <span>{data.media.workspaces} stories</span> : null}{ready("generation") ? <span>{data.scope.jobsLoaded} of {data.scope.jobsTotal} queue requests</span> : null}{data.scope.jobsTruncated ? <strong>Generation and cost metrics cover the latest {data.scope.jobsLoaded} queue requests. History pages can access older requests.</strong> : null}</div>
     <nav className="admin-tabs" aria-label="Admin dashboard sections">{tabs.map(([id, label]) => <button key={id} type="button" aria-current={view === id ? "page" : undefined} onClick={() => setView(id)}>{label}</button>)}</nav>
     {view === "users" ? <AdminUsersPanel /> : null}
-    {view !== "users" ? <div className="admin-section-status">{(["generation", "production", "usage"] as const).map(section => <div key={section}><strong>{section === "production" ? "Stories and consistency" : section === "usage" ? "Costs and usage" : "Generation"}</strong><span>{sections[section].loading ? "Loading..." : sections[section].updated ? `Last updated ${when(sections[section].updated!)}` : "Not loaded"}</span>{sections[section].error ? <p role="alert" className="admin-error">{sections[section].error}{sections[section].updated ? " Previously loaded data is shown." : ""} <button type="button" onClick={() => void refreshSection(section)}>Retry {section}</button></p> : null}</div>)}</div> : null}
+    {view === "lab" ? <AdminEvaluationLab /> : null}
+    {view !== "users" && view !== "lab" ? <div className="admin-section-status">{(["generation", "production", "usage"] as const).map(section => <div key={section}><strong>{section === "production" ? "Stories and consistency" : section === "usage" ? "Costs and usage" : "Generation"}</strong><span>{sections[section].loading ? "Loading..." : sections[section].updated ? `Last updated ${when(sections[section].updated!)}` : "Not loaded"}</span>{sections[section].error ? <p role="alert" className="admin-error">{sections[section].error}{sections[section].updated ? " Previously loaded data is shown." : ""} <button type="button" onClick={() => void refreshSection(section)}>Retry {section}</button></p> : null}</div>)}</div> : null}
 
     {view === "overview" ? <>
       <section className="admin-card-grid">

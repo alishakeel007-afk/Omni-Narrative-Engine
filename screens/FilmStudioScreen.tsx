@@ -357,6 +357,7 @@ export default function FilmStudioScreen() {
                 onState={acceptServerState}
                 onEdit={(operation) => act({ action: "clipEdit", operation })}
                 onBackToGenerate={() => void goToStep("generate")}
+                capability={capability}
                 onAppend={(sceneId, shotId) => act({ action: "shotTimeline", operation: "append", sceneId, shotId, expectedRevision: state.revision }).then((ok) => { if (!ok) throw new Error("The shot could not be added."); })}
                 saveState={saveState}
               />
