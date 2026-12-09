@@ -17,6 +17,7 @@ import {
   logTrainingFailure,
 } from "@/lib/studio/character-training";
 import { assertPrivateStorageBucket, createPrivateSignedUrl, privateStorageOrigin } from "@/lib/supabase-storage";
+import { applyTriggerWordToCaption } from "@/lib/studio/character-training-caption";
 import { StudioError } from "@/lib/studio/errors";
 
 export const runtime = "nodejs";
@@ -55,7 +56,7 @@ export async function POST(request: Request, context: Context) {
     await assertPrivateStorageBucket(CHARACTER_TRAINING_BUCKET);
     const images = await Promise.all(accepted.map(async image => ({
       signedUrl: await createPrivateSignedUrl(CHARACTER_TRAINING_BUCKET, image.objectPath, 3600),
-      caption: image.caption!.trim(),
+      caption: applyTriggerWordToCaption(image.caption!.trim(), job.triggerToken),
     })));
     await claimCharacterTrainingJob({ userId: user.id, jobId: job.id, estimate });
 

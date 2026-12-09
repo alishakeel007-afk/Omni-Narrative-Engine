@@ -20,7 +20,7 @@ function makeJob(images, over = {}) {
   return {
     id: "job", userId: "u1", workspaceId: "w1", characterId: "c1", status: "draft",
     prepStatus: "running", prepPhase: "cropping", prepProgress: 0, prepError: null, prepMaxViews: 0, prepLeaseUntil: null,
-    totalSteps: 1000, images, ...over,
+    totalSteps: 1000, triggerToken: "omni-test12345", images, ...over,
   };
 }
 

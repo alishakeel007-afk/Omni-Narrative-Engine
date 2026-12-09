@@ -14,6 +14,7 @@ import {
   CHARACTER_TRAINING_STORED_MAX_SIDE,
   findOwnedCharacterTrainingJob,
 } from "@/lib/studio/character-training";
+import { applyTriggerWordToCaption } from "@/lib/studio/character-training-caption";
 import { trainingImageSummary } from "@/lib/studio/character-training-steps";
 import { assertPrivateStorageBucket, deletePrivateStorageObjects, uploadPrivateStorageObject } from "@/lib/supabase-storage";
 import { StudioError } from "@/lib/studio/errors";
@@ -98,7 +99,7 @@ export async function POST(request: Request, context: Context) {
         objectPath: path,
         kind: "uploaded",
         angle: description.angle,
-        caption: description.caption,
+        caption: applyTriggerWordToCaption(description.caption, job.triggerToken),
         reviewStatus: "accepted",
         width,
         height,

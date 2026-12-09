@@ -49,14 +49,20 @@ from training_config import (
 
 
 APP_NAME = "omninarrative-ltx25-character-training"
-MODELS_VOLUME = "omninarrative-ltx25-models"
+# Overridable so a different Modal workspace can point at its own model volume and
+# Hugging Face secret; the defaults are the original workspace's names.
+MODELS_VOLUME = os.getenv("LTX_MODELS_VOLUME", "omninarrative-ltx25-models")
+HF_SECRET_NAME = os.getenv("LTX_HF_SECRET", "my-huggingface-secret")
+API_SECRET_NAME = os.getenv("CHARACTER_TRAINING_API_SECRET", "omni-character-training-api")
+# Containers re-import this module without the deploy-time shell, so bake the names in.
+CONTAINER_ENV = {"LTX_MODELS_VOLUME": MODELS_VOLUME, "LTX_HF_SECRET": HF_SECRET_NAME, "CHARACTER_TRAINING_API_SECRET": API_SECRET_NAME}
 RUNS_VOLUME = "omninarrative-ltx25-character-runs-v2"
 TRAINER_ROOT = "/opt/LTX-2/packages/ltx-trainer"
 TRAINER_PYTHON = "/opt/LTX-2/.venv/bin/python"
 
 app = modal.App(APP_NAME)
-hf_secret = modal.Secret.from_name(os.getenv("LTX_HF_SECRET", "my-huggingface-secret"))
-training_api_secret = modal.Secret.from_name(os.getenv("CHARACTER_TRAINING_API_SECRET", "omni-character-training-api"))
+hf_secret = modal.Secret.from_name(HF_SECRET_NAME)
+training_api_secret = modal.Secret.from_name(API_SECRET_NAME)
 
 # The inference app already owns this v1 volume. Reuse it so the large packed
 # Gemma encoder is not downloaded twice. A new v2 volume stores datasets/runs.
@@ -72,6 +78,7 @@ control_image = (
         "Pillow==11.3.0",
         "PyYAML==6.0.3",
     )
+    .env(CONTAINER_ENV)
     .add_local_file(str(FOLDER / "augment_faces.py"), "/root/augment_faces.py", copy=True)
     .add_local_file(str(FOLDER / "training_config.py"), "/root/training_config.py", copy=True)
     .add_local_file(str(FOLDER / "dataset_tools.py"), "/root/dataset_tools.py", copy=True)
@@ -97,7 +104,10 @@ trainer_image = (
         "PYTHONUNBUFFERED": "1",
         "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
         "TOKENIZERS_PARALLELISM": "false",
+        **CONTAINER_ENV,
     })
+    # app.py imports augment_faces at module level, so every function's image needs it.
+    .add_local_file(str(FOLDER / "augment_faces.py"), "/root/augment_faces.py", copy=True)
     .add_local_file(str(FOLDER / "training_config.py"), "/root/training_config.py", copy=True)
     .add_local_file(str(FOLDER / "dataset_tools.py"), "/root/dataset_tools.py", copy=True)
 )
