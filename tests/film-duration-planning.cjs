@@ -152,11 +152,36 @@ function fixture(trained, target) {
   assert.match(prompts[1], /does not meet the 120s target/);
   assert.equal(generatedDurationProblem(corrected.scenes, 120), null);
   replies = [shortPlan, shortPlan]; prompts = [];
-  await assert.rejects(
-    () => ai.generateFilmScript({state:recovery.state,idea:recovery.state.roughIdea}),
-    /could not produce a usable cinematic plan near the 120s target/,
-  );
-  assert.equal(recovery.state.scenes.length, 0, 'A repeated short response is rejected before the workspace changes.');
+  const shortDraft = await ai.generateFilmScript({state:recovery.state,idea:recovery.state.roughIdea});
+  assert.equal(prompts.length, 2, 'Correction stays bounded');
+  const notices = ai.applyFilmScript(recovery.state, shortDraft);
+  assert(notices.some(message => /duration review/i.test(message)));
+  assert(recovery.state.scenes.some(scene => scene.plannedShots?.length), 'Usable timed shots are preserved as a draft');
+
+  const fortyFive = fixture(false, 30);
+  fortyFive.state.storyPlan.targetSeconds = 45;
+  const invalidContext = structuredClone(fortyFive.script);
+  for (const scene of invalidContext.scenes) for (const shot of scene.shots) shot.durationSeconds = 7.5;
+  delete invalidContext.scenes[0].shots[0].camera;
+  replies = [invalidContext, invalidContext]; prompts = [];
+  const originalWarn = console.warn; const warnings = [];
+  console.warn = (...args) => warnings.push(args);
+  try {
+    const draft = await ai.generateFilmScript({state:fortyFive.state,idea:fortyFive.state.roughIdea});
+    const draftNotices = ai.applyFilmScript(fortyFive.state, draft);
+    assert(draftNotices.some(message => /review before production/i.test(message)));
+    assert(fortyFive.state.scenes[0].plannedShots.length > 1, 'Other valid shots are retained');
+    const {resolveShotVisualContext} = loadTs('lib/film/shot-visual-context.ts');
+    const scene = fortyFive.state.scenes[0];
+    assert(resolveShotVisualContext(fortyFive.state, scene, scene.plannedShots[0]).warnings.some(message => /Camera direction/.test(message)));
+    assert(!resolveShotVisualContext(fortyFive.state, scene, scene.plannedShots[1]).warnings.some(message => /Camera direction/.test(message)));
+  } finally { console.warn = originalWarn; }
+  assert.equal(prompts.length, 2);
+  assert.match(prompts[1], /Keep all fields required.*starting frames, cameras and visible cast/);
+  const diagnostic = JSON.parse(warnings.find(item => item[0].includes('validation failed') && item[1].includes('corrected'))[1]);
+  assert.equal(diagnostic.first.shotCount, 6);
+  assert.equal(diagnostic.corrected.durationSeconds, 45);
+  assert(diagnostic.corrected.issues.some(issue => issue.category === 'shot_visual_context'));
 
   const context = fixture(false, undefined);
   context.state.scenes = [{id:'existing',title:'Existing scene',visualAction:'A character waits.',characterIds:[],dialogues:[],takes:[]}];

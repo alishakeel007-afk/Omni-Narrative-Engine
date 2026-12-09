@@ -483,6 +483,7 @@ export type PlannedShot = {
   visualContext?: ShotVisualContext;
   locationOverride?: string;
   castReview?: boolean;
+  durationReview?: boolean;
   narrativeReview?: boolean;
   id: string;
   sceneId: string;

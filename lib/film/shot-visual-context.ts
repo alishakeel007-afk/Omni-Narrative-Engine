@@ -14,9 +14,10 @@ export function resolveShotVisualContext(state: StudioState, scene: StudioScene,
   const global = [state.creativeBrief?.setting, state.visualBible?.environment].some(value => value?.trim() && value.trim() === sceneLocation);
   const location = shotLocation || (!global ? sceneLocation : "") || "";
   const warnings: string[] = [];
-  if (!location) warnings.push("A shot-specific location is not available. Review the opening frame and set a location before production.");
-  if (!shot.startingFrame?.trim()) warnings.push("Starting frame is missing. Review the initial pose and relevant prop contact.");
-  if (!shot.camera?.trim()) warnings.push("Camera direction is missing. Choose the intended framing before production.");
+  const missing = (value?: string) => !value?.trim() || /^(?:unknown|unspecified|n\/?a|not applicable|as directed|same|tbd|shot-specific place)$/i.test(value.trim());
+  if (missing(location)) warnings.push("A shot-specific location is not available. Review the opening frame and set a location before production.");
+  if (missing(shot.startingFrame)) warnings.push("Starting frame is missing. Review the initial pose and relevant prop contact.");
+  if (missing(shot.camera)) warnings.push("Camera direction is missing. Choose the intended framing before production.");
   const nonVisible = state.characters.filter(person=>!shot.characterIds.includes(person.id));
   for(const person of nonVisible) {
     const escaped=person.name.trim().replace(/[.*+?^${}()|[\]\\]/g,"\\$&");

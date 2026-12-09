@@ -9,10 +9,18 @@ import { resolveVideoGeneration } from "@/lib/film/character-generation";
 import { storyboardApprovalCurrent } from "./storyboard-approval";
 import { verifyStoryboardAsset } from "./storyboard-asset";
 import { resolveShotVisualContext } from "@/lib/film/shot-visual-context";
+import { trainedShotCompositionProblem } from "@/lib/film/character-generation";
+import { estimateSpokenSeconds, speechBudgetSeconds } from "@/lib/film/dialogue";
 
 function assertVisualContext(state: Parameters<typeof resolveShotVisualContext>[0], scene: Parameters<typeof resolveShotVisualContext>[1], shot: Parameters<typeof resolveShotVisualContext>[2]) {
   if (shot.promptRecipe !== "film-bible-9") return;
   const warnings = resolveShotVisualContext(state,scene,shot).warnings;
+  if (shot.castReview) warnings.push("Confirm the visible cast in the shot editor before production.");
+  if (shot.durationReview) warnings.push("Confirm the estimated shot duration in the shot editor before production.");
+  const composition = trainedShotCompositionProblem(state.characters, shot.characterIds);
+  if (composition) warnings.push(composition);
+  const speech = scene.dialogues.filter(line => line.id && shot.dialogueIds.includes(line.id)).reduce((sum, line) => sum + estimateSpokenSeconds(line.text), 0);
+  if (speech > speechBudgetSeconds(shot.expectedSeconds)) warnings.push("The estimated dialogue exceeds this shot's duration. Review its timing before production.");
   if (warnings.length) throw new Error(`Review shot direction before generation: ${warnings.join(" ")}`);
 }
 

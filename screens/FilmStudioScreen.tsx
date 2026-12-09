@@ -269,10 +269,6 @@ export default function FilmStudioScreen() {
         </header>
 
 
-        {error ? (
-          <ErrorNotice message={error} className="mt-5" />
-        ) : null}
-
         {notices.length ? (
           <details className="studio-notice-list mt-5" open={noticesOpen} onToggle={event => setNoticesOpen(event.currentTarget.open)}><summary>Workspace updates</summary><ul role="status" className="space-y-1.5">
             {notices.map((notice) => (

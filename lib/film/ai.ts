@@ -219,17 +219,41 @@ function projectContext(state: StudioState) {
 }
 
 /** Parses, and on failure re-asks once with the specific problems named. */
-async function askTyped<T extends z.ZodType>(schema: T, prompt: string, failureMessage?: string): Promise<z.infer<T>> {
-  const first = schema.safeParse(await askModel(prompt));
+async function askTyped<T extends z.ZodType>(schema: T, prompt: string, failureMessage?: string, draftSchema?: z.ZodType<z.infer<T>>): Promise<z.infer<T>> {
+  const firstReply = await askModel(prompt);
+  const first = schema.safeParse(firstReply);
   if (first.success) return first.data;
-  const corrected = schema.safeParse(
-    await askModel(
+  if (failureMessage) console.warn("[story-planning] initial validation failed", JSON.stringify({ issueCount: first.error.issues.length, codes: first.error.issues.map(issue => issue.code) }));
+  let correctedReply: unknown;
+  try { correctedReply = await askModel(
       `${prompt}\n\nYour previous response was rejected for: ${JSON.stringify(
         first.error.issues.map(({ path, message }) => ({ path, message })),
-      )}. Return the complete corrected response. Omit optional fields you cannot supply.`,
-    ),
-  );
+      )}. Return the complete corrected response. ${failureMessage ? "Keep all fields required by the planning constraints, including timed shots, their locations, starting frames, cameras and visible cast. Omit only fields that are genuinely optional." : "Omit optional fields you cannot supply."}`,
+  ); } catch (error) {
+    const initialDraft = draftSchema?.safeParse(firstReply);
+    if (!initialDraft?.success) throw error;
+    console.warn("[story-planning] correction request failed; retaining structurally valid draft", JSON.stringify({ issueCount: first.error.issues.length }));
+    return initialDraft.data;
+  }
+  const corrected = schema.safeParse(correctedReply);
   if (corrected.success) return corrected.data;
+  if (failureMessage) {
+    const diagnostic = (reply: unknown, issues: typeof first.error.issues) => {
+      const scenes = reply && typeof reply === "object" && "scenes" in reply && Array.isArray(reply.scenes) ? reply.scenes : null;
+      if (!scenes) return { sceneCount: null, shotCount: null, durationSeconds: null, issues: issues.map(({ code }) => ({ path: [], code, category: "other_validation" })) };
+      const shots = scenes.flatMap(scene => scene && typeof scene === "object" && Array.isArray(scene.shots) ? scene.shots : []);
+      const durations = shots.map(shot => shot && typeof shot === "object" ? shot.durationSeconds : undefined);
+      const known = new Set(["scenes", "shots", "visualContext", "location", "startingFrame", "camera", "visibleCharacters", "durationSeconds", "characters", "dialogues", "lines"]);
+      return { sceneCount: scenes.length, shotCount: shots.length, durationSeconds: durations.length && durations.every(value => typeof value === "number" && Number.isFinite(value)) ? durations.reduce((sum, value) => sum + value, 0) : null, issues: issues.map(({ path, code, message }) => ({ path: path.map(part => typeof part === "number" || known.has(String(part)) ? part : "other"), code, category: message.startsWith("Provide a specific current location") ? "shot_visual_context" : /(?:film|cinematic coverage|timed shots|shots for the current film exporter)/i.test(message) ? "duration_or_shot_limit" : "other_validation" })) };
+    };
+    console.warn("[story-planning] validation failed", JSON.stringify({ first: diagnostic(firstReply, first.error.issues), corrected: diagnostic(correctedReply, corrected.error.issues) }));
+  }
+  if (draftSchema) {
+    const draft = draftSchema.safeParse(correctedReply);
+    if (draft.success) return draft.data;
+    const initialDraft = draftSchema.safeParse(firstReply);
+    if (initialDraft.success) return initialDraft.data;
+  }
   // Model output problems are upstream failures, never the user's fault.
   throw new StudioError(
     failureMessage ?? "The assistant could not produce a usable response. Your project is unchanged; please try again.",
@@ -315,16 +339,7 @@ export async function generateFilmScript(input: {
     const match = line.match(/^\s*([\p{L}][\p{L} .'-]{0,60}):\s*(\S.*?)\s*$/u);
     return match && !NARRATOR.test(match[1].trim()) && !/^(?:scene|int|ext|title|act|cut|fade|setting|time|location)$/i.test(match[1].trim()) ? [{ character: match[1].trim().toLocaleLowerCase(), text: match[2].replace(/\s+/g, " ").trim().replace(/^["\u201c]|["\u201d]$/g, "").toLocaleLowerCase() }] : [];
   });
-  const schema = filmScriptSchema
-    .superRefine((script, context) => {
-      const problem = generatedDurationProblem(script.scenes, input.state.storyPlan?.targetSeconds);
-      if (problem) context.addIssue({ code: "custom", message: problem });
-      for (const [sceneIndex,scene] of script.scenes.entries()) for (const [shotIndex,shot] of (scene.shots ?? []).entries()) {
-        const location=shot.visualContext?.location?.trim() || scene.direction?.location?.trim();
-        const isPlaceholder=(value?:string)=>!value?.trim() || /^(?:unknown|unspecified|n\/?a|not applicable|as directed|same|tbd|shot-specific place)$/i.test(value.trim());
-        if (isPlaceholder(location) || isPlaceholder(shot.startingFrame) || isPlaceholder(shot.camera) || !shot.visibleCharacters) context.addIssue({code:"custom",path:["scenes",sceneIndex,"shots",shotIndex],message:"Provide a specific current location, initial state, camera and explicit visible cast for this shot; do not use placeholder values."});
-      }
-    })
+  const draftSchema = filmScriptSchema
     .refine(script => script.scenes.every(scene => {
       const involvesTrained = [...scene.characters, ...scene.dialogues.map(line => line.character)].some(name => trainedNames.has(name.trim().toLowerCase()));
       if (involvesTrained && (!scene.shots?.length || scene.shots.some(shot => shot.visibleCharacters === undefined))) return false;
@@ -338,6 +353,15 @@ export async function generateFilmScript(input: {
       "Include every character the writer created, with the same name.")
     .refine((script) => characterCount === undefined || script.characters.length === Math.max(characterCount, cast.length),
       `List exactly ${characterCount} characters.`);
+  const schema = draftSchema.superRefine((script, context) => {
+      const problem = generatedDurationProblem(script.scenes, input.state.storyPlan?.targetSeconds);
+      if (problem) context.addIssue({ code: "custom", message: problem });
+      for (const [sceneIndex,scene] of script.scenes.entries()) for (const [shotIndex,shot] of (scene.shots ?? []).entries()) {
+        const location=shot.visualContext?.location?.trim() || scene.direction?.location?.trim();
+        const isPlaceholder=(value?:string)=>!value?.trim() || /^(?:unknown|unspecified|n\/?a|not applicable|as directed|same|tbd|shot-specific place)$/i.test(value.trim());
+        if (isPlaceholder(location) || isPlaceholder(shot.startingFrame) || isPlaceholder(shot.camera) || !shot.visibleCharacters) context.addIssue({code:"custom",path:["scenes",sceneIndex,"shots",shotIndex],message:"Provide a specific current location, initial state, camera and explicit visible cast for this shot; do not use placeholder values."});
+      }
+    });
   const prompt = `You are a story director building a short story with a writer. Respond in JSON ONLY matching: {"title":"...","premise":"...","world":"visual style and setting","characters":[{"name":"...","narrativeRole":"...","personality":"...","motivation":"...","background":"...","relationships":"...","appearance":"permanent face, hair, age and build only","wardrobeDefault":"clothing and removable accessories"}],"scenes":[{"title":"...","visualAction":"...","characters":["names"],"dialogues":[{"character":"name","text":"line"}],"shots":[{"visualAction":"...","lines":[1],"startingFrame":"initial pose, placement, environment and props","visualContext":{"locationId":"stable identifier reused when returning to the same place","location":"shot-specific place","timeOfDay":"current time","lighting":"current illumination","weather":"if relevant","transition":"only an intended transition","essentialText":"only exact authored narrative text"},"camera":"camera angle and framing","framing":"...","movement":"...","composition":"...","continuity":"...","purpose":"...","visibleCharacters":["name"],"durationSeconds":3,"durationRationale":"..."}]}]}.
 
 ${scriptRules(seconds)}
@@ -357,7 +381,7 @@ ${INJECTION_GUARD}
 Current project: ${projectContext(input.state)}
 ${input.sourceScript ? `The writer supplied this existing script. The script is authoritative: preserve its characters, events, dialogue verbatim and order. Creative preferences only guide visual adaptation and must never alter the narrative or dialogue. Do not add saved characters absent from the source to its plot. Restructure it into scenes rather than replacing it:\n${input.sourceScript}` : `The writer's idea:\n${input.idea}`}`;
 
-  return askTyped(schema, prompt, input.state.storyPlan?.targetSeconds ? `The assistant could not produce a usable cinematic plan near the ${input.state.storyPlan.targetSeconds}s target. Your project is unchanged. Review the target or develop more narrative coverage before production; no footage was generated.` : undefined);
+  return askTyped(schema, prompt, input.state.storyPlan?.targetSeconds ? `The assistant could not produce a valid story and shot plan for the ${input.state.storyPlan.targetSeconds}s target. Your project is unchanged and no footage was generated. Check the server validation details before trying again.` : undefined, draftSchema);
 }
 
 export type AssistField =
@@ -737,8 +761,15 @@ export function applyFilmScript(state: StudioState, script: FilmScript): string[
         };
       });
       const planning = prepareMissingShotPlans(state, clipCapability().options, undefined, true);
-      for (const scene of planning.prepared) for (const shot of scene.plannedShots ?? [])
+      for (const scene of planning.prepared) for (const shot of scene.plannedShots ?? []) {
+        const beat = scene.beats?.find(item => shot.id.endsWith(`:${encodeURIComponent(item.id)}`));
+        if (state.storyPlan?.targetSeconds && (!beat || beat.durationSeconds === undefined)) shot.durationReview = true;
         shot.requirementsRevision = `v1:${createHash("sha256").update(plannedShotRequirements(state, scene, shot)).digest("hex")}`;
+      }
+      const missingDirection = planning.prepared.flatMap(scene => (scene.plannedShots ?? []).filter(shot => shot.castReview || shot.durationReview || !shot.camera?.trim() || !shot.startingFrame?.trim() || !(shot.locationOverride || shot.visualContext?.location || scene.direction?.location)));
+      if (missingDirection.length) notices.push(`${missingDirection.length} shot(s) need direction, cast or duration review before production. Open the shot editor to resolve them.`);
+      const generatedTiming = generatedDurationProblem(script.scenes, state.storyPlan?.targetSeconds);
+      if (generatedTiming) notices.push(`Draft needs duration review: ${generatedTiming}`);
       if (planning.skipped.length) notices.push(`${planning.skipped.length} scene(s) need shot planning: ${planning.skipped.map(item => `${state.scenes.find(scene => scene.id === item.sceneId)?.title || "Scene"}: ${item.reason}`).join(" ")}`);
       const runtime = runtimePlanSummary(state);
       if (runtime.notice) notices.push(runtime.notice);
