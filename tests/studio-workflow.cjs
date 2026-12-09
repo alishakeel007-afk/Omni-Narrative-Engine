@@ -27,6 +27,8 @@ class StudioError extends Error {
     edits: {},
   });
   const deletes = [];
+  let saveCalls = 0;
+  let modelCalls = 0;
 
   const next = {
     NextResponse: {
@@ -41,6 +43,7 @@ class StudioError extends Error {
       return { project: { id, userId: owner }, state: structuredClone(saved) };
     },
     saveStudio: async (loaded, state) => {
+      saveCalls++;
       saved = { ...state, revision: loaded.state.revision + 1 };
       return saved;
     },
@@ -77,7 +80,7 @@ class StudioError extends Error {
     // call is replaced.
     "@/lib/film/ai": {
       ...loadTs("lib/film/ai.ts", {
-        "@/lib/studio/ai": { askModel: async () => scriptReply },
+        "@/lib/studio/ai": { askModel: async () => { modelCalls++; return scriptReply; } },
         "@/lib/studio/store": { StudioError },
       }),
       generateFilmScript: async () => scriptReply,
@@ -233,6 +236,93 @@ class StudioError extends Error {
   assert.equal(state.directionMode, "director");
   assert.equal((await workflow({ directionMode: "auto" })).status, 400);
   saved = { ...saved, scenes: [], directionMode: undefined, autoDirected: undefined };
+
+  // --- saved generated beats complete only the safe missing scene ----------
+  const { trainedCharacters } = loadTs("lib/film/character-generation.ts");
+  const trainedCast = trainedCharacters.map(item => ({
+    id: item.id,
+    name: item.name,
+    appearance: item.description,
+    locked: false,
+    origin: "user",
+    generation: { source: "trained", characterId: item.id, artifactId: item.artifactId, artifactVersion: item.artifactVersion },
+  }));
+  const historySeconds = [8, 9, 10, 12, 7, 11, 10, 7, 8, 12];
+  const historyScene = {
+    id: "history", title: "Existing coverage", description: "Ali waits in the station.",
+    visualAction: "Ali waits in the station.", characterIds: ["ali"], dialogues: [], takes: [],
+    plannedShots: historySeconds.map((expectedSeconds, index) => ({
+      id: `history-shot-${index + 1}`, sceneId: "history", visualAction: `Existing shot ${index + 1}`,
+      dialogueIds: [], characterIds: ["ali"], expectedSeconds, camera: "Medium shot",
+      wardrobe: {}, referenceIds: [],
+    })),
+  };
+  const confrontation = {
+    id: "scene-6", title: "Confronting Nadeem", description: "Ali confronts Nadeem by phone.",
+    visualAction: "Ali confronts Nadeem by phone; Nadeem confesses that he used the money to save the company.",
+    characterIds: ["ali", "nadeem"], takes: [],
+    dialogues: [
+      { id: "scene-6-line-1", character: "Ali", text: "You moved the money and left everyone else to take the blame." },
+      { id: "scene-6-line-2", character: "Nadeem", text: "I used it to save the company, and there was no other choice." },
+    ],
+    beats: [
+      { id: "nadeem-confession", visualAction: "Nadeem speaks into his phone, exhausted but resolute.", dialogueIds: ["scene-6-line-2"], visibleCharacterIds: ["nadeem"], durationSeconds: 14 },
+      { id: "ali-listening", visualAction: "Ali listens in stunned silence.", dialogueIds: ["scene-6-line-1"], visibleCharacterIds: ["ali"], durationSeconds: 9 },
+    ],
+  };
+  const aftermath = {
+    id: "scene-8", title: "Aftermath and Dawn", description: "Ali answers a call at dawn.",
+    visualAction: "Ali answers a call while Hashir and Nadeem wait for the outcome.",
+    characterIds: ["ali", "hashir", "nadeem"], takes: [],
+    dialogues: [
+      { id: "scene-8-line-1", character: "Ali", text: "We made it to morning." },
+      { id: "scene-8-line-2", character: "Anonymous Caller", text: "The number is disconnected." },
+    ],
+    beats: [
+      { id: "ali-at-dawn", visualAction: "Ali answers the phone as dawn reaches the platform.", dialogueIds: ["scene-8-line-1"], visibleCharacterIds: ["ali"], durationSeconds: 6 },
+      { id: "hashir-waits", visualAction: "Hashir watches Ali, waiting for the call to end.", dialogueIds: [], visibleCharacterIds: ["hashir"], durationSeconds: 8 },
+      { id: "caller-response", visualAction: "Ali listens to the caller, his expression changing.", dialogueIds: ["scene-8-line-2"], visibleCharacterIds: ["ali"], durationSeconds: 8 },
+    ],
+  };
+  saved = normalizeStudioState({
+    version: 2, revision: 40, title: "The Mastermind's Gambit", premise: "A financial betrayal threatens the company.",
+    world: "A railway platform at dawn.", language: "en", storyPlan: { sceneCount: 9, characterCount: 3, targetSeconds: 150 },
+    characters: trainedCast, scenes: [historyScene, confrontation, aftermath], messages: [], timeline: [], edits: {},
+  });
+  const unchangedHistory = structuredClone(saved.scenes[0].plannedShots);
+  const startingRevision = saved.revision;
+  const initialSaveCalls = saveCalls;
+  const initialModelCalls = modelCalls;
+  response = await post({ action: "planMissingShots", expectedRevision: saved.revision });
+  assert.equal(response.status, 200);
+  const partialPlanBody = await response.json();
+  assert.equal(partialPlanBody.state.scenes.reduce((total, item) => total + (item.plannedShots ?? []).length, 0), 13);
+  assert.deepEqual(partialPlanBody.shotPlanning.prepared.map(item => [item.title, item.shotCount]), [["Aftermath and Dawn", 3]]);
+  assert.equal(partialPlanBody.shotPlanning.prepared[0].durationSeconds, 22);
+  assert.equal(partialPlanBody.shotPlanning.skipped[0].title, "Confronting Nadeem");
+  assert.match(partialPlanBody.shotPlanning.skipped[0].reason, /out of story order/);
+  assert.match(partialPlanBody.notices[0], /Aftermath and Dawn: 3 shots, 22s/);
+  assert.equal(saved.revision, startingRevision + 1);
+  assert.deepEqual(saved.scenes[0].plannedShots, unchangedHistory, "Already-valid shots remain untouched");
+  assert.equal(saved.storyPlan.targetSeconds, 150, "A partial plan is not rejected by complete-film target validation");
+  assert.ok(saved.scenes.find(item => item.id === "scene-8").plannedShots.every(shot => shot.characterIds.length <= 1));
+  assert.deepEqual(saved.scenes.find(item => item.id === "scene-8").plannedShots.flatMap(shot => shot.dialogueIds), ["scene-8-line-1", "scene-8-line-2"]);
+  assert.equal(modelCalls, initialModelCalls, "Missing-shot planning does not call the LLM");
+  assert.equal(saveCalls, initialSaveCalls + 1);
+
+  const afterPartialRevision = saved.revision;
+  const afterPartialSaveCalls = saveCalls;
+  response = await post({ action: "planMissingShots", expectedRevision: saved.revision });
+  assert.equal(response.status, 422, "A fully blocked retry reports a failure instead of a successful no-op");
+  const blockedBody = await response.json();
+  assert.match(blockedBody.error, /Confronting Nadeem/);
+  assert.match(blockedBody.error, /Reorder or reassign/);
+  assert.equal(saved.revision, afterPartialRevision, "A blocked retry does not increment the workspace revision");
+  assert.equal(saveCalls, afterPartialSaveCalls, "A blocked retry does not persist an unchanged workspace");
+
+  response = await post({ action: "planMissingShots", expectedRevision: afterPartialRevision - 1 });
+  assert.equal(response.status, 409, "Concurrent/stale duplicate actions are rejected by revision");
+  assert.equal(saveCalls, afterPartialSaveCalls);
 
   // --- ownership ----------------------------------------------------------
   user = null;
@@ -666,7 +756,7 @@ class StudioError extends Error {
   assert.equal(response.status, 200);
   const persistedShot = saved.scenes[0].plannedShots[0];
   assert.match(persistedShot.requirementsRevision, /^v1:/);
-  assert.equal(persistedShot.promptRecipe, "film-bible-8");
+  assert.equal(persistedShot.promptRecipe, "film-bible-9");
   response = await post({ action: "planMissingShots", expectedRevision: saved.revision });
   assert.equal(response.status, 200);
   assert.equal(saved.scenes[0].plannedShots[0].id, persistedShot.id);

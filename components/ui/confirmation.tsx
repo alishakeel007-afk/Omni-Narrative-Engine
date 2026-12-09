@@ -46,6 +46,8 @@ export function ConfirmationProvider({ children }: { children: ReactNode }) {
   const nextId = useRef(0);
 
   const confirm = useCallback<ConfirmAction>((message, options = {}) => new Promise(resolve => {
+    // Repeated clicks must not queue multiple copies of a paid-action confirmation.
+    if (activeRequest.current?.message === message || queued.current.some(request => request.message === message)) { resolve(false); return; }
     const request: ConfirmationRequest = {
       ...options,
       title: options.title ?? "Please confirm",

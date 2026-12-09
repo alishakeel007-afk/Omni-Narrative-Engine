@@ -151,7 +151,7 @@ function applyShotUpdates(scene: StudioScene, updates: ShotUpdate[], affected: S
   });
   // Validate the complete scene at once so dialogue can move between two shots
   // without an intermediate missing/duplicate assignment.
-  const problem = plannedShotProblem(scene, shots, clipCapability().options);
+  const problem = plannedShotProblem(scene, shots, clipCapability().options, characters);
   if (problem) return { shots: initial, changes: [] as StoryShotChange[], diagnostics: [problem] };
   return { shots, changes, diagnostics };
 }

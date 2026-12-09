@@ -1,6 +1,7 @@
 import { z } from "zod";
 export const textOverlaySchema = z
   .object({
+    role: z.literal("editorial").optional(),
     text: z.string().max(500),
     x: z.number().min(0).max(1),
     y: z.number().min(0).max(1),

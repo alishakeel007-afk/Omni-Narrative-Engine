@@ -19,7 +19,7 @@ assert.equal(visibleCastWarnings({...base,visualAction:'Victor speaks while Adam
 const scene = {id:'s',title:'Shop',description:'Inside an antique shop',visualAction:'Inside an antique shop',direction:{location:'Inside the antique shop'},characterIds:['Adam','Victor'],dialogues:[],takes:[],beats:[{id:'b',visualAction:'Victor speaks behind the counter while Adam is off-camera',dialogueIds:[]}]};
 const state = {revision:1, characters,scenes:[scene],world:'Antique shop',visualStyle:'cinematic',premise:'A watch',storyboards:[],messages:[]};
 prepareMissingShotPlans(state,[5],undefined,true);
-const shot = scene.plannedShots[0];
+const shot = scene.plannedShots[0]; shot.startingFrame = "Victor stands behind the counter."; shot.camera = "Medium shot";
 assert.deepEqual(shot.characterIds,['Victor']);
 const savedShot = structuredClone(shot); shot.characterIds=['Adam']; shot.wardrobe={Adam:'blue coat'};
 prepareMissingShotPlans(state,[5],undefined,true); assert.deepEqual(shot.characterIds,['Adam'],'manual cast is never reinferred');
@@ -46,6 +46,8 @@ assert.deepEqual([...shotsAffectedByRevision(dialogueScene,{title:scene.title,vi
   const prepare = loadTs('lib/studio/shot-request.ts',{'./store':store});
   let form;
   const cloud = loadTs('lib/studio/cloudflare.ts',{'./store':store,'@/lib/env':{getEnvValue:n=>({CLOUDFLARE_ACCOUNT_ID:'a'.repeat(32),CLOUDFLARE_API_TOKEN:'token'})[n[0]]||''},'@/lib/supabase-storage':{uploadToSupabaseStorage:async()=>({publicUrl:'https://storage.example/image.png'})},fetch:async(_url,init)=>{form=init.body;return new Response(JSON.stringify({result:{image:image.toString('base64')}}),{headers:{'content-type':'application/json'}})}});
+  await assert.rejects(()=>prepare.prepareFluxShot({userId:'owner',workspaceId:'w',sceneId:'s',shotId:shot.id}), /Confirm the visible cast/);
+  shot.castReview=false; // The user explicitly confirmed the inferred visible cast.
   let prepared = await prepare.prepareFluxShot({userId:'owner',workspaceId:'w',sceneId:'s',shotId:shot.id});
   assert.deepEqual(prepared.request.referenceIds,['r1']); await cloud.startCloudflareImage('w',prepared.request);
   assert.match(form.get('prompt'),/Inside the antique shop/); assert.match(form.get('prompt'),/image 0 = Victor/); assert.doesNotMatch(form.get('prompt'),/Adam features/);

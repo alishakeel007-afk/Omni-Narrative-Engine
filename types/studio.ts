@@ -336,6 +336,7 @@ export type StudioEdit = {
   texts?: StudioTextOverlay[];
 };
 export type StudioTextOverlay = {
+  role?: "editorial";
   text: string;
   x: number;
   y: number;
@@ -417,6 +418,8 @@ export type FilmVisualBible = { version: 1; medium: string; artisticTreatment: s
  * never as pipe-separated fragments, because the pipeline reads a description
  * of a continuous piece of footage rather than a list of jobs.
  */
+/** Explicit per-shot facts; omitted values remain unresolved or inherit the scene. */
+export type ShotVisualContext = { locationId?: string; location?: string; timeOfDay?: string; lighting?: string; weather?: string; transition?: string; essentialText?: string };
 export type FilmBeat = {
   id: string;
   visualAction: string;
@@ -425,6 +428,7 @@ export type FilmBeat = {
   durationSeconds?: number;
   durationRationale?: string;
   startingFrame?: string;
+  visualContext?: ShotVisualContext;
   camera?: string;
   framing?: string;
   movement?: string;
@@ -474,10 +478,12 @@ export type ShotEvaluation = {
 export type PlannedShot = {
   /** Versioned requirements snapshot at the last explicit plan save. */
   requirementsRevision?: string;
-  promptRecipe?: "film-bible-2" | "film-bible-3" | "film-bible-4" | "film-bible-5" | "film-bible-6" | "film-bible-7" | "film-bible-8";
+  promptRecipe?: "film-bible-2" | "film-bible-3" | "film-bible-4" | "film-bible-5" | "film-bible-6" | "film-bible-7" | "film-bible-8" | "film-bible-9";
   startingFrame?: string;
+  visualContext?: ShotVisualContext;
   locationOverride?: string;
   castReview?: boolean;
+  durationReview?: boolean;
   narrativeReview?: boolean;
   id: string;
   sceneId: string;

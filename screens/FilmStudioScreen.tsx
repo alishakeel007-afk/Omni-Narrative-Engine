@@ -2,6 +2,7 @@
 
 import { studioFetch as fetch } from "@/lib/auth/studio-fetch";
 import { ErrorNotice } from "@/components/ui/error-notice";
+import { ActionErrorToast } from "@/components/ui/action-error-toast";
 import { useConfirmAction } from "@/components/ui/confirmation";
 
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -39,6 +40,7 @@ export default function FilmStudioScreen() {
   // offering a length the worker refuses is worse than offering none.
   const [capability, setCapability] = useState<ClipCapability | undefined>();
   const [notices, setNotices] = useState<string[]>([]);
+  const [noticesOpen, setNoticesOpen] = useState(false);
   const [error, setError] = useState("");
   const [loadFailed, setLoadFailed] = useState(false);
   const [saveState, setSaveState] = useState<SaveState>("idle");
@@ -97,7 +99,9 @@ export default function FilmStudioScreen() {
         setState(currentState => currentState && currentState.revision > result.state.revision ? currentState : result.state);
         if (!saved.current || result.state.revision >= saved.current.revision) saved.current = result.state;
         if (result.capability) setCapability(result.capability);
-        setNotices(result.notices ?? []); setSaveState("saved");
+        setNotices(result.notices ?? []);
+        setNoticesOpen(body.action === "planMissingShots" && Boolean(result.shotPlanning));
+        setSaveState("saved");
         if (savedTimer.current) clearTimeout(savedTimer.current);
         savedTimer.current = setTimeout(() => setSaveState("idle"), 2000);
         return true;
@@ -232,6 +236,7 @@ export default function FilmStudioScreen() {
   return (
     <ProtectedRoute>
       <StageNavigation state={state} jobs={sceneJobs} onSelect={goToStep} presentation="sidebar" />
+      <ActionErrorToast message={error} onDismiss={() => setError("")} />
       <main className={`studio-workspace-main studio-refined studio-stage-${current} mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-8 ${current === "edit" ? "studio-editor-mode" : ""}`}>
         <header className="studio-project-header">
           <div>
@@ -264,12 +269,8 @@ export default function FilmStudioScreen() {
         </header>
 
 
-        {error ? (
-          <ErrorNotice message={error} className="mt-5" />
-        ) : null}
-
         {notices.length ? (
-          <details className="studio-notice-list mt-5"><summary>Workspace updates</summary><ul role="status" className="space-y-1.5">
+          <details className="studio-notice-list mt-5" open={noticesOpen} onToggle={event => setNoticesOpen(event.currentTarget.open)}><summary>Workspace updates</summary><ul role="status" className="space-y-1.5">
             {notices.map((notice) => (
               <li key={notice} className="text-sm leading-6 text-[var(--ink)]">
                 {notice}

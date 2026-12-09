@@ -13,6 +13,8 @@ import { createHash } from "node:crypto";
 import { MAX_BEATS } from "./shots";
 import { generationBlockedReason, unsupportedProductionTextProblem } from "./language";
 import type { FilmAssist, StudioState } from "@/types/studio";
+import { trainedShotCompositionProblem } from "./character-generation";
+import { generatedDurationProblem, runtimePlanSummary } from "./runtime-plan";
 
 /** Speakers that would reintroduce narration through the back door. */
 const NARRATOR = /^(narrator|voice ?over|voice|narration|announcer)$/i;
@@ -36,6 +38,7 @@ const shotSchema = z.object({
   durationSeconds: z.number().finite().min(0.5).max(180).optional(),
   durationRationale: z.string().trim().max(300).optional(),
   startingFrame: z.string().trim().max(4000).optional(),
+  visualContext: z.object({locationId:z.string().trim().max(100).optional(),location:z.string().trim().max(1000).optional(),timeOfDay:z.string().trim().max(200).optional(),lighting:z.string().trim().max(1000).optional(),weather:z.string().trim().max(500).optional(),transition:z.string().trim().max(1000).optional(),essentialText:z.string().max(1000).optional()}).strict().optional(),
   camera: z.string().trim().max(1000).optional(),
   framing: z.string().trim().max(1000).optional(),
   movement: z.string().trim().max(1000).optional(),
@@ -183,7 +186,7 @@ function scriptRules(seconds: number) {
     `A scene with no dialogue is valid and often good. Leave "dialogues" empty rather than inventing speech.`,
     `Estimate an appropriate durationSeconds and concise durationRationale for each shot. Consider speaking pace, pauses, reaction, framing, movement, narrative purpose and actions that can overlap. Do not force every shot to ${seconds.toFixed(1)} seconds or truncate dialogue. Estimates are not measured speech alignment.`,
     `Optionally provide "narrativeEvents" only for explicit, story-relevant state changes: each event has a unique "id", "entityId" (a character name or object name), "entityType", "attribute", "after", optional "before", "action" (establish/change/use/destroy/restore/transform/reveal), "dependsOn" event ids, and "timeContext" (linear/flashback/nonlinear/dream). Do not infer hidden states or assume presentation order alone proves story chronology. Use explicit dependencies or mark both events linear only when chronology is established. Include an object-use event only when the story explicitly says it is used; mark restoration, transformation, flashback, nonlinear or intentional changes when the story establishes them. Omit events when the evidence is unclear. These records are revision context, not a complete natural-language proof of continuity.`,
-    `Give each scene "shots": 1-${MAX_BEATS} meaningful shots, each with "visualAction", "startingFrame", "camera", "framing", "movement", "composition", "continuity", "purpose", "visibleCharacters", "lines" (1-based dialogue positions), "durationSeconds" and "durationRationale". Describe each opening instant concretely: pose, placement, expression, relevant props and location. Distinguish subsequent movement from the starting frame. VisibleCharacters lists only characters physically shown, never off-screen speakers; use [] for object-only or empty scenes. Vary compositions when the story calls for it while allowing intentional repeated shots. Every line must be assigned exactly once. Keep distinct beats distinct and avoid filler.`,
+    `Give each scene "shots": 1-${MAX_BEATS} meaningful shots, each with "visualAction", "startingFrame", "camera", "framing", "movement", "composition", "continuity", "purpose", "visibleCharacters", "lines" (1-based dialogue positions), "durationSeconds" and "durationRationale". For every shot include visualContext with location, timeOfDay, lighting, weather and transition when known; use precise shot-local facts and retain consistent place descriptions for recurring locations. Put essentialText exactly as authored if it must be read; do not invent it. Describe each opening instant concretely: pose, placement, expression, relevant props and location. Distinguish subsequent movement from the starting frame. VisibleCharacters lists only characters physically shown, never off-screen speakers; use [] for object-only or empty scenes. Vary compositions when the story calls for it while allowing intentional repeated shots. Every line must be assigned exactly once. Keep distinct beats distinct and avoid filler.`,
     "Write all audience-facing content in English.",
   ].join("\n");
 }
@@ -207,7 +210,7 @@ function projectContext(state: StudioState) {
       title: scene.title,
       visualAction: scene.visualAction ?? scene.description,
       beats: scene.beats,
-      requestedSeconds: scene.requestedSeconds ?? state.clipSeconds ?? 5,
+      providerRequestSeconds: scene.requestedSeconds ?? state.clipSeconds ?? 5,
       direction: scene.direction,
       characters: scene.characterIds,
       dialogues: scene.dialogues.map(({ character, text }) => ({ character, text })),
@@ -216,20 +219,44 @@ function projectContext(state: StudioState) {
 }
 
 /** Parses, and on failure re-asks once with the specific problems named. */
-async function askTyped<T extends z.ZodType>(schema: T, prompt: string): Promise<z.infer<T>> {
-  const first = schema.safeParse(await askModel(prompt));
+async function askTyped<T extends z.ZodType>(schema: T, prompt: string, failureMessage?: string, draftSchema?: z.ZodType<z.infer<T>>): Promise<z.infer<T>> {
+  const firstReply = await askModel(prompt);
+  const first = schema.safeParse(firstReply);
   if (first.success) return first.data;
-  const corrected = schema.safeParse(
-    await askModel(
+  if (failureMessage) console.warn("[story-planning] initial validation failed", JSON.stringify({ issueCount: first.error.issues.length, codes: first.error.issues.map(issue => issue.code) }));
+  let correctedReply: unknown;
+  try { correctedReply = await askModel(
       `${prompt}\n\nYour previous response was rejected for: ${JSON.stringify(
         first.error.issues.map(({ path, message }) => ({ path, message })),
-      )}. Return the complete corrected response. Omit optional fields you cannot supply.`,
-    ),
-  );
+      )}. Return the complete corrected response. ${failureMessage ? "Keep all fields required by the planning constraints, including timed shots, their locations, starting frames, cameras and visible cast. Omit only fields that are genuinely optional." : "Omit optional fields you cannot supply."}`,
+  ); } catch (error) {
+    const initialDraft = draftSchema?.safeParse(firstReply);
+    if (!initialDraft?.success) throw error;
+    console.warn("[story-planning] correction request failed; retaining structurally valid draft", JSON.stringify({ issueCount: first.error.issues.length }));
+    return initialDraft.data;
+  }
+  const corrected = schema.safeParse(correctedReply);
   if (corrected.success) return corrected.data;
+  if (failureMessage) {
+    const diagnostic = (reply: unknown, issues: typeof first.error.issues) => {
+      const scenes = reply && typeof reply === "object" && "scenes" in reply && Array.isArray(reply.scenes) ? reply.scenes : null;
+      if (!scenes) return { sceneCount: null, shotCount: null, durationSeconds: null, issues: issues.map(({ code }) => ({ path: [], code, category: "other_validation" })) };
+      const shots = scenes.flatMap(scene => scene && typeof scene === "object" && Array.isArray(scene.shots) ? scene.shots : []);
+      const durations = shots.map(shot => shot && typeof shot === "object" ? shot.durationSeconds : undefined);
+      const known = new Set(["scenes", "shots", "visualContext", "location", "startingFrame", "camera", "visibleCharacters", "durationSeconds", "characters", "dialogues", "lines"]);
+      return { sceneCount: scenes.length, shotCount: shots.length, durationSeconds: durations.length && durations.every(value => typeof value === "number" && Number.isFinite(value)) ? durations.reduce((sum, value) => sum + value, 0) : null, issues: issues.map(({ path, code, message }) => ({ path: path.map(part => typeof part === "number" || known.has(String(part)) ? part : "other"), code, category: message.startsWith("Provide a specific current location") ? "shot_visual_context" : /(?:film|cinematic coverage|timed shots|shots for the current film exporter)/i.test(message) ? "duration_or_shot_limit" : "other_validation" })) };
+    };
+    console.warn("[story-planning] validation failed", JSON.stringify({ first: diagnostic(firstReply, first.error.issues), corrected: diagnostic(correctedReply, corrected.error.issues) }));
+  }
+  if (draftSchema) {
+    const draft = draftSchema.safeParse(correctedReply);
+    if (draft.success) return draft.data;
+    const initialDraft = draftSchema.safeParse(firstReply);
+    if (initialDraft.success) return initialDraft.data;
+  }
   // Model output problems are upstream failures, never the user's fault.
   throw new StudioError(
-    "The assistant could not produce a usable response. Your project is unchanged; please try again.",
+    failureMessage ?? "The assistant could not produce a usable response. Your project is unchanged; please try again.",
     502,
   );
 }
@@ -302,6 +329,7 @@ export async function generateFilmScript(input: {
         : `Use ONLY the characters listed above. Do not add anyone else.`,
   ].filter(Boolean).join("\n");
   const names = new Set(cast.map((character) => character.name.trim().toLowerCase()));
+  const trainedNames = new Set(input.state.characters.filter(character => character.generation?.source === "trained").map(character => character.name.trim().toLowerCase()));
   // A wrong count is sent back through the self-correcting retry like any
   // other contract breach, rather than quietly accepted.
   // Only unambiguous speaker-labelled lines are parsed; all returned speech
@@ -311,7 +339,13 @@ export async function generateFilmScript(input: {
     const match = line.match(/^\s*([\p{L}][\p{L} .'-]{0,60}):\s*(\S.*?)\s*$/u);
     return match && !NARRATOR.test(match[1].trim()) && !/^(?:scene|int|ext|title|act|cut|fade|setting|time|location)$/i.test(match[1].trim()) ? [{ character: match[1].trim().toLocaleLowerCase(), text: match[2].replace(/\s+/g, " ").trim().replace(/^["\u201c]|["\u201d]$/g, "").toLocaleLowerCase() }] : [];
   });
-  const schema = filmScriptSchema
+  const draftSchema = filmScriptSchema
+    .refine(script => script.scenes.every(scene => {
+      const involvesTrained = [...scene.characters, ...scene.dialogues.map(line => line.character)].some(name => trainedNames.has(name.trim().toLowerCase()));
+      if (involvesTrained && (!scene.shots?.length || scene.shots.some(shot => shot.visibleCharacters === undefined))) return false;
+      return (scene.shots ?? []).every(shot => !trainedShotCompositionProblem(input.state.characters,
+        input.state.characters.filter(character => shot.visibleCharacters?.some(name => name.trim().toLowerCase() === character.name.trim().toLowerCase())).map(character => character.id)));
+    }), "Scenes involving trained characters need explicit shots and visibleCharacters. A trained character must be the only visible character in its shot. Preserve conversations and all dialogue using separate singles, reaction shots and off-screen speakers; use [] for object-only shots.")
     .refine(script => !input.sourceScript || script.scenes.flatMap(scene => scene.dialogues).every(line => normalizedSource.includes(line.text.replace(/\s+/g, " ").trim().toLocaleLowerCase())), "Every spoken line must come verbatim from the supplied script.")
     .refine(script => !authoredLines.length || JSON.stringify(script.scenes.flatMap(scene => scene.dialogues).map(line => ({ character: line.character.trim().toLocaleLowerCase(), text: line.text.replace(/\s+/g, " ").trim().replace(/^["\u201c]|["\u201d]$/g, "").toLocaleLowerCase() }))) === JSON.stringify(authoredLines), "Preserve every speaker-labelled line exactly, with its speaker and order.")
     .refine((script) => !sceneCount || script.scenes.length === sceneCount, `Produce exactly ${sceneCount} scenes.`)
@@ -319,12 +353,22 @@ export async function generateFilmScript(input: {
       "Include every character the writer created, with the same name.")
     .refine((script) => characterCount === undefined || script.characters.length === Math.max(characterCount, cast.length),
       `List exactly ${characterCount} characters.`);
-  const prompt = `You are a story director building a short story with a writer. Respond in JSON ONLY matching: {"title":"...","premise":"...","world":"visual style and setting","characters":[{"name":"...","narrativeRole":"...","personality":"...","motivation":"...","background":"...","relationships":"...","appearance":"permanent face, hair, age and build only","wardrobeDefault":"clothing and removable accessories"}],"scenes":[{"title":"...","visualAction":"...","characters":["names"],"dialogues":[{"character":"name","text":"line"}],"shots":[{"visualAction":"...","lines":[1],"startingFrame":"initial pose, placement, environment and props","camera":"camera angle and framing","framing":"...","movement":"...","composition":"...","continuity":"...","purpose":"...","visibleCharacters":["name"],"durationSeconds":3,"durationRationale":"..."}]}]}.
+  const schema = draftSchema.superRefine((script, context) => {
+      const problem = generatedDurationProblem(script.scenes, input.state.storyPlan?.targetSeconds);
+      if (problem) context.addIssue({ code: "custom", message: problem });
+      for (const [sceneIndex,scene] of script.scenes.entries()) for (const [shotIndex,shot] of (scene.shots ?? []).entries()) {
+        const location=shot.visualContext?.location?.trim() || scene.direction?.location?.trim();
+        const isPlaceholder=(value?:string)=>!value?.trim() || /^(?:unknown|unspecified|n\/?a|not applicable|as directed|same|tbd|shot-specific place)$/i.test(value.trim());
+        if (isPlaceholder(location) || isPlaceholder(shot.startingFrame) || isPlaceholder(shot.camera) || !shot.visibleCharacters) context.addIssue({code:"custom",path:["scenes",sceneIndex,"shots",shotIndex],message:"Provide a specific current location, initial state, camera and explicit visible cast for this shot; do not use placeholder values."});
+      }
+    });
+  const prompt = `You are a story director building a short story with a writer. Respond in JSON ONLY matching: {"title":"...","premise":"...","world":"visual style and setting","characters":[{"name":"...","narrativeRole":"...","personality":"...","motivation":"...","background":"...","relationships":"...","appearance":"permanent face, hair, age and build only","wardrobeDefault":"clothing and removable accessories"}],"scenes":[{"title":"...","visualAction":"...","characters":["names"],"dialogues":[{"character":"name","text":"line"}],"shots":[{"visualAction":"...","lines":[1],"startingFrame":"initial pose, placement, environment and props","visualContext":{"locationId":"stable identifier reused when returning to the same place","location":"shot-specific place","timeOfDay":"current time","lighting":"current illumination","weather":"if relevant","transition":"only an intended transition","essentialText":"only exact authored narrative text"},"camera":"camera angle and framing","framing":"...","movement":"...","composition":"...","continuity":"...","purpose":"...","visibleCharacters":["name"],"durationSeconds":3,"durationRationale":"..."}]}]}.
 
 ${scriptRules(seconds)}
-${input.state.storyPlan?.targetSeconds ? `The customer's target film runtime is approximately ${input.state.storyPlan.targetSeconds} seconds. Allocate a content-aware duration budget across the scenes and shots, then sum all durationSeconds before returning. Aim within 10% of the target where the story permits. Review a larger gap and adjust meaningful action, dialogue pauses and pacing only when justified. Do not uniformly scale shots, add filler, omit story content, truncate dialogue or force five-second intervals. When the target is infeasible, preserve coherent pacing and explain the constraint in durationRationale. Estimates remain advisory, not measured playback.` : ""}
+${trainedNames.size ? "TRAINED CHARACTER CAPABILITY: Every scene involving a trained character needs explicit shots and visibleCharacters. A shot showing a trained character must show only that character, with no other visible people. Preserve all characters, events and dialogue through individual singles, reaction shots and off-screen dialogue; an off-screen speaker is not in visibleCharacters. Use [] for object-only shots. Never substitute an untrained model or omit story content to satisfy this constraint." : ""}
+${input.state.storyPlan?.targetSeconds ? `The selected film target is ${input.state.storyPlan.targetSeconds} seconds; this is separate from scene count and individual clip duration. Plan the narrative budget FIRST: allocate time to setup, discoveries, conflict, consequential choices and payoff, then develop the necessary cinematic coverage within each scene. Supply explicit durationSeconds for every shot and sum the whole film before returning; the contract requires a total within 10% of the selected target, without exceeding 180 seconds or the existing 24-shot film limit. Use varied, purpose-driven durations. Develop physical actions, reciprocal dialogue, reactions, inserts and environmental suspense where justified; do not simply hold portraits longer or add filler. A scene may need several shots, with no fixed count per scene. Preserve every important story event and authored line. Conflicting durations in the idea do not silently override the selected target: the writer can revise it explicitly. Estimates are not provider requests or measured footage.` : ""}
 
-Optionally include storyContext as an object of string arrays: relationships, motivations, progression, locations, props, wardrobe, continuity. For each scene include a direction object with concise location, timeOfDay, props, background, camera framing and movement, lighting, performance delivery, music, soundEffects and ambience where supported. Preserve existing creative choices. Record only context supported by the story; do not change authored dialogue.
+Optionally include storyContext as an object of string arrays: relationships, motivations, progression, locations, props, wardrobe, continuity. For each scene include a direction object with the specific current location, timeOfDay, props, lighting and ambience where supported. Reuse consistent descriptions for recurring locations; never copy a global multi-location brief or future time transitions into a current scene. For shots in different places, describe the current place in each starting frame. Describe the initial pose, relevant hand positions and prop contact, then subsequent action separately; preserve natural anatomy and physically plausible sequential movement. Decorative screen text should be abstract; retain exact story-critical text in the narrative for editorial overlays. Preserve existing creative choices. Record only context supported by the story; do not change authored dialogue.
 
 When developing an idea, connect the central conflict, character choices and consequences through the scenes; set up important outcomes and pay them off in the ending, while respecting requested ambiguity or unconventional structures. If an unexpected twist is requested, develop a meaningful revelation or consequence rather than relying only on unexplained suspense. The synopsis should reflect the actual events and outcome. Where relevant, describe relationships between named story characters in terms of their history, trust, shared or conflicting aims and influence on decisions; preserve supplied relationships and do not invent unnecessary ties. For scene direction use keys location, timeOfDay, props, background, camera, lighting, delivery, music, soundEffects and ambience, and supply only story-supported guidance. Avoid redundant establishing or reaction shots; combine actions only where they fit the available clip and preserve all dialogue and meaningful beats.
 
@@ -337,7 +381,7 @@ ${INJECTION_GUARD}
 Current project: ${projectContext(input.state)}
 ${input.sourceScript ? `The writer supplied this existing script. The script is authoritative: preserve its characters, events, dialogue verbatim and order. Creative preferences only guide visual adaptation and must never alter the narrative or dialogue. Do not add saved characters absent from the source to its plot. Restructure it into scenes rather than replacing it:\n${input.sourceScript}` : `The writer's idea:\n${input.idea}`}`;
 
-  return askTyped(schema, prompt);
+  return askTyped(schema, prompt, input.state.storyPlan?.targetSeconds ? `The assistant could not produce a valid story and shot plan for the ${input.state.storyPlan.targetSeconds}s target. Your project is unchanged and no footage was generated. Check the server validation details before trying again.` : undefined, draftSchema);
 }
 
 export type AssistField =
@@ -431,7 +475,7 @@ Project so far: ${projectContext(input.state)}`;
  *
  * Extracted from the route so the landing page's preview runs exactly this
  * logic rather than an approximation of it. Mutates `state` and returns the
- * notices the user needs to see — a regeneration that cannot safely match a
+ * notices the user needs to see â€” a regeneration that cannot safely match a
  * character reports it instead of guessing.
  */
 // Over-long answers are trimmed rather than rejected: a detail cut short is
@@ -654,21 +698,30 @@ export function applyFilmScript(state: StudioState, script: FilmScript): string[
           character: line.character,
           text: line.text,
         }));
-        const characterIds = [...new Set([...scene.characters, ...scene.dialogues.map(line => line.character)])]
+        const sceneNames = [...new Set([...scene.characters, ...scene.dialogues.map(line => line.character)])];
+        const explicitlyOffscreenSpeaker = (name: string) => {
+          if (scene.characters.some(value => key(value) === key(name)) || rebuiltDuplicates.has(key(name)) || rebuiltByName.has(key(name))) return false;
+          const positions = scene.dialogues.flatMap((line, lineIndex) => key(line.character) === key(name) ? [lineIndex + 1] : []);
+          return positions.length > 0 && positions.every(position => {
+            const assigned = (scene.shots ?? []).filter(shot => shot.lines.includes(position));
+            return assigned.length === 1 && assigned[0].visibleCharacters !== undefined &&
+              !assigned[0].visibleCharacters.some(visible => key(visible) === key(name));
+          });
+        };
+        const characterIds = sceneNames
           .map((name) => {
             if (rebuiltDuplicates.has(key(name))) {
               unresolved.add(name.trim());
               return undefined;
             }
             const id = rebuiltByName.get(key(name));
-            if (!id) unresolved.add(name.trim());
+            if (!id && !explicitlyOffscreenSpeaker(name)) unresolved.add(name.trim());
             return id;
           })
           .filter((id): id is string => Boolean(id));
         const direction = { ...scene.direction };
         const explicitCamera = scene.visualAction.match(/\b(?:extreme\s+close[- ]?up|close[- ]?up|medium\s+shot|wide\s+shot|establishing\s+shot|over[- ]the[- ]shoulder)\b/i)?.[0];
         if (!direction.camera && explicitCamera) direction.camera = explicitCamera;
-        if (!direction.location && state.storyInputMode !== "script" && state.creativeBrief?.setting?.trim()) direction.location = state.creativeBrief.setting;
         if (!direction.lighting && state.visualBible?.lighting?.trim()) direction.lighting = state.visualBible.lighting;
         return {
           id: randomUUID(),
@@ -699,6 +752,7 @@ export function applyFilmScript(state: StudioState, script: FilmScript): string[
                   ...(shot.durationSeconds !== undefined ? { durationSeconds: shot.durationSeconds } : {}),
                   ...(shot.durationRationale ? { durationRationale: shot.durationRationale } : {}),
                   ...Object.fromEntries((["startingFrame", "camera", "framing", "movement", "composition", "continuity", "purpose"] as const).flatMap(field => shot[field]?.trim() ? [[field, shot[field]]] : [])),
+                  ...(shot.visualContext ? {visualContext:shot.visualContext} : {}),
                   ...(shot.visibleCharacters && shot.visibleCharacters.every(name => !rebuiltDuplicates.has(key(name)) && characterIds.includes(rebuiltByName.get(key(name)) ?? "")) ? { visibleCharacterIds: shot.visibleCharacters.map(name => rebuiltByName.get(key(name))!) } : {}),
                 })),
               }
@@ -707,9 +761,18 @@ export function applyFilmScript(state: StudioState, script: FilmScript): string[
         };
       });
       const planning = prepareMissingShotPlans(state, clipCapability().options, undefined, true);
-      for (const scene of planning.prepared) for (const shot of scene.plannedShots ?? [])
+      for (const scene of planning.prepared) for (const shot of scene.plannedShots ?? []) {
+        const beat = scene.beats?.find(item => shot.id.endsWith(`:${encodeURIComponent(item.id)}`));
+        if (state.storyPlan?.targetSeconds && (!beat || beat.durationSeconds === undefined)) shot.durationReview = true;
         shot.requirementsRevision = `v1:${createHash("sha256").update(plannedShotRequirements(state, scene, shot)).digest("hex")}`;
+      }
+      const missingDirection = planning.prepared.flatMap(scene => (scene.plannedShots ?? []).filter(shot => shot.castReview || shot.durationReview || !shot.camera?.trim() || !shot.startingFrame?.trim() || !(shot.locationOverride || shot.visualContext?.location || scene.direction?.location)));
+      if (missingDirection.length) notices.push(`${missingDirection.length} shot(s) need direction, cast or duration review before production. Open the shot editor to resolve them.`);
+      const generatedTiming = generatedDurationProblem(script.scenes, state.storyPlan?.targetSeconds);
+      if (generatedTiming) notices.push(`Draft needs duration review: ${generatedTiming}`);
       if (planning.skipped.length) notices.push(`${planning.skipped.length} scene(s) need shot planning: ${planning.skipped.map(item => `${state.scenes.find(scene => scene.id === item.sceneId)?.title || "Scene"}: ${item.reason}`).join(" ")}`);
+      const runtime = runtimePlanSummary(state);
+      if (runtime.notice) notices.push(runtime.notice);
       if (unresolved.size)
         notices.push(
           `${[...unresolved].map((name) => `"${name}"`).join(", ")} could not be matched to one character, so ${unresolved.size > 1 ? "those scenes are" : "that scene is"} missing cast. Set the cast in Step 2 before generating.`,

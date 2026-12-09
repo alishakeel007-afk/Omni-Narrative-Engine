@@ -32,7 +32,7 @@ class StudioError extends Error { constructor(message, status = 400) { super(mes
   const directions = await ai.directScenes(state);
   assert.equal(calls.length, 2, "Missing scenes trigger correction instead of a partially directed success");
   assert.match(calls[0], /"beats":/);
-  assert.match(calls[0], /"requestedSeconds":10/);
+  assert.match(calls[0], /"providerRequestSeconds":10/);
   assert.match(calls[0], /The host opens a blue notebook/);
   ai.fillSceneDirection(state, directions);
   assert.equal(scene.direction.location, "Writer's quiet studio");

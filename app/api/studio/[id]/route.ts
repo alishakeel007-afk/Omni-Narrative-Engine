@@ -125,7 +125,7 @@ const actionSchema = z.discriminatedUnion("action", [
   z.object({ action: z.literal("plannedShots"), sceneId: z.string().min(1).max(100), expectedRevision: z.number().int().nonnegative(), shots: z.array(z.object({
     id: z.string().min(1).max(300), sceneId: z.string().min(1).max(100), visualAction: z.string().trim().min(1).max(4000),
     dialogueIds: z.array(z.string().max(100)).max(12), characterIds: z.array(z.string().max(100)).max(12), expectedSeconds: z.number().finite().min(0.5).max(180), recommendedSeconds: z.number().finite().min(0.5).max(180).optional(), durationRationale: z.string().max(300).optional(),
-    camera: z.string().max(1000), wardrobe: z.record(z.string().max(100), z.string().max(1000)), wardrobeResetIds: z.array(z.string().max(100)).max(12).optional(), referenceIds: z.array(z.string().max(100)).max(12), requirementsRevision: z.string().max(80).optional(), promptRecipe: z.enum(["film-bible-2", "film-bible-3", "film-bible-4", "film-bible-5", "film-bible-6", "film-bible-7", "film-bible-8"]).optional(), startingFrame: z.string().max(4000).optional(), locationOverride: z.string().max(1000).optional(), castReview: z.boolean().optional(), narrativeReview: z.boolean().optional(),
+    camera: z.string().max(1000), wardrobe: z.record(z.string().max(100), z.string().max(1000)), wardrobeResetIds: z.array(z.string().max(100)).max(12).optional(), referenceIds: z.array(z.string().max(100)).max(12), requirementsRevision: z.string().max(80).optional(), promptRecipe: z.enum(["film-bible-2", "film-bible-3", "film-bible-4", "film-bible-5", "film-bible-6", "film-bible-7", "film-bible-8", "film-bible-9"]).optional(), startingFrame: z.string().max(4000).optional(), visualContext: z.object({locationId:z.string().max(100).optional(),location:z.string().max(1000).optional(),timeOfDay:z.string().max(200).optional(),lighting:z.string().max(1000).optional(),weather:z.string().max(500).optional(),transition:z.string().max(1000).optional(),essentialText:z.string().max(1000).optional()}).strict().optional(), locationOverride: z.string().max(1000).optional(), castReview: z.boolean().optional(), durationReview: z.boolean().optional(), narrativeReview: z.boolean().optional(),
     purpose: z.string().max(1000).optional(), shotType: z.string().max(200).optional(), framing: z.string().max(1000).optional(), movement: z.string().max(1000).optional(), composition: z.string().max(1000).optional(), continuity: z.string().max(1000).optional(),
   }).strict()).min(1).max(8) }).strict(),
   z.object({ action: z.literal("detectCast"), expectedRevision: z.number().int().nonnegative() }),
@@ -432,6 +432,10 @@ export async function POST(req: Request, context: Context) {
   let portraitPhase: "not_submitted" | "may_have_submitted" | undefined;
   let portraitRequestKey: string | undefined;
   let portraitRecoveryStage: "request_lookup" | "spool_lookup" | "storage" | "workspace_publication" | undefined;
+  let shotPlanning: {
+    prepared: { sceneId: string; title: string; shotCount: number; durationSeconds: number }[];
+    skipped: { sceneId: string; title: string; reason: string }[];
+  } | undefined;
   try {
     const user = await requireStudioUser();
     const body = actionSchema.parse(await req.json());
@@ -1271,15 +1275,36 @@ export async function POST(req: Request, context: Context) {
     } else if (body.action === "planMissingShots") {
       if (body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before planning shots.", 409);
       if (body.sceneId && !state.scenes.some(scene => scene.id === body.sceneId)) throw new StudioError("Scene not found.", 404);
-      const result = prepareMissingShotPlans(state, clipCapability().options, body.sceneId);
+      const result = prepareMissingShotPlans(state, clipCapability().options, body.sceneId, true);
       for (const scene of result.prepared) for (const shot of scene.plannedShots ?? [])
         shot.requirementsRevision = `v1:${createHash("sha256").update(plannedShotRequirements(state, scene, shot)).digest("hex")}`;
-      notices.push(`${result.prepared.length} scene(s) planned.${result.skipped.length ? ` ${result.skipped.map(item => `${state.scenes.find(scene => scene.id === item.sceneId)?.title}: ${item.reason}`).join(" ")}` : ""}`);
+      shotPlanning = {
+        prepared: result.prepared.map(scene => ({
+          sceneId: scene.id,
+          title: scene.title,
+          shotCount: scene.plannedShots?.length ?? 0,
+          durationSeconds: (scene.plannedShots ?? []).reduce((total, shot) => total + shot.expectedSeconds, 0),
+        })),
+        skipped: result.skipped.map(item => ({
+          ...item,
+          title: state.scenes.find(scene => scene.id === item.sceneId)?.title ?? "Scene",
+        })),
+      };
+      if (!shotPlanning.prepared.length && shotPlanning.skipped.length) {
+        throw new StudioError(`No missing shot plans were created. ${shotPlanning.skipped.map(item => `${item.title}: ${item.reason}`).join(" ")} Existing plans are unchanged. Correct the listed scene details before retrying.`, 422);
+      }
+      if (!shotPlanning.prepared.length) {
+        notices.push("No missing scenes remain. Existing shot plans were left unchanged.");
+        return NextResponse.json({ state: loaded.state, capability: clipCapability(), shotPlanning, notices });
+      }
+      const preparedSummary = shotPlanning.prepared.map(item => `${item.title}: ${item.shotCount} shots, ${item.durationSeconds}s`).join("; ");
+      const skippedSummary = shotPlanning.skipped.map(item => `${item.title}: needs attention - ${item.reason}`).join(" ");
+      notices.push(`Shot planning: ${shotPlanning.prepared.length} scene(s) planned (${preparedSummary}).${skippedSummary ? ` ${skippedSummary}` : ""}`);
     } else if (body.action === "plannedShots") {
       if (body.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload it before saving the shot plan.", 409);
       const scene = state.scenes.find(item => item.id === body.sceneId);
       if (!scene) throw new StudioError("Scene not found.", 404);
-      const problem = plannedShotProblem(scene, body.shots, clipCapability().options);
+      const problem = plannedShotProblem(scene, body.shots, clipCapability().options, state.characters);
       if (problem) throw new StudioError(problem);
       const knownReferences = new Set(state.characters.flatMap(character => (character.references ?? []).map(reference => reference.id).concat(character.referenceId ? [character.referenceId] : [])));
       if (body.shots.some(shot => shot.referenceIds.some(id => !knownReferences.has(id)))) throw new StudioError("Shot references must belong to this project.");
@@ -1625,6 +1650,7 @@ export async function POST(req: Request, context: Context) {
       state,
       capability: clipCapability(),
       ...(assist ? { assist } : {}),
+      ...(shotPlanning ? { shotPlanning } : {}),
       ...(notices.length ? { notices } : {}),
     });
   } catch (error) {

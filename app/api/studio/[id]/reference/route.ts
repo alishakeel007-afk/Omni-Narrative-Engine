@@ -21,6 +21,8 @@ export const maxDuration = 240;
 type Context = { params: Promise<{ id: string }> };
 export async function POST(req: Request, context: Context) {
   let createdId: string | undefined;
+  let stage = "session_and_workspace";
+  const correlationId = randomUUID();
   try {
     const user = await requireStudioUser();
     const loaded = await loadStudio(user.id, (await context.params).id);
@@ -127,6 +129,7 @@ export async function POST(req: Request, context: Context) {
       throw new StudioError("The character image is damaged or exceeds the supported image dimensions.");
     }
     const image = { mimeType: file.type, data: bytes.toString("base64") };
+    stage = "existing_reference_read";
     const previousImages = await Promise.all(
       refs.map((ref) => referenceData(loaded.project.id, ref.id, true)),
     );
@@ -135,9 +138,11 @@ export async function POST(req: Request, context: Context) {
     // request and used to surface a provider rate-limit error here.
     if (skipAnalysis && !matching)
       throw new StudioError("Only an existing character's generated portrait can skip photo analysis.");
+    stage = "appearance_analysis";
     const analysis: Awaited<ReturnType<typeof analyseCharacter>> = skipAnalysis && matching
       ? { appearance: matching.appearance }
       : await analyseCharacter([...previousImages, image], name);
+    stage = "reference_persistence";
     const reference = await prisma.filmReference.create({
       // Retain original bytes for previews/generation and cache only crop bounds.
       data: { workspaceId: loaded.project.id, content: JSON.stringify(analysis.referenceImages?.at(-1) ?? image) },
@@ -182,10 +187,13 @@ export async function POST(req: Request, context: Context) {
       tab: "plan",
       createdAt: new Date().toISOString(),
     });
+    stage = "workspace_publication";
     const saved = await saveStudio(loaded, state);
     if (portraitMessageId) console.info("[studio-portrait-approval]", JSON.stringify({ stage: "reference_published", outcome: "saved" }));
     return NextResponse.json({ state: saved });
   } catch (error) {
+    const details = databaseErrorDetails(error);
+    console.warn("[studio-reference-upload]", JSON.stringify({ correlationId, stage, outcome: "failed", status: error instanceof StudioError ? error.status : 502, category: details.category, code: details.code }));
     if (createdId)
       await prisma.filmReference
         .delete({ where: { id: createdId } })

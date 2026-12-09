@@ -7,6 +7,7 @@ const bytes = Buffer.from('fixture-reference-only');
 const entry = {...routing.trainedCharacters[0], referenceSha256:createHash('sha256').update(bytes).digest('hex')};
 let user='owner', state={revision:0,characters:[],scenes:[]}, references=[], conflict=false, ambiguous=false, reads=0;
 const shared = {
+ '@/lib/env':{getEnvValue:names=>names.some(name=>name==='STUDIO_LTX_TRAINED_ALI_URL')?'https://fixture.example':names.includes('STUDIO_LTX_TOKEN')?'fixture-only':''},
  'next/server':{NextResponse:{json:(body,init)=>Response.json(body,init)}},
  '@/lib/studio/auth':{requireStudioUser:async()=>{if(!user)throw new StudioError('Sign in',401);return{id:user}}},
  '@/lib/studio/store':{StudioError,loadStudio:async(owner,id)=>{if(owner!=='owner'||id!=='project')throw new StudioError('Not found',404);return{project:{id,userId:owner},state:structuredClone(state)}},saveStudio:async(_loaded,next)=>{if(conflict)throw new StudioError('Stale',409);if(ambiguous)throw new Error('Acknowledgement lost');state={...next,revision:next.revision+1};return state;}},

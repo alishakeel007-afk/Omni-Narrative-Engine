@@ -1,6 +1,7 @@
 import { sceneSpeechFit, estimateSpokenSeconds, speechBudgetSeconds } from "./dialogue";
 import { spokenDialogue } from "@/types/studio";
 import { clipSeconds } from "./duration";
+import { runtimePlanSummary } from "./runtime-plan";
 import { STORY_QUALITY_CRITERIA, STORY_QUALITY_REVIEW_THRESHOLD, STORY_QUALITY_WEIGHTS, type StoryCriterionId } from "./story-quality-policy";
 import type { NarrativeEvent, StoryFinding, StudioScene, StudioState } from "@/types/studio";
 import type { StorySemanticResponse } from "./story-quality-contract";
@@ -47,6 +48,8 @@ export function validateStoryDeterministically(state: StudioState): StoryFinding
   const findings: StoryFinding[] = [];
   const scenes = Array.isArray(state.scenes) ? state.scenes : [];
   const characters = Array.isArray(state.characters) ? state.characters : [];
+  const runtime = runtimePlanSummary({ scenes, storyPlan: state.storyPlan });
+  if (runtime.significant) findings.push(finding({ source:"structural", severity:"high", code:"film.duration.target-mismatch", message:runtime.notice, sceneIds:scenes.map(scene=>scene.id), evidence:`${runtime.planned}s planned; ${runtime.target}s requested`, suggestion:"Review and expand the production plan before generating media. Add meaningful cinematic coverage and dialogue rather than stretching every shot." }));
   const sceneIds = new Set<string>();
   const characterIds = new Set(characters.map((character) => character.id).filter(Boolean));
   const seenCharacterIds = new Set<string>();

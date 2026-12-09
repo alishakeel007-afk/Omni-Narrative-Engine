@@ -1,5 +1,129 @@
 # Omni-Narrative project handover
 
+## Package A — visual planning and repair, local work in progress
+
+On `feature/visual-continuity`, automatic planning asks for structured shot-local
+visual context; generated shots with explicit plans require a location, opening,
+camera and visible-cast list. AI production-plan expansion also requires a local
+location per shot. Optional `locationId` supports explicit recurrence: a later
+shot may inherit the nearest earlier description with the same ID, while its
+current time and lighting remain independent. Explicit shot overrides take priority.
+Older locations copied from the full visual bible remain unresolved for review.
+
+The production-plan review now has a visual-only repair proposal: a paid text
+request is explicit and optional; imported JSON and preview are offline. Apply
+requires owner review, exact revision/fingerprint and no active/uncertain jobs;
+it retains dialogue, plot, cast, duration and historical media, while upgrading
+shot requirements to v9 and invalidating incompatible storyboard approvals.
+Tests use mocked models and in-memory persistence. The 15-shot manually authored
+audit fixture is `deliverables/mastermind-quality-audit/visual-repair-fixture.md`;
+its matching JSON is historical-snapshot-bound and may require re-preparation.
+The not-executed text verification proposal is `package-a-live-verification.md`
+in the same ignored directory. It uses an adapter that can fall back to another
+provider; one application request is not a hard one-inference cap.
+
+111/111 offline suites passed before the last focused planner validation change;
+the changed planner and repair/browser suites, TypeScript and diff checks passed
+afterwards. No live planning or generation has validated semantic completeness.
+Three fixture shots retain explicit warnings; deterministic fallback may still
+need review, and natural-language location/lighting conflicts cannot be fully
+verified by schema. Do not describe visual generation as quality-verified.
+No paid inference, production writes, restart, provider changes, deployment,
+commit or push. Preserve the two prior private/local file differences.
+
+## Visual continuity continuation — incomplete
+
+Shot/beat JSON now optionally carries visualContext (location, timeOfDay,
+lighting, weather, transition and essentialText), including automatic story
+and production-plan output. v9 resolves explicit shot facts before scene facts;
+the editor displays and edits them. Essential text is saved for manual editor
+overlay, not physically screen-tracked or automatically rendered. The image and
+video prompts do not rely on it for exact lettering. Composition naming an
+off-screen cast member and the observed phone-ear/screen conflict produce review
+warnings; v9 request preparation refuses unresolved warnings. Identity selection
+metadata is cleaned from v9 direction; duplicate camera strings are suppressed.
+The 15-shot read-only preview is in `deliverables/mastermind-quality-audit/v9-all-shots-review.md`.
+
+Still incomplete: historical local facts are not reliably proposed as structured
+repairs; some new model output may omit optional context and need review; visual
+conflict detection is limited rather than comprehensive. The reported extra-hands
+event has not been located or verified. Exact text is not automatically mapped
+to timeline graphics. No generated output quality claim is possible. Do not
+declare v9 production-ready. No paid inference, production mutation, restart,
+deployment, provider configuration change, commit or push was performed.
+
+## Visual continuity work in progress
+
+On `feature/visual-continuity`, an uncommitted initial v9 shot context and separate static/motion compiler have been added. Generated scene fallback no longer copies the complete creative brief into a missing location. Historical v8 prompts remain unchanged; the shot editor offers an explicit upgrade and displays unresolved context. Focused prompt, reference mapping, duration, approval, editor and admin checks and TypeScript passed. This is **not a completed visual continuity package**: automatic specific shot location/time resolution for multi-location scenes, contradiction validation, exact-text preservation/rendering integration, anatomy investigation and real visual quality remain outstanding. The audit offline comparison is `deliverables/mastermind-quality-audit/v9-offline-comparison.md`. No inference, production writes, restart, commit or push. Preserve the two pre-existing private/local file differences.
+
+## Prior Platform production test preparation (9 December 2026)
+
+The persistent low-memory production build is `.scratch-local/platform-production-ready-build`, BUILD_ID `v_h2H-CL50APF-CXtMcGJ`. It was built with `STUDIO_LOW_MEMORY=1` (one Next build CPU and memory optimizations); the current worker bundle is `.studio-worker/worker.cjs` with runtime marker v2. `npm run test:combined` passed 109/109 offline/mock suites, TypeScript passed, and the isolated production build completed. The build remains on disk; no service was restarted.
+
+A fresh read-only database load confirmed The Platform remains at revision 5 and the prepared 24-shot/146-second proposal's base fingerprint still matches. All nine scene IDs and three trained bindings are preserved. The JSON file-import path previews and applies this prepared proposal without an AI-planning request, while explicit review and revision validation remain required. The proposal is not applied.
+
+Read-only worker checks after the build reported zero queued/waiting/running jobs and zero leased slots (three configured). The global database also contains 11 historical `needs_attention` and one `blocked` job; these are not active/pickable. The Platform workspace itself has no scene jobs. The previously running app and worker were manually stopped after owner confirmation; no replacement was started. Recheck queue state immediately before any owner-controlled restart.
+
+From the repository root in PowerShell, after manually stopping the existing local app/worker when safe, the supervised command starts both against this build:
+
+```powershell
+$env:NEXT_DIST_DIR = ".scratch-local\platform-production-ready-build"
+node .\scripts\run-studio.cjs start --port 3000
+```
+
+For separate supervision, use `node .\scripts\run-studio.cjs start --port 3000 --web-only` in the web terminal with the same `NEXT_DIST_DIR`, and `$env:NODE_ENV = "production"; npm run studio:worker` in the worker terminal. Do not start both the combined launcher and a separate worker. No paid inference, media generation, provider change, database write, deployment, automatic restart, commit or push occurred.
+
+## Missing-shot planning recovery (feature/setup-ui)
+
+The missing-shot action now uses saved, validated generated beats without an LLM call. Explicitly off-screen dialogue speakers are accepted only when a valid beat assigns their line exactly once and specifies the visible cast; trained-character solo composition remains enforced. Reversed saved dialogue/beat order remains blocked for deliberate correction rather than silently rewriting narrative actions. Existing plans are left untouched. If no missing scene can be planned, the API returns an actionable error without saving or advancing the workspace revision; successful partial plans report per-scene results and do not apply complete-film target validation to an incomplete plan. The UI opens Workspace updates after planning, and the in-flight click guard is regression-tested.
+
+Focused mocked API, trained-character, script-fidelity, duration, and browser tests pass, as do TypeScript compilation and `git diff --check`. No production workspace was changed and no paid generation was used.
+
+The separate low-memory production build is `.scratch-local/missing-shot-planning-build`, BUILD_ID `BGvMwRw30bITgeXvg0wmT`. The earlier Platform build remains at `.scratch-local/platform-production-ready-build`, BUILD_ID `v_h2H-CL50APF-CXtMcGJ`. A post-build queue check reported zero pending jobs and zero active slots (three configured); no app or worker was restarted.
+
+From the repository root in PowerShell, after manually confirming it is safe to start:
+
+```powershell
+$env:NEXT_DIST_DIR = ".scratch-local\missing-shot-planning-build"
+npm.cmd run start:local -- --port 3000
+```
+
+This supervised command starts both web and worker. Do not also launch a separate worker.
+
+## Trained endpoints connected; production build ready (9 December 2026)
+
+With owner approval, all three trained endpoint URLs are saved in private ignored
+`.env.local`; unrelated settings, tokens and independent Distilled configuration
+are preserved. The actual catalog reports Ali/Hashir/Nadeem ready. Solo trained
+cast was already in the planning prompt; shared validation now enforces it during
+script output, missing-plan creation, plan saves and narrative shot updates,
+without changing historical media or substituting Distilled. Conversations retain
+off-screen dialogue and solo reaction shots. 107 offline suites, three affected
+browser suites, TypeScript, production build and diff checks pass.
+
+Build `.scratch-local/trained-library-ready-build`, BUILD_ID
+`TfjdPX3lQft3V_7sC_rfp`, includes the latest UI, library and portrait recovery/logging
+fixes. Run `node scripts/run-studio.cjs start --port 3000` with `NEXT_DIST_DIR` set
+to that directory to start both web and worker manually. Final queue read: no
+queued/waiting/running jobs or leased slots; 11 historical needs-attention jobs
+and one blocked job remain untouched and excluded from automatic pickup. No
+restart, inference, production writes, deployment, commit or push occurred.
+Full evidence and commands: [TRAINED_LIBRARY_AVAILABILITY.md](TRAINED_LIBRARY_AVAILABILITY.md).
+
+## Trained library connection diagnosis (8 December 2026)
+
+Current `feature/setup-ui` source at `af82893` registers Ali, Hashir and Nadeem.
+Earlier statements below about an empty registry are historical. All three are
+unavailable locally because their `STUDIO_LTX_TRAINED_<NAME>_URL` settings are
+missing. The documented partner endpoints authenticate with the existing local
+credential and pass the actual adapter's exact artifact/Dev/refinement health
+contract at 481 frames. No remote correction is currently indicated. Private
+configuration remains unchanged; the owner must connect the three URLs.
+Setup now displays the safe unavailable reason, offers reload and explains that
+all three may share a story but trained video shots require a solo visible cast.
+See [TRAINED_LIBRARY_AVAILABILITY.md](TRAINED_LIBRARY_AVAILABILITY.md) for exact
+settings, live evidence, identity bindings, limitations and verification.
+No inference, deployment, data mutation, restart, commit or push was performed.
 ## UI consistency follow-up
 
 The in-progress Setup refinement now presents the Quick story, Short film and Extended story choices with duration guidance, includes the existing 3 min target preset, and renders the existing Animation illustration at card size. Selected studio controls use full lime with near-black text; selected top navigation labels switch to white on hover. Native radio/select controls and the custom production dropdown use the shared lime/dark palette.
@@ -883,6 +1007,23 @@ Controlled 600ms source-response test: before 665.7-767.3ms boundary spacing / 4
 Actual media is still visually inadequate: standing portrait repetition, wrong clothing/missing actor in 1.2, wrong hands framing/unrelated arm in 3.1, alley instead of lab in 4.2, garbled final screen and missing lab/desk in 5.2. Saved bible environment repeats Cinematic realism rather than the authored lab. Setup seeding now excludes its legacy style alias from environment; opt-in/new-plan recipe v7 restores authored setting fallback while v5/v6 prompt/approval compatibility remains intact. The live story/approved references were not rewritten, cropped or regenerated; the earlier crop experiment did not prove a reliable solution. No new provider parameter/default model/Modal/LoRA change was made. Future provider visual improvement is unverified, and no numerical identity/transcript/lip-sync score is fabricated.
 
 [Full review](../deliverables/final-deadline-review/REPORT.txt) and [acceptance evidence](FINAL_ACCEPTANCE_REPORT.md#final-deadline-playback-narrative-order-and-visual-review-7-december-2026) include the ten-shot visual matrix, input associations, source/preview/export evidence and owner retest. Current plan is 37s versus 50.805003s edited, with nine required ranges unreviewed: production export stays blocked. Two local CPU-only diagnostic exports of actual preserved media measure 50.808s with audio/nine captions/no detected black gaps, one saved and one locally story-sorted. A separate 11.25s ten-range synthetic MP4 verifies split/trim/order/audio and ten captions. Nothing was published back to the workspace. All focused/affected/browser regressions, studio suites, TypeScript and diff validation pass; build evidence is local/isolated. Refresh the existing app, explicitly choose Restore Story Order and retest playback; review ranges and visual failures before any future paid rework. No paid inference, production data/Storage mutation, remote deployment, restart, commit or push occurred.
+### Package A final fallback safety and proposed live verification (9 December 2026)
+
+V9 shot preparation now requires an explicit or inherited camera direction, alongside the existing effective location and starting-frame checks. Deterministic fallback no longer invents a medium shot; incomplete plans remain editable and generation is blocked with the relevant warning. Optional weather and lighting remain optional, and historical v8 recipes and media are unchanged. Individual and batch requests use the same preparation guard; eligible batch shots can still be submitted while other shots are reported blocked. The checks catch known conflicts, not every possible semantic inconsistency.
+
+The full offline combined suite passed 111/111, focused v9/repair and browser/queue checks passed, and TypeScript and diff checks passed. These are offline/mock results, not live visual-quality evidence. No text, image or video provider request was made. Two proposed owner-authorized tests, their limitations and indicative cost are documented in `deliverables/mastermind-quality-audit/package-a-controlled-tests.md`; creating the fresh test workspace and reserving usage are database writes requiring separate authorization. Gemini 2.5 Flash with Groq Qwen fallback may issue up to two model requests for repair, and up to four for script generation with correction; no hard per-test spend limit is enforced. A fresh isolated production build is needed before live testing and has not been created. Existing processes were only inspected; no restart, deployment, production data mutation, commit or push occurred.
+
+### Local visual-continuity and partner integration (9 December 2026)
+
+The local integration retains the v9 visual-context and duration safeguards alongside the partner's confirmation dialogs, error presentation and studio styling. Guide and Research Lab routes, navigation, tracing and tests remain provisionally available; removal requires a separate product decision. Asynchronous story and portrait confirmations retain an in-flight guard, and the Stage 2 action bar fits the mobile workspace. Partner portrait assets match their registered SHA-256 values; existing stored project references are not replaced by asset changes. Matching a hash does not establish model identity quality.
+
+The combined offline inventory passed 111/111 after replacing a private-project test input with an equivalent synthetic plan. Focused v9 repair, mixed individual/batch eligibility, trained-character readiness, character recovery and affected browser checks passed. TypeScript and Git diff validation passed. These results do not establish live cinematic quality; a separate production build and authenticated acceptance remain outstanding. No provider inference, deployment, production workspace mutation, restart or push occurred.
+
+## Presentation readiness ? editorial text and anatomy (9 December 2026)
+
+V9 image and video prompts include concise physical-anatomy and object-contact guidance; these are prompts, not a detection or quality guarantee. The approved Mastermind Scene 4 Shot 2 storyboard visibly contains a phone hand plus two keyboard hands, and the saved video retains that defect at 0:00. This instance starts in the storyboard; no media was regenerated.
+
+The editor can explicitly add a shot's exact essential text as an editable, removable editorial overlay on its selected clip. Editorial overlays remain when film subtitles are disabled and coexist with planned dialogue subtitles. The role is saved with the clip and removed from the strict exporter payload; legacy unmarked text retains caption behavior. The editor does not truncate essential text over 500 characters, instead asking for revision. The overlay is flat, not motion-tracked. Duplicate editorial overlays on a clip are blocked. Focused unit, browser, mocked provider/evaluation, synthetic FFmpeg, TypeScript and diff checks passed; no provider calls, build, restart, database changes or deployment occurred. Live generative and authenticated production acceptance remain outstanding.
 
 ## Automatic character-training pipeline
 

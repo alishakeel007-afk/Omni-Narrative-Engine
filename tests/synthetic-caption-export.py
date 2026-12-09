@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(prefix='omni-synthetic-caption-') as temporary:
         raise RuntimeError('Synthetic fixture is outside the intended temp directory.')
     source = root / 'source.mp4'
     subprocess.run(['ffmpeg','-hide_banner','-loglevel','error','-y','-f','lavfi','-i','color=c=blue:s=320x180:r=24:d=6','-f','lavfi','-i','sine=frequency=440:sample_rate=48000:duration=6','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac','-shortest',str(source)], check=True, timeout=30)
-    clip = {'url':'https://demo.supabase.co/synthetic.mp4','start':0.5,'end':5.5,'volume':1,'texts':[{'text':'Planned dialogue','x':0.5,'y':0.8,'size':36,'color':'#ffffff','start':1,'end':2}]}
+    clip = {'url':'https://demo.supabase.co/synthetic.mp4','start':0.5,'end':5.5,'volume':1,'texts':[{'text':'GATE 42 CLOSED: $1,500','x':0.5,'y':0.12,'size':24,'color':'#ffffff','start':1,'end':2}, {'text':'Planned dialogue','x':0.5,'y':0.8,'size':24,'color':'#ffffff','start':1,'end':2}]}
     captioned, plain = root / 'captioned.mp4', root / 'plain.mp4'
     with patch.object(exporter, 'download', lambda _url, destination: shutil.copyfile(source, destination)):
         exporter.render({'request_id':str(uuid4()),'clips':[clip]}, str(captioned))
@@ -35,4 +35,4 @@ with tempfile.TemporaryDirectory(prefix='omni-synthetic-caption-') as temporary:
         subprocess.run(['ffmpeg','-v','error','-ss','1.5','-i',str(captioned),'-frames:v','1','-y',sys.argv[1]], check=True, timeout=30)
     audio=subprocess.check_output(['ffmpeg','-v','error','-ss','2.5','-t','0.2','-i',str(captioned),'-vn','-ac','1','-ar','8000','-f','s16le','-'])
     assert len(audio)>1000 and any(audio), 'native soundtrack must remain audible'
-    print('PASS: five-second trimmed MP4, video/audio streams, native audio and caption pixels before/during/after the timed interval.')
+    print('PASS: five-second trimmed MP4, video/audio streams, native audio and editorial and dialogue overlay pixels before/during/after the timed interval.')

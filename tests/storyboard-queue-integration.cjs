@@ -115,6 +115,19 @@ const worker=loadTs('lib/studio/scene-worker.ts',{...mocks,'./scene-jobs':queue,
   let response=await batch('storyboard');let outcome=(await response.json()).results;assert.equal(outcome.find(x=>x.shotId==='batch-shot').status,'submitted');const batchImage=jobs.at(-1);await worker.runSceneJob({job:batchImage,slotId:1,token:'lease'});const batchBoard=state.storyboards.find(b=>b.shotId==='batch-shot');assert.ok(batchBoard);batchBoard.approvedAt='now';batchBoard.approvedFingerprint=batchBoard.fingerprint;state.selectedStoryboards['["s","batch-shot"]']=batchBoard.id;
   response=await batch('video');outcome=(await response.json()).results;assert.equal(outcome.find(x=>x.shotId==='batch-shot').status,'submitted');const batchVideo=jobs.at(-1);await worker.runSceneJob({job:batchVideo,slotId:1,token:'lease'});assert.ok(state.shotVideoTakes.some(t=>t.shotId==='batch-shot'));assert.deepEqual(state.scenes[0].takes,sceneTakes);
   unavailableStorageKind='video';const jobsBeforeBlockedBatch=jobs.length;response=await batch('video');assert.equal(response.status,503);assert.equal(jobs.length,jobsBeforeBlockedBatch);unavailableStorageKind=undefined;
+  // Individual and batch requests share the v9 guard; one incomplete shot must not block a valid peer.
+  state.scenes[0].direction={location:'Control room'};
+  const validV9={...currentShot,id:'v9-valid',promptRecipe:'film-bible-9',startingFrame:'Ada stands beside the door.',camera:'Wide',dialogueIds:[]};
+  const invalidV9={...validV9,id:'v9-invalid',camera:''};
+  state.scenes[0].plannedShots.push(validV9,invalidV9);
+  const jobsBeforeV9=jobs.length;
+  await assert.rejects(()=>queue.enqueueSceneJob('owner','workspace',{...input,requestId:'00000000-0000-4000-8000-000000000111',storyboard:{shotId:'v9-invalid',expectedRevision:state.revision}}),/Review shot direction/);
+  assert.equal(jobs.length,jobsBeforeV9);
+  response=await batch('storyboard');outcome=(await response.json()).results;
+  assert.equal(outcome.find(x=>x.shotId==='v9-valid').status,'submitted');
+  assert.notEqual(outcome.find(x=>x.shotId==='v9-invalid').status,'submitted');
+  assert.equal(jobs.filter(j=>j.snapshot?.storyboard?.shotId==='v9-invalid').length,0);
+  const v9Queued=jobs.find(j=>j.snapshot?.storyboard?.shotId==='v9-valid');v9Queued.status='cancelled';
   // A seven-second request must be health-checked, remain intact in the queue,
   // and reach the mocked provider with its confirmed frame count.
   process.env.STUDIO_CLIP_MAX_SECONDS='20';

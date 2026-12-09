@@ -1,6 +1,8 @@
 import type { FilmBeat, PlannedShot, StudioCharacter, StudioScene, StudioState } from "@/types/studio";
 import { spokenDialogue } from "@/types/studio";
 import { estimateSpokenSeconds, speechBudgetSeconds } from "./dialogue";
+import { trainedShotCompositionProblem } from "./character-generation";
+import { resolveShotVisualContext } from "./shot-visual-context";
 
 /** Conservative text hints for initial plans and review; never overrides a saved cast. */
 export function inferVisibleCast(shot: PlannedShot, characters: StudioCharacter[]) {
@@ -69,7 +71,7 @@ export function initialShotPlan(scene: StudioScene, seconds: number): PlannedSho
     if (!groups.length) groups.push({ id: 'single', visualAction: scene.visualAction ?? scene.description, dialogueIds: [] });
   }
   const beats = groups;
-  return beats.map((beat, index) => ({ promptRecipe: "film-bible-8" as const, castReview: true, id: `${scene.id}:planned:${encodeURIComponent(beat.id || String(index + 1))}`, sceneId: scene.id, visualAction: beat.visualAction, dialogueIds: [...(beat.dialogueIds ?? [])], characterIds: [...(beat.visibleCharacterIds ?? scene.characterIds)], ...(beat.startingFrame ? { startingFrame: beat.startingFrame } : {}), ...(beat.framing ? { framing: beat.framing } : {}), ...(beat.composition ? { composition: beat.composition } : {}), ...(beat.continuity ? { continuity: beat.continuity } : {}), ...(beat.purpose ? { purpose: beat.purpose } : {}), expectedSeconds: beat.durationSeconds ?? seconds, ...(beat.durationSeconds !== undefined ? { recommendedSeconds: beat.durationSeconds } : {}), ...(beat.durationRationale ? { durationRationale: beat.durationRationale } : {}), camera: beat.camera ?? beat.visualAction.match(/\b(?:extreme\s+close[- ]?up|close[- ]?up|medium\s+shot|wide\s+shot|establishing\s+shot|over[- ]the[- ]shoulder)\b/i)?.[0] ?? scene.direction?.camera ?? "Medium shot", ...(beat.movement ? { movement: beat.movement } : beat.visualAction.match(/\b(?:static|pan(?:ning)?|dolly|tracking|tilt(?:ing)?)\b/i)?.[0] ? { movement: beat.visualAction.match(/\b(?:static|pan(?:ning)?|dolly|tracking|tilt(?:ing)?)\b/i)![0] } : {}), wardrobe: Object.fromEntries(Object.entries(scene.direction?.wardrobe ?? {}).filter(([id]) => (beat.visibleCharacterIds ?? scene.characterIds).includes(id))), referenceIds: [] }));
+  return beats.map((beat, index) => ({ promptRecipe: "film-bible-9" as const, castReview: true, id: `${scene.id}:planned:${encodeURIComponent(beat.id || String(index + 1))}`, sceneId: scene.id, visualAction: beat.visualAction, dialogueIds: [...(beat.dialogueIds ?? [])], characterIds: [...(beat.visibleCharacterIds ?? scene.characterIds)], ...(beat.startingFrame ? { startingFrame: beat.startingFrame } : {}), ...(beat.visualContext ? {visualContext:beat.visualContext} : {}), ...(beat.framing ? { framing: beat.framing } : {}), ...(beat.composition ? { composition: beat.composition } : {}), ...(beat.continuity ? { continuity: beat.continuity } : {}), ...(beat.purpose ? { purpose: beat.purpose } : {}), expectedSeconds: beat.durationSeconds ?? seconds, ...(beat.durationSeconds !== undefined ? { recommendedSeconds: beat.durationSeconds } : {}), ...(beat.durationRationale ? { durationRationale: beat.durationRationale } : {}), camera: beat.camera ?? beat.visualAction.match(/\b(?:extreme\s+close[- ]?up|close[- ]?up|medium\s+shot|wide\s+shot|establishing\s+shot|over[- ]the[- ]shoulder)\b/i)?.[0] ?? scene.direction?.camera ?? "", ...(beat.movement ? { movement: beat.movement } : beat.visualAction.match(/\b(?:static|pan(?:ning)?|dolly|tracking|tilt(?:ing)?)\b/i)?.[0] ? { movement: beat.visualAction.match(/\b(?:static|pan(?:ning)?|dolly|tracking|tilt(?:ing)?)\b/i)![0] } : {}), wardrobe: Object.fromEntries(Object.entries(scene.direction?.wardrobe ?? {}).filter(([id]) => (beat.visibleCharacterIds ?? scene.characterIds).includes(id))), referenceIds: [] }));
 }
 
 function beatAssignmentsInvalid(scene: StudioScene): boolean {
@@ -82,10 +84,10 @@ function beatAssignmentsInvalid(scene: StudioScene): boolean {
 export function plannedShotRequirements(state: StudioState, scene: StudioScene, shot: PlannedShot): string {
   const { requirementsRevision: _revision, castReview: _castReview, narrativeReview: _narrativeReview, recommendedSeconds: _recommendation, durationRationale: _rationale, ...instructions } = shot;
   const canonical = (value: unknown): unknown => Array.isArray(value) ? value.map(canonical) : value && typeof value === "object" ? Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, canonical(item)])) : value;
-  return JSON.stringify(canonical({ version: 1, shot: instructions, scene: { id: scene.id, visualAction: scene.visualAction ?? scene.description, direction: scene.direction, dialogue: scene.dialogues.filter(line => line.id && shot.dialogueIds.includes(line.id)).map(({ id, character, text }) => ({ id, character, text })) }, story: { premise: state.premise, world: state.world, visualStyle: state.visualStyle }, characters: state.characters.filter(character => shot.characterIds.includes(character.id)).map(({ id, appearance, referenceId, references, locked, generation }) => ({ id, appearance, referenceId, references, locked, ...(generation?.source === "trained" ? { generation } : {}) })) }));
+  return JSON.stringify(canonical({ version: 1, shot: instructions, scene: { id: scene.id, visualAction: scene.visualAction ?? scene.description, direction: scene.direction, dialogue: scene.dialogues.filter(line => line.id && shot.dialogueIds.includes(line.id)).map(({ id, character, text }) => ({ id, character, text })) }, story: { premise: state.premise, world: state.world, visualStyle: state.visualStyle }, characters: state.characters.filter(character => shot.characterIds.includes(character.id)).map(({ id, appearance, referenceId, references, locked, generation }) => ({ id, appearance, referenceId, references, locked, ...(generation?.source === "trained" ? { generation } : {}) })), ...(shot.promptRecipe === "film-bible-9" ? {visualContext: resolveShotVisualContext(state,scene,shot),wardrobeDefaults:state.characters.filter(c=>shot.characterIds.includes(c.id)).map(c=>({id:c.id,wardrobe:c.wardrobeDefault})), priorWardrobe:state.scenes.map(s=>({id:s.id,wardrobe:s.direction?.wardrobe,shots:s.plannedShots?.map(p=>({id:p.id,wardrobe:p.wardrobe,resets:p.wardrobeResetIds}))}))} : {}) }));
 }
 
-export function plannedShotProblem(scene: StudioScene, shots: PlannedShot[], _allowedSeconds: readonly number[]): string | null {
+export function plannedShotProblem(scene: StudioScene, shots: PlannedShot[], _allowedSeconds: readonly number[], characters: StudioCharacter[] = []): string | null {
   if (!shots.length || shots.length > 8) return "A plan needs between one and eight shots.";
   if (new Set(shots.map(shot => shot.id)).size !== shots.length) return "Shot IDs must be unique.";
   const lines = spokenDialogue(scene).map(line => line.id).filter((id): id is string => Boolean(id));
@@ -97,6 +99,8 @@ export function plannedShotProblem(scene: StudioScene, shots: PlannedShot[], _al
     const speech = scene.dialogues.filter(line => line.id && shot.dialogueIds.includes(line.id)).reduce((total, line) => total + estimateSpokenSeconds(line.text), 0);
     if (speech > speechBudgetSeconds(shot.expectedSeconds)) return "Estimated dialogue exceeds the shot duration. Reassign lines, shorten dialogue, or choose a longer available duration.";
     if (new Set(shot.characterIds).size !== shot.characterIds.length || shot.characterIds.some(id => !scene.characterIds.includes(id))) return "Shot characters must belong to the scene.";
+    const compositionProblem = trainedShotCompositionProblem(characters, shot.characterIds);
+    if (compositionProblem) return compositionProblem;
     if (Object.keys(shot.wardrobe).some(id => !shot.characterIds.includes(id))) return "Shot wardrobe must belong to a character in the shot.";
     if (shot.wardrobeResetIds?.some(id => !shot.characterIds.includes(id))) return "Wardrobe resets must belong to a character in the shot.";
   }
@@ -110,8 +114,16 @@ export function prepareMissingShotPlans(state: StudioState, allowedSeconds: read
   for (const scene of state.scenes) {
     if ((sceneId && scene.id !== sceneId) || scene.plannedShots?.length) continue;
     const cast = state.characters.filter(character => scene.characterIds.includes(character.id));
-    const unresolved = spokenDialogue(scene).some(line => !line.id || cast.filter(character => character.name.trim().toLowerCase() === line.character.trim().toLowerCase()).length !== 1);
-    if (unresolved) { skipped.push({ sceneId: scene.id, reason: "Resolve the scene's dialogue speakers before planning." }); continue; }
+    const unresolved = spokenDialogue(scene).some(line => {
+      const lineId = line.id;
+      if (!lineId) return true;
+      const matches = cast.filter(character => character.name.trim().toLowerCase() === line.character.trim().toLowerCase()).length;
+      if (matches === 1) return false;
+      if (matches > 1 || !useGeneratedBeats || beatAssignmentsInvalid(scene)) return true;
+      const assignments = (scene.beats ?? []).filter(beat => beat.dialogueIds?.includes(lineId));
+      return assignments.length !== 1 || assignments[0].visibleCharacterIds === undefined;
+    });
+    if (unresolved) { skipped.push({ sceneId: scene.id, reason: "A dialogue speaker is missing or ambiguous. Add the speaker to the scene cast, or keep an unmatched voice explicitly off-screen in a valid generated shot beat." }); continue; }
     const source = useGeneratedBeats ? scene : { ...scene, beats: undefined };
     let plan: PlannedShot[] | undefined;
     let problem = "No supported shot duration is available.";
@@ -147,7 +159,7 @@ export function prepareMissingShotPlans(state: StudioState, allowedSeconds: read
         }
         const orderedIds = spokenDialogue(scene).map(line => line.id);
         const ordered = candidate.flatMap(shot => shot.dialogueIds).every((id, index) => id === orderedIds[index]);
-        const issue = plannedShotProblem(scene, candidate, allowedSeconds) || (!ordered ? "Dialogue must remain in story order." : null);
+        const issue = plannedShotProblem(scene, candidate, allowedSeconds, state.characters) || (!ordered ? "The saved shot beats assign dialogue out of story order. Reorder or reassign the beats in the shot editor before planning." : null);
         if (!issue) { plan = candidate; break; }
         problem = issue;
       }
