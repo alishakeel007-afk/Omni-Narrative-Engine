@@ -59,6 +59,8 @@ function duration(seconds: number | null | undefined) {
   return `about ${(minutes / 60).toFixed(1)} hours`;
 }
 
+type UploadItem = { key: string; name: string; status: "queued" | "uploading" | "done" | "failed"; previewUrl: string; file: File; error?: string };
+
 async function readJson<T>(response: Response): Promise<T> {
   const body: unknown = await response.json().catch(() => null);
   if (!response.ok) {
@@ -107,10 +109,16 @@ export function CharacterTrainingPanel() {
   const [maxViews, setMaxViews] = useState(3);
   const mounted = useRef(true);
   const resuming = useRef(false);
+  const [uploadQueue, setUploadQueue] = useState<UploadItem[]>([]);
+  const queueRef = useRef<UploadItem[]>([]);
+  queueRef.current = uploadQueue;
 
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+      queueRef.current.forEach(item => URL.revokeObjectURL(item.previewUrl));
+    };
   }, []);
 
   const load = useCallback(async () => {
@@ -187,24 +195,78 @@ export function CharacterTrainingPanel() {
     if (job.images.filter(image => image.kind === "uploaded").length + files.length > MAX_IMAGES) {
       setError(`A dataset can contain at most ${MAX_IMAGES} uploaded photos.`); return;
     }
-    setBusy("upload"); setError("");
+    setBusy("upload"); setError(""); setNotice("");
+    const batch = Array.from(files);
+    const items: UploadItem[] = batch.map((file, index) => ({
+      key: `${Date.now()}-${index}`,
+      name: file.name,
+      status: "queued",
+      previewUrl: URL.createObjectURL(file),
+      file,
+    }));
+    setUploadQueue(items);
+    const patch = (key: string, change: Partial<UploadItem>) => {
+      if (mounted.current) setUploadQueue(current => current.map(item => item.key === key ? { ...item, ...change } : item));
+    };
     let done = 0;
-    try {
-      for (const file of Array.from(files)) {
-        setNotice(`Uploading and describing photo ${done + 1} of ${files.length}…`);
+    let failed = 0;
+    const failedKeys = new Set<string>();
+    // Photos are sent one at a time: the server assigns each image's number and
+    // writes its description, so parallel requests would race on ordering.
+    for (const [index, file] of batch.entries()) {
+      const item = items[index];
+      patch(item.key, { status: "uploading" });
+      try {
         const form = new FormData();
         form.set("image", file);
         form.set("visionConsent", "true");
         await readJson(await studioFetch(`${base}/${encodeURIComponent(job.id)}/images`, { method: "POST", body: form }));
         done += 1;
+        patch(item.key, { status: "done" });
+      } catch (cause) {
+        failed += 1;
+        failedKeys.add(item.key);
+        patch(item.key, { status: "failed", error: cause instanceof Error ? cause.message : "This photo could not be uploaded." });
       }
-      setNotice(`${done} photo${done === 1 ? "" : "s"} uploaded and described automatically.`);
-    } catch (cause) {
-      setError(`${done ? `${done} uploaded. ` : ""}${cause instanceof Error ? cause.message : "A photo could not be uploaded."}`);
-    } finally {
+    }
+    if (mounted.current) {
+      if (failed) setError(`${done} of ${batch.length} photo${batch.length === 1 ? "" : "s"} uploaded. ${failed} failed, see the tiles below.`);
+      else setNotice(`${done} photo${done === 1 ? "" : "s"} uploaded and described automatically.`);
       setBusy("");
+    }
+    await load();
+    // Successful tiles are replaced by the real dataset images; failed ones stay until dismissed.
+    for (const item of items) if (!failedKeys.has(item.key)) URL.revokeObjectURL(item.previewUrl);
+    if (mounted.current) setUploadQueue(current => current.filter(item => item.status === "failed"));
+  }
+
+  async function retryUpload(key: string) {
+    const item = queueRef.current.find(entry => entry.key === key);
+    if (!job || !item || busy) return;
+    if (!visionConsent) { setError("Confirm that photos may be sent to the vision provider for automatic captions first."); return; }
+    if (job.images.filter(image => image.kind === "uploaded").length >= MAX_IMAGES) { setError(`A dataset can contain at most ${MAX_IMAGES} uploaded photos.`); return; }
+    setBusy("upload"); setError(""); setNotice("");
+    setUploadQueue(current => current.map(entry => entry.key === key ? { ...entry, status: "uploading", error: undefined } : entry));
+    try {
+      const form = new FormData();
+      form.set("image", item.file);
+      form.set("visionConsent", "true");
+      await readJson(await studioFetch(`${base}/${encodeURIComponent(job.id)}/images`, { method: "POST", body: form }));
+      URL.revokeObjectURL(item.previewUrl);
+      if (mounted.current) { setUploadQueue(current => current.filter(entry => entry.key !== key)); setNotice(`${item.name} uploaded and described automatically.`); }
+    } catch (cause) {
+      if (mounted.current) setUploadQueue(current => current.map(entry => entry.key === key ? { ...entry, status: "failed", error: cause instanceof Error ? cause.message : "This photo could not be uploaded." } : entry));
+    } finally {
+      if (mounted.current) setBusy("");
       await load();
     }
+  }
+
+  function dismissUpload(key: string) {
+    setUploadQueue(current => {
+      current.filter(item => item.key === key).forEach(item => URL.revokeObjectURL(item.previewUrl));
+      return current.filter(item => item.key !== key);
+    });
   }
 
   async function prepare() {
@@ -358,6 +420,38 @@ export function CharacterTrainingPanel() {
                   <Upload className="h-3.5 w-3.5" aria-hidden /> Choose photos ({uploadedCount} of {MAX_IMAGES})
                   <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr-only" disabled={!visionConsent || locked} onChange={event => { void upload(event.target.files); event.target.value = ""; }} />
                 </label>
+                {uploadQueue.length > 0 ? (
+                  <div aria-live="polite">
+                    <div className="flex justify-between text-xs">
+                      <span>{uploadQueue.some(item => item.status === "queued" || item.status === "uploading") ? "Uploading and describing photos…" : "Upload finished"}</span>
+                      <span>{uploadQueue.filter(item => item.status === "done").length} of {uploadQueue.length} done</span>
+                    </div>
+                    <ul className="mt-2 grid grid-cols-3 gap-2 sm:grid-cols-4 lg:grid-cols-6">
+                      {uploadQueue.map(item => (
+                        <li key={item.key} className={`relative overflow-hidden rounded-lg border ${item.status === "failed" ? "border-red-700" : "border-[var(--line)]"}`} title={item.error ?? item.name}>
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img src={item.previewUrl} alt="" className={`aspect-square w-full object-cover ${item.status === "queued" ? "opacity-40" : item.status === "uploading" ? "opacity-60" : ""}`} />
+                          {item.status === "uploading" ? <span className="absolute inset-x-0 bottom-0 h-1 overflow-hidden bg-black/20"><span className="block h-full w-1/2 animate-pulse bg-[var(--accent)]" /></span> : null}
+                          <span className="absolute inset-0 grid place-items-center text-xs font-semibold" role="status">
+                            {item.status === "uploading" ? <Loader2 className="h-5 w-5 animate-spin text-[var(--ink)]" aria-label={`Uploading ${item.name}`} />
+                              : item.status === "done" ? <span className="grid h-6 w-6 place-items-center rounded-full bg-green-700 text-white"><Check className="h-4 w-4" aria-label={`${item.name} uploaded`} /></span>
+                              : item.status === "failed" ? <span className="rounded bg-red-700 px-1.5 py-0.5 text-white">Failed</span>
+                              : <span className="rounded bg-black/50 px-1.5 py-0.5 text-white">Waiting</span>}
+                          </span>
+                          {item.status === "failed" ? (
+                            <div className="p-1 text-[11px] leading-4 text-red-700">
+                              <p className="line-clamp-3">{item.error}</p>
+                              <div className="flex gap-2">
+                                <button type="button" className="film-text-button" disabled={!visionConsent || locked} onClick={() => void retryUpload(item.key)}>Retry</button>
+                                <button type="button" className="film-text-button" disabled={locked} onClick={() => dismissUpload(item.key)}>Dismiss</button>
+                              </div>
+                            </div>
+                          ) : null}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
                 <p className="text-xs text-[var(--muted)]">JPG, PNG or WebP, up to 20 MB each. Photos are resized to at most 2048 px on the long side and saved as high-quality JPEG. Varied angles, lighting and outfits give better results.</p>
               </fieldset>
 
