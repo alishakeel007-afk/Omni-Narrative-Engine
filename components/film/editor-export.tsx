@@ -81,7 +81,7 @@ export function EditorExport({
   const running = currentStatus && !["complete", "error", "needs_attention"].includes(currentStatus);
   const clips = markStaleClips(state, state.clips ?? []);
   const duration = filmDuration(clips);
-  const hasCaptions = clips.some(clip => (clip.texts?.length ?? 0) > 0);
+  const hasCaptions = clips.some(clip => clip.texts?.some(text => text.role !== "editorial"));
   const hasAudio = clips.some(clip => Boolean(clipSource(state, clip)?.take.nativeAudio || state.scenes.find(scene => scene.id === clip.sceneId)?.musicUrl));
   const changeSubtitles = async (mode: "with" | "without") => {
     setError("");

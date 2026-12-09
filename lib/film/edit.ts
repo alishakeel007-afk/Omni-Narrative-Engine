@@ -391,8 +391,10 @@ export function prepareFilmSubtitles(state: StudioState, clips: TimelineClip[]) 
   const issues: string[] = [];
   let estimatedClips = 0;
   const prepared = clips.map(clip => {
-    if (state.filmSubtitles === "without") return { ...clip, texts: [] };
-    if (state.filmSubtitles !== "with" || clip.texts?.length) return clip;
+    const editorial = (clip.texts ?? []).filter(text => text.role === "editorial");
+    const captions = (clip.texts ?? []).filter(text => text.role !== "editorial");
+    if (state.filmSubtitles === "without") return { ...clip, texts: editorial };
+    if (state.filmSubtitles !== "with" || captions.length) return clip;
     const source = clipSource(state, clip);
     if (!source) { issues.push(`Source unavailable for ${clip.id}.`); return clip; }
     const scene = source.scene;
@@ -404,7 +406,7 @@ export function prepareFilmSubtitles(state: StudioState, clips: TimelineClip[]) 
     const result = plannedCaptionCues(scene, shot, source.duration);
     if (result.problem) { issues.push(`${scene.title}: ${result.problem}`); return clip; }
     estimatedClips++;
-    return { ...clip, texts: plannedCaptionOverlays(result.cues, clip) };
+    return { ...clip, texts: [...editorial, ...plannedCaptionOverlays(result.cues, clip)] };
   });
   return { clips: prepared, issues, estimatedClips };
 }
@@ -530,7 +532,7 @@ export function renderClips(state: StudioState, clips: TimelineClip[]) {
       volume: clip.clipVolume,
       fade_in: clip.fadeIn || 0,
       fade_out: clip.fadeOut || 0,
-      texts: clip.texts || [],
+      texts: (clip.texts || []).map(({ role: _role, ...text }) => text),
       voices: [] as string[],
       music,
       voice_delay: 0,

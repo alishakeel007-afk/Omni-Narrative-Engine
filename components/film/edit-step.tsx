@@ -251,6 +251,18 @@ export function EditStep({
     }
     if (added.length) void patchTexts([...existing, ...added]);
   };
+  const addEssentialText = () => {
+    if (!chosen) return;
+    const shot = state.scenes.find(scene => scene.id === chosen.sceneId)?.plannedShots?.find(item => item.id === chosen.shotId);
+    const text = shot?.visualContext?.essentialText;
+    if (!text?.trim()) { setError("This shot has no essential text specified in its visual context."); return; }
+    if (text.length > 500) { setError("Essential text exceeds 500 characters. Shorten it in the shot plan before adding an overlay."); return; }
+    const existing = chosen.texts ?? [];
+    if (existing.some(item => item.role === "editorial")) { setError("This clip already has editorial text. Edit or remove it before adding another."); return; }
+    if (existing.length >= 8) { setError("A clip supports up to eight text overlays."); return; }
+    setCaptions(true);
+    void patchTexts([...existing, { role: "editorial", text, x: .5, y: .12, size: 32, color: "#ffffff", start: 0, end: clipLength(chosen) }]);
+  };
   const add = async (sceneId: string, shotId: string, takeId: string) => {
     if (lock.current) return;
     lock.current = true;
@@ -438,10 +450,11 @@ export function EditStep({
           </div>}<p>Native source audio retained · {Math.round(chosen.clipVolume * 100)}% saved level</p>
       <button disabled={busy || !chosen} onClick={addCaptions}>
         <Captions />Add planned dialogue captions</button>
+      <button disabled={busy || !chosen} onClick={addEssentialText}>Add shot essential text</button>
           <button aria-expanded={captions} onClick={() => setCaptions(v => !v)}>
-            <Captions />Captions ({chosen.texts?.length ?? 0})</button>{captions && <div className="pro-caption-editor">
-            <p>Planned dialogue, not speech transcription. Timing is relative to this edited clip.</p>{(chosen.texts ?? []).map((text, index) => <div key={`${chosen.id}-${index}`}>
-              <label>Caption {index + 1}<textarea aria-label={`Overlay ${index + 1} text`} key={text.text} defaultValue={text.text} maxLength={500} onBlur={e => {
+            <Captions />Captions and text ({chosen.texts?.length ?? 0})</button>{captions && <div className="pro-caption-editor">
+            <p>Dialogue timing is estimated, not speech transcription. Editorial text is a flat overlay, not screen tracking. Timing is relative to this clip.</p>{(chosen.texts ?? []).map((text, index) => <div key={`${chosen.id}-${index}`}>
+              <label>{text.role === "editorial" ? "Editorial text" : "Caption"} {index + 1}<textarea aria-label={`Overlay ${index + 1} text`} key={text.text} defaultValue={text.text} maxLength={500} onBlur={e => {
                   if (e.target.value !== text.text) void patchTexts(chosen.texts!.map((t, i) => i === index ? {
                     ...t,
                     text: e.target.value

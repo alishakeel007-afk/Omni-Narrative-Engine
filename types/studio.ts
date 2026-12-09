@@ -336,6 +336,7 @@ export type StudioEdit = {
   texts?: StudioTextOverlay[];
 };
 export type StudioTextOverlay = {
+  role?: "editorial";
   text: string;
   x: number;
   y: number;

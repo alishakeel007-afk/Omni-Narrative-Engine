@@ -103,9 +103,9 @@ limitation. Readiness is never bypassed and existing event handlers remain.
 Add these server-only settings to the owner's private `.env.local`:
 
 ```dotenv
-STUDIO_LTX_TRAINED_ALI_URL=<partner endpoint supplied privately>
-STUDIO_LTX_TRAINED_HASHIR_URL=<partner endpoint supplied privately>
-STUDIO_LTX_TRAINED_NADEEM_URL=<partner endpoint supplied privately>
+STUDIO_LTX_TRAINED_ALI_URL=https://emeebaltii007--omni-character-ali-api.us-east.modal.run
+STUDIO_LTX_TRAINED_HASHIR_URL=https://emeebaltii007--omni-character-hashir-api.us-east.modal.run
+STUDIO_LTX_TRAINED_NADEEM_URL=https://emeebaltii007--omni-character-nadeem-api.us-east.modal.run
 ```
 
 The existing `STUDIO_LTX_TOKEN` worked for these checks. No replacement token is

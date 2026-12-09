@@ -31,9 +31,11 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
+    ".next-dev/types/**/*.ts",
     ".next/types/**/*.ts",
-    "next-env.d.ts",
-    ".next-dev/types/**/*.ts"
+    ".scratch-local/missing-shot-planning-build/types/**/*.ts",
+    ".scratch-local/setup-ui-reference-build/types/**/*.ts",
+    "next-env.d.ts"
   ],
   "exclude": [
     "node_modules"
