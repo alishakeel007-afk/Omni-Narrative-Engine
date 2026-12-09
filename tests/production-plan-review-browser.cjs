@@ -30,7 +30,10 @@ const {chromium} = require('playwright');
     await page.evaluate(() => { window.confirm = () => true; });
     assert.match(await page.getByRole('status').innerText(), /45.0s planned versus 120.0s requested/);
     await page.getByRole('button',{name:'Review or expand duration plan'}).click();
-    await page.getByLabel('Load proposed shot plan').setInputFiles(path.join(process.cwd(),'deliverables','platform-duration','platform-expanded-plan.json'));
+    // A self-contained synthetic plan exercises the same import gate without private project data.
+    let shotIndex = 0;
+    const plan = {version:'production-plan-v1',targetSeconds:150,scenes:Array.from({length:9},(_,sceneIndex)=>({id:`scene-${sceneIndex}`,dialogues:[],shots:Array.from({length:sceneIndex<6?3:2},()=>({id:`shot-${++shotIndex}`,expectedSeconds:shotIndex<=2?7:6,visualAction:'A light flashes.',startingFrame:'The light is dark.',camera:'Close-up',characterIds:[],dialogueIds:[]}))}))};
+    await page.getByLabel('Load proposed shot plan').setInputFiles({name:'plan.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(plan))});
     await page.getByText('146.0s proposed · target 150s · 24 shots').waitFor();
     const imported = await page.evaluate(() => window.requests);
     assert.deepEqual(imported.map(item=>item.action), ['preview'], 'Importing the prepared JSON must not request AI planning.');

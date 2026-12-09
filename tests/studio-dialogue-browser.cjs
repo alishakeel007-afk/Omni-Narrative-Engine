@@ -16,7 +16,7 @@ const expect = baseExpect.configure({ timeout: 10000 });
     characters: [{ id: "a", name: "Ayesha", appearance: "Black hair", locked: false }, { id: "b", name: "Bilal", appearance: "Brown hair", locked: false }],
     scenes: [{ id: "s", title: "The doorway", description: "Ayesha opens a door.", visualAction: "Ayesha opens a door.", characterIds: ["a", "b"], takes: [],
       dialogues: [{ id: "d1", character: "Ayesha", text: "I came back for the recording." }, { id: "d2", character: "Bilal", text: "Come inside." }] }] };
-  const source = `import React,{useState} from 'react';import{createRoot}from'react-dom/client';
+  const source = `import React,{useState} from 'react';import{createRoot}from'./tests/confirmation-root';
     import{filmProgress}from'./lib/film/progress';import{ScriptStep}from'./components/film/script-step';import{SetupStep}from'./components/film/setup-step';import{GenerateStep}from'./components/film/generate-step';
     const cap=${JSON.stringify(clipCapability())};window.saves=0;window.posts=0;
     function Fixture(){const[state,setState]=useState(${JSON.stringify(initial)});const[view,setView]=useState('script');

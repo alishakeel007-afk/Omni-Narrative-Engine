@@ -11,7 +11,7 @@ export function SpeechGuidance({ scene, language, seconds, options = [], id }: {
   const words = scene.dialogues.reduce((total, line) => total + wordCount(line.text), 0);
   const fit = { ...speech, words, budgetWords: wordBudget(seconds), remainingWords: Math.max(0, wordBudget(seconds) - words), suggestedSeconds: options.find(value => value > seconds && !sceneSpeechFit(scene, value).overBudget) };
   return <div id={id} role="status" aria-live="polite" aria-atomic="true"
-    className={`mt-3 rounded-lg border p-3 text-xs leading-5 ${fit.overBudget ? "border-amber-600/50 bg-amber-50 text-amber-950" : "border-[var(--line)] text-[var(--muted)]"}`}>
+    className={`mt-3 rounded-lg border p-3 text-xs leading-5 ${fit.overBudget ? "border-[#8a6a31] bg-[#2d2417] text-[#ffd58a]" : "border-[var(--line)] text-[var(--muted)]"}`}>
     <p><strong>{seconds}s scene: aim for about {fit.budgetWords} spoken words total</strong> across all speakers. This leaves room for action and pauses.</p>
     <p>{fit.words} words · about {fit.estimatedSeconds.toFixed(1)}s of speech (estimated); {fit.budgetSeconds.toFixed(1)}s available.</p>
     {fit.overBudget ? <p className="mt-1 font-medium">This dialogue is estimated not to fit a {seconds}s video. Shorten it, split the scene{fit.suggestedSeconds ? `, or choose ${fit.suggestedSeconds}s or longer` : ", or move some dialogue to another scene"}. Video generation is blocked until it fits.</p>

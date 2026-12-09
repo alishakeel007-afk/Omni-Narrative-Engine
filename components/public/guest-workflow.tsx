@@ -17,6 +17,7 @@ import {
 } from "@/lib/studio/entry";
 import { DecisionFlow } from "@/components/film/decision-flow";
 import { FieldAssist } from "@/components/film/field-assist";
+import { useConfirmAction } from "@/components/ui/confirmation";
 import { EMPTY_STUDIO } from "@/types/studio";
 import type { FilmAssist, StudioState } from "@/types/studio";
 
@@ -71,6 +72,7 @@ type Preview = {
 
 export function GuestWorkflow({ embedded = false }: { embedded?: boolean }) {
   const router = useRouter();
+  const confirmAction = useConfirmAction();
   const capability = useMemo(() => clipCapability(), []);
   const [draft, setDraft] = useState<Draft>({
     idea: "",
@@ -162,7 +164,7 @@ export function GuestWorkflow({ embedded = false }: { embedded?: boolean }) {
 
   async function buildPreview() {
     if (!ready || busy) return;
-    if (!window.confirm("Create an AI story preview? This uses a guest preview turn and provider resources. Your idea remains available to edit.")) return;
+    if (!await confirmAction("Create an AI story preview? This uses a guest preview turn and provider resources. Your idea remains available to edit.", { title: "Create a story preview?", confirmLabel: "Create preview" })) return;
     setBusy(true);
     setError("");
     // One id per attempt, so retrying after a network failure does not spend a

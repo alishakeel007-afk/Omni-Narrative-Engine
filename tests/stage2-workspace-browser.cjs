@@ -4,10 +4,10 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 (async () => {
   const built = await esbuild.build({ stdin: { resolveDir: process.cwd(), sourcefile: "stage2-harness.tsx", loader: "tsx", contents: `
-    import React from 'react'; import {createRoot} from 'react-dom/client';
+    import React from 'react'; import {createRoot} from 'react-dom/client'; import {ConfirmationProvider} from './components/ui/confirmation';
     import {ScriptStep} from './components/film/script-step'; import {normalizeStudioState} from './types/studio';
     const state=normalizeStudioState({title:'The Signal',premise:'A message arrives.',revision:1,characters:[{id:'ada',name:'Ada',appearance:'Dark hair and blue coat',locked:false,references:[]}],scenes:[{id:'s',title:'The arrival',description:'A light flashes',visualAction:'A light flashes',characterIds:[],dialogues:[],takes:[],beats:[{id:'beat',visualAction:'A light flashes',dialogueIds:[]}],plannedShots:[{id:'p',sceneId:'s',visualAction:'A light flashes',dialogueIds:[],characterIds:[],expectedSeconds:5,camera:'Wide',wardrobe:{},referenceIds:[]}]},{id:'s2',title:'Another scene',description:'A door opens',visualAction:'A door opens',characterIds:[],dialogues:[],takes:[]}],storyboards:[{id:'b',sceneId:'s',shotId:'p',status:'complete',assetId:'asset',fingerprint:'f'}],messages:[],timeline:[],edits:{}});
-    const ok=async()=>true; const action=async(body:Record<string,unknown>)=>{if(body.action==='planMissingShots'){const tracker=window as Window & {planCalls?:number;finishPlan?:()=>void};tracker.planCalls=(tracker.planCalls??0)+1;await new Promise<void>(resolve=>{tracker.finishPlan=resolve;});}return true;}; createRoot(document.getElementById('root')!).render(<ScriptStep projectId="p" state={state} onState={()=>{}} onAction={action} onScenePatch={ok} onDialogue={ok} onBeats={ok} onCharacter={ok} onReference={ok} onUpload={async()=>null} onContinue={()=>{}} onEditSetup={()=>{}} onAutoDirect={async()=>{localStorage.setItem('auto-direct-called','yes');return true}} onDirect={ok} directing={false}/>);` }, bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic", alias: { "@": process.cwd() }, define: { "process.env.NODE_ENV": '"test"' } });
+    const ok=async()=>true; const action=async(body:Record<string,unknown>)=>{if(body.action==='planMissingShots'){const tracker=window as Window & {planCalls?:number;finishPlan?:()=>void};tracker.planCalls=(tracker.planCalls??0)+1;await new Promise<void>(resolve=>{tracker.finishPlan=resolve;});}return true;}; createRoot(document.getElementById('root')!).render(<ConfirmationProvider><ScriptStep projectId="p" state={state} onState={()=>{}} onAction={action} onScenePatch={ok} onDialogue={ok} onBeats={ok} onCharacter={ok} onReference={ok} onUpload={async()=>null} onContinue={()=>{}} onEditSetup={()=>{}} onAutoDirect={async()=>{localStorage.setItem('auto-direct-called','yes');return true}} onDirect={ok} directing={false}/></ConfirmationProvider>);` }, bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic", alias: { "@": process.cwd() }, define: { "process.env.NODE_ENV": '"test"' } });
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
@@ -28,8 +28,8 @@ const fs = require("node:fs");
     page.on('request', request => { if (request.url().includes('/story-quality')) reviewRequests++; });
     await page.getByRole('button',{name:'Edit Story'}).click();
     await page.getByLabel('Story title').fill('Unsaved title');
-    page.once('dialog', dialog => dialog.dismiss());
     await page.getByRole("complementary", { name: "Story preparation" }).getByRole("button", { name: "Review Story (optional)", exact:true }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
     assert(await page.getByLabel('Story title').isVisible(), 'declining the unsaved warning keeps the editor open');
     await page.getByLabel('Story title').fill('The Signal');
     await page.getByRole("complementary", { name: "Story preparation" }).getByRole("button", { name: "Review Story (optional)", exact:true }).click();
@@ -62,8 +62,10 @@ const fs = require("node:fs");
     await page.getByRole("button", { name: "Advanced Directing (optional)" }).click();
     assert(await page.getByText(/Changes to this scene's direction may make/).isVisible());
     await page.getByRole('button',{name:/AI-Assisted Direction/}).click();
-    page.once('dialog',dialog=>{ assert.match(dialog.message(),/outdated.*regeneration.*optional paid action/i); return dialog.dismiss(); });
     await page.getByRole('button',{name:'Fill missing direction'}).click();
+    const directionConfirmation = page.getByRole("alertdialog");
+    assert.match(await directionConfirmation.innerText(),/outdated.*regeneration.*optional paid action/i);
+    await directionConfirmation.getByRole('button',{name:'Cancel'}).click();
     assert.equal(await page.evaluate(()=>localStorage.getItem('auto-direct-called')),null);
     await page.getByRole("button", { name: "Environment", exact: true }).click();
     await page.getByRole("button", { name: "Natural", exact: true }).waitFor();

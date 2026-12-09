@@ -1,9 +1,9 @@
-﻿const { chromium } = require('playwright');
+const { chromium } = require('playwright');
 const esbuild = require('esbuild');
 const assert = require('node:assert/strict');
 (async () => {
   const built = await esbuild.build({stdin:{resolveDir:process.cwd(), sourcefile:'poll-harness.tsx', loader:'tsx', contents:`
-    import React,{useState,useCallback} from 'react'; import {createRoot} from 'react-dom/client';
+    import React,{useState,useCallback} from 'react'; import {createRoot} from './tests/confirmation-root';
     import {GenerateStep} from './components/film/generate-step'; import {EMPTY_STUDIO} from './types/studio';
     const initial={...EMPTY_STUDIO,title:'Fixture',scenes:[{id:'s',title:'Room',description:'Room',dialogues:[],characterIds:[],takes:[],plannedShots:[{id:'p',sceneId:'s',visualAction:'Door',camera:'Wide',expectedSeconds:5,dialogueIds:[],characterIds:[],wardrobe:{},referenceIds:[]}]}]};
     let calls=0; let pending:any; let fail=location.search.includes('initial503') ? 503 : 0;

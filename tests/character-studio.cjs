@@ -25,7 +25,7 @@ const post=(overrides={})=>api.POST({json:async()=>({characterId:'ali',name:'Ada
  user=null;assert.equal((await global.GET()).status,401);assert.equal((await post()).status,401);assert.equal((await portrait.GET({}, {params:Promise.resolve({id:'ali'})})).status,401);assert.equal(reads,0);
  user='other';assert.equal((await post()).status,404);assert.equal(references.length,0);
  user='owner';const catalog=await(await global.GET()).json();assert.equal(catalog.characters[0].availability,'ready');assert.equal(catalog.characters[0].endpointKey,undefined);assert.equal(catalog.characters[0].referenceSha256,undefined);
- const image=await portrait.GET({}, {params:Promise.resolve({id:'ali'})});assert.equal(image.status,200);assert.equal(image.headers.get('Cache-Control'),'private, no-store');assert.deepEqual(Buffer.from(await image.arrayBuffer()),bytes);
+ const image=await portrait.GET({}, {params:Promise.resolve({id:'ali'})});assert.equal(image.status,200);assert.equal(image.headers.get('Cache-Control'),'private, max-age=3600, stale-while-revalidate=86400');assert.deepEqual(Buffer.from(await image.arrayBuffer()),bytes);
  assert.equal((await post({expectedRevision:100})).status,409);assert.equal(references.length,0);
  assert.equal((await post({lora_path:'/untrusted'})).status,400);
  assert.equal((await post({characterId:'invented'})).status,409);assert.equal(references.length,0);

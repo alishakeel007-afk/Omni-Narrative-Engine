@@ -181,7 +181,7 @@ let bundle;
 async function main() {
   const built = await esbuild.build({
     stdin: {
-      contents: `import React,{useState} from 'react'; import {createRoot} from 'react-dom/client'; import {StoryQualityReview} from '@/components/film/story-quality-review'; fetch('/fixture').then(r=>r.json()).then(initial=>{ function App(){const [value,setValue]=useState(initial);const [tab,setTab]=useState(true);return <main><button onClick={()=>setTab(v=>!v)}>Switch tab</button>{tab && <StoryQualityReview projectId="workspace-1" state={value} onState={setValue}/>}</main>} createRoot(document.getElementById('root')).render(<App/>); });`,
+      contents: `import React,{useState} from 'react'; import {createRoot} from 'react-dom/client'; import {StoryQualityReview} from '@/components/film/story-quality-review'; import {ConfirmationProvider} from '@/components/ui/confirmation'; fetch('/fixture').then(r=>r.json()).then(initial=>{ function App(){const [value,setValue]=useState(initial);const [tab,setTab]=useState(true);return <main><button onClick={()=>setTab(v=>!v)}>Switch tab</button>{tab && <StoryQualityReview projectId="workspace-1" state={value} onState={setValue}/>}</main>} createRoot(document.getElementById('root')).render(<ConfirmationProvider><App/></ConfirmationProvider>); });`,
       resolveDir: root,
       loader: "tsx",
     },
@@ -198,7 +198,7 @@ async function main() {
   const address = server.address();
   const browser = await chromium.launch({ headless: true });
   try {
-    const page = await browser.newPage(); page.on("dialog", dialog => dialog.accept());
+    const page = await browser.newPage(); let nativeDialogs = 0; page.on("dialog", dialog => { nativeDialogs++; void dialog.dismiss(); });
     await page.goto(`http://127.0.0.1:${address.port}`);
     assert.equal(calls.length, 0, "loading or rendering the page does not trigger an evaluation request");
     const start = Date.now();
@@ -212,11 +212,26 @@ async function main() {
     await page.getByText(/Reused the saved structural validation/).waitFor();
     assert.deepEqual(calls, ["validate"], "unchanged local validation does not save again");
 
-    await page.evaluate(() => { window.confirm = () => false; });
     await page.getByRole("button", { name: "Deep Story Review" }).click();
+    let confirmation = page.getByRole("alertdialog");
+    await confirmation.waitFor();
+    assert.equal(await confirmation.getAttribute("aria-modal"), "true");
+    assert.equal(await confirmation.getAttribute("aria-describedby") !== null, true);
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Cancel");
+    await page.keyboard.press("Shift+Tab");
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Run review");
+    await page.keyboard.press("Tab");
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Cancel");
+    await page.keyboard.press("Escape");
+    assert.equal(await page.evaluate(() => document.activeElement?.textContent?.trim()), "Deep Story Review");
     assert.deepEqual(calls, ["validate"], "declining deep review sends no provider request");
-    await page.evaluate(() => { window.confirm = () => true; });
     await page.getByRole("button", { name: "Deep Story Review" }).click();
+    confirmation = page.getByRole("alertdialog");
+    await confirmation.getByRole("button", { name: "Cancel" }).click();
+    assert.deepEqual(calls, ["validate"], "canceling the app dialog sends no provider request");
+    await page.getByRole("button", { name: "Deep Story Review" }).click();
+    confirmation = page.getByRole("alertdialog");
+    await confirmation.getByRole("button", { name: "Run review" }).click();
     await page.getByText(/Reviewing narrative quality/).waitFor();
     assert.equal(await page.getByRole("button", { name: "Quick Check" }).isEnabled(), true);
     await page.getByRole("button", { name: "Quick Check" }).click();
@@ -230,6 +245,7 @@ async function main() {
     assert.equal(calls.length, beforeReviewReload, "reload uses saved review without another request");
     assert.equal(await page.getByText("Rubric score 85/100").count(), 0);
     assert.deepEqual(calls.slice(1), ["reserve", "run"]);
+    assert.equal(nativeDialogs, 0, "paid review confirmation never opens a browser-native dialog");
     console.log(`Local structural findings appeared in ${localMs}ms while the mocked save took 1500ms.`);
     assert.equal(await page.getByRole("checkbox").count(), 1);
     await page.getByRole("checkbox").check();
@@ -276,25 +292,30 @@ async function main() {
     assert.equal(calls.length, callsBeforeReload, "reloading the review panel does not trigger a provider request");
     await page.evaluate(() => { const timeout = AbortSignal.timeout.bind(AbortSignal); AbortSignal.timeout = ms => timeout(ms === 120000 ? 100 : ms); });
     await page.getByRole("button", { name: "Deep Story Review" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Run review" }).click();
     await page.getByRole("alert").getByText(/timed out and may still be processing/).waitFor();
     assert.equal(await page.getByRole("button", { name: "Deep Story Review" }).isEnabled(), true);
     assert.deepEqual(calls.slice(callsBeforeReload), ["reserve", "run"], "timeout must not automatically retry");
     // Let the intentionally timed-out mock request finish before resetting its fixture.
     await page.waitForTimeout(900);
     forceRateLimit = true; current = structuredClone(state);
-    const limited = await browser.newPage(); limited.on("dialog", dialog => dialog.accept()); await limited.goto(`http://127.0.0.1:${address.port}`);
+    const limited = await browser.newPage(); let limitedNativeDialogs = 0; limited.on("dialog", dialog => { limitedNativeDialogs++; void dialog.dismiss(); }); await limited.goto(`http://127.0.0.1:${address.port}`);
     await limited.getByRole("button", { name: "Deep Story Review" }).click();
+    await limited.getByRole("alertdialog").getByRole("button", { name: "Run review" }).click();
     await limited.getByText("Groq is rate-limited.").first().waitFor();
     assert(await limited.getByText("Quick Check findings").isVisible());
     assert.equal(await limited.getByText("Story review findings").count(),0);
+    assert.equal(limitedNativeDialogs, 0);
     await limited.close();
     forceRateLimit = false; forceNoFindings = true; current = structuredClone(state);
-    const noFindings = await browser.newPage({ viewport: { width: 390, height: 844 } }); noFindings.on("dialog", dialog => dialog.accept());
+    const noFindings = await browser.newPage({ viewport: { width: 390, height: 844 } }); let noFindingsNativeDialogs = 0; noFindings.on("dialog", dialog => { noFindingsNativeDialogs++; void dialog.dismiss(); });
     await noFindings.goto(`http://127.0.0.1:${address.port}`);
     await noFindings.getByRole("button", { name: "Deep Story Review" }).click();
+    await noFindings.getByRole("alertdialog").getByRole("button", { name: "Run review" }).click();
     await noFindings.getByText("Your creative story review is complete").waitFor();
     assert.equal(await noFindings.getByRole("checkbox").count(), 0);
     assert(await noFindings.getByText("Story review findings").isVisible());
+    assert.equal(noFindingsNativeDialogs, 0);
     await noFindings.close();
     current = structuredClone(state);
     const errors = await browser.newPage();

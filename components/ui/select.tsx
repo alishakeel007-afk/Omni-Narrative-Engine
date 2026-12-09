@@ -2,7 +2,7 @@
 
 import { Children, Fragment, isValidElement, useCallback, useEffect, useId, useRef, useState, type ComponentPropsWithoutRef, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 
 type Props = Omit<ComponentPropsWithoutRef<"select">, "multiple" | "size">;
 type Choice = { value: string; label: ReactNode; text: string; disabled: boolean };
@@ -120,7 +120,9 @@ export function Select({ children, value, defaultValue, className = "", disabled
         aria-selected={index === selected} aria-disabled={option.disabled || undefined} data-option-index={index}
         data-active={keyboardActive && index === active} className="omni-select-option"
         onPointerMove={() => { setKeyboardActive(false); if (!option.disabled) setActive(index); }}
-        onPointerDown={event => event.preventDefault()} onClick={() => choose(index)}>{option.label}</span>)}
+        onPointerDown={event => event.preventDefault()} onClick={() => choose(index)}>
+        <span>{option.label}</span>{index === selected && <Check size={15} aria-hidden="true" />}
+      </span>)}
     </span>, document.body) : null}
   </span>;
 }

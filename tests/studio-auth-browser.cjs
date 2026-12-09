@@ -21,7 +21,7 @@ const { chromium, expect } = require("@playwright/test");
     export function createClient(){return client}`;
   const bundle = await esbuild.build({
     stdin:{loader:"tsx",resolveDir:process.cwd(),contents:`
-      import React,{useState,useEffect} from 'react';import{createRoot}from'react-dom/client';
+      import React,{useState,useEffect} from 'react';import{createRoot}from'./tests/confirmation-root';
       import{AuthProvider,useAuth}from'./context/AuthContext';import{ProtectedRoute}from'./components/protected-route';
       import{AssistedInput}from'./components/film/field-assist';
       function Controls(){const{currentUser,refreshUser}=useAuth();return <div><output data-testid="user">{currentUser?.id||'none'}</output><button onClick={()=>void refreshUser()}>Verify sign-in</button></div>}

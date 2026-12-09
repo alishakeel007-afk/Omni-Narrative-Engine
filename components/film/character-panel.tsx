@@ -12,6 +12,7 @@ import { ReferenceImage } from "./reference-image";
 import { characterVisualRole } from "@/lib/film/planned-shots";
 import { CharacterDetailsEditor } from "./character-details-editor";
 import { characterAppearanceText } from "@/lib/film/character-details";
+import { useConfirmAction } from "@/components/ui/confirmation";
 
 type Props = {
   projectId: string;
@@ -126,6 +127,7 @@ function CharacterCard({
   character: StudioCharacter;
   active: boolean;
 } & Pick<Props, "onCharacter" | "onReference" | "onUpload" | "onAction" | "onState">) {
+  const confirmAction = useConfirmAction();
   const assist = useAssist(projectId);
   const [part, setPart] = useState<"identity" | "story" | "references">("identity");
   const [name, setName] = useState(character.name);
@@ -140,6 +142,7 @@ function CharacterCard({
   const [error, setError] = useState("");
   const file = useRef<HTMLInputElement>(null);
   const portraitRequest = useRef<string | null>(null);
+  const portraitInFlight = useRef(false);
   const [pendingPortrait, setPendingPortrait] = useState<string | null>(null);
   const [portraitStatus, setPortraitStatus] = useState("");
   useEffect(() => {
@@ -179,16 +182,17 @@ function CharacterCard({
 
   const generatePortrait = async () => {
     setPart("references");
-    if (portraitDisabled) return;
+    if (portraitDisabled || portraitInFlight.current) return;
     if (sessionStorage.getItem(`portrait-batch:${projectId}:${character.id}`)) { setError("A batch portrait request needs review. Check its status before starting another."); return; }
-    if (!window.confirm(`Generate 1 reference portrait for ${character.name}? Existing references remain available. This request may incur a charge.`)) return;
-    setBusy("portrait");
-    setError("");
-    portraitRequest.current ??= crypto.randomUUID();
-    const requestId = portraitRequest.current;
-    sessionStorage.setItem(`portrait-batch:${projectId}:${character.id}`, requestId);
-    setPendingPortrait(requestId);
+    portraitInFlight.current = true;
     try {
+      if (!await confirmAction(`Generate 1 reference portrait for ${character.name}? Existing references remain available. This request may incur a charge.`, { title: "Generate a reference portrait?", confirmLabel: "Generate portrait" })) return;
+      setBusy("portrait");
+      setError("");
+      portraitRequest.current ??= crypto.randomUUID();
+      const requestId = portraitRequest.current;
+      sessionStorage.setItem(`portrait-batch:${projectId}:${character.id}`, requestId);
+      setPendingPortrait(requestId);
       const ok = await onAction({
         action: "generatePortrait",
         characterId: character.id,
@@ -208,6 +212,7 @@ function CharacterCard({
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The portrait request could not be completed.");
     } finally {
+      portraitInFlight.current = false;
       setBusy("");
     }
   };
@@ -324,8 +329,8 @@ function CharacterCard({
           {busy === "portrait" ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Star className="h-3.5 w-3.5" aria-hidden />}
           {busy === "portrait" ? "Generating concept portrait…" : character.referenceId ? "Generate another concept portrait" : "Generate concept portrait"}
         </button>
-        <button type="button" className="film-text-button" onClick={() => {
-          if (window.confirm("Remove this character? You must first remove them from scene casts and dialogue. Undo script change restores the character and references."))
+        <button type="button" className="film-text-button" onClick={async () => {
+          if (await confirmAction("You must first remove this character from scene casts and dialogue. Undo script change restores the character and references.", { title: "Remove this character?", confirmLabel: "Remove character", tone: "danger" }))
             void onAction({ action: "removeCharacter", characterId: character.id, expectedRevision: state.revision });
         }}>Remove character</button>
       </div>
@@ -410,8 +415,8 @@ function CharacterCard({
                     <button
                       type="button"
                       aria-label="Remove view"
-                      onClick={() => {
-                        if (window.confirm("Remove this reference view? The character will be unlocked and affected scenes will need review. Existing takes and timeline edits stay saved."))
+                      onClick={async () => {
+                        if (await confirmAction("The character will be unlocked and affected scenes will need review. Existing takes and timeline edits stay saved.", { title: "Remove this reference view?", confirmLabel: "Remove view", tone: "danger" }))
                           void onAction({ action: "reference", characterId: character.id, referenceId: view.id, operation: "remove", expectedRevision: state.revision }).then(ok => { if (!ok) setError("Reference change failed. Reload if the project changed."); });
                       }}
                       className="rounded-full border border-[var(--line)] p-1 text-[var(--ink)] transition hover:bg-black/[0.04]"

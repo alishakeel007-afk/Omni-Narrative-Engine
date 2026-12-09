@@ -3,6 +3,7 @@
 import { studioFetch as fetch } from "@/lib/auth/studio-fetch";
 import { ErrorNotice } from "@/components/ui/error-notice";
 import { ActionErrorToast } from "@/components/ui/action-error-toast";
+import { useConfirmAction } from "@/components/ui/confirmation";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
@@ -29,6 +30,7 @@ type SaveState = "idle" | "saving" | "saved" | "failed";
  */
 export default function FilmStudioScreen() {
   const router = useRouter();
+  const confirmAction = useConfirmAction();
   const params = useParams<{ id: string }>();
   const id = params?.id;
 
@@ -154,14 +156,14 @@ export default function FilmStudioScreen() {
   const goToStep = useCallback(
     async (step: FilmStep) => {
       if (!state || step === state.step) return;
-      if (!window.dispatchEvent(new Event("studio:unsaved-check", { cancelable: true })) && !window.confirm("You have unsaved story or shot changes. Leave this stage without saving them?")) return;
-      if ((state.step ?? "setup") === "setup" && setupDirty.current && !window.confirm("You have unsaved setup changes. Leave without saving them?")) return;
+      if (!window.dispatchEvent(new Event("studio:unsaved-check", { cancelable: true })) && !await confirmAction("You have unsaved story or shot changes. Leave this stage without saving them?", { title: "Unsaved changes", confirmLabel: "Leave without saving" })) return;
+      if ((state.step ?? "setup") === "setup" && setupDirty.current && !await confirmAction("You have unsaved setup changes. Leave without saving them?", { title: "Unsaved changes", confirmLabel: "Leave without saving" })) return;
       // Optimistic so navigation never waits on the network; a failed save
       // surfaces its own message and the server stays the source of truth.
       setState({ ...state, step });
       await save({ step });
     },
-    [state, save],
+    [confirmAction, state, save],
   );
 
   // "Let Omni do it". The id is kept until the server confirms, so a retry
@@ -240,7 +242,7 @@ export default function FilmStudioScreen() {
           <div>
             <button
               type="button"
-              onClick={() => { if (!window.dispatchEvent(new Event("studio:unsaved-check", { cancelable: true })) && !window.confirm("You have unsaved story or shot changes. Leave without saving them?")) return; if ((state.step ?? "setup") !== "setup" || !setupDirty.current || window.confirm("You have unsaved setup changes. Leave without saving them?")) router.push("/dashboard" as Route); }}
+              onClick={async () => { if (!window.dispatchEvent(new Event("studio:unsaved-check", { cancelable: true })) && !await confirmAction("You have unsaved story or shot changes. Leave without saving them?", { title: "Unsaved changes", confirmLabel: "Leave without saving" })) return; if ((state.step ?? "setup") !== "setup" || !setupDirty.current || await confirmAction("You have unsaved setup changes. Leave without saving them?", { title: "Unsaved changes", confirmLabel: "Leave without saving" })) router.push("/dashboard" as Route); }}
               className="studio-back-link"
             >
               <ArrowLeft className="h-4 w-4" aria-hidden />

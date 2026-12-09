@@ -72,7 +72,7 @@ function ProfileDropdown({
         aria-expanded={isOpen}
         aria-haspopup="menu"
       >
-        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-sm font-bold text-[var(--ink)]">
+        <div className="flex h-8 w-8 items-center justify-center rounded-full bg-[var(--accent)] text-sm font-bold text-[#111827]">
           {initials}
         </div>
         <ChevronDown
@@ -82,7 +82,7 @@ function ProfileDropdown({
 
       {isOpen && (
         <div className="absolute right-0 top-full w-56 pt-2">
-        <div role="menu" aria-label="Profile menu" className="origin-top-right rounded-2xl border border-[var(--line)] bg-white p-2 shadow-2xl backdrop-blur-xl">
+        <div role="menu" aria-label="Profile menu" className="origin-top-right rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-2 shadow-2xl backdrop-blur-xl">
           <div className="mb-2 border-b border-[var(--line)] px-3 pb-3 pt-2">
             <p className="truncate text-sm font-semibold text-[var(--ink)]">
               {userName || "User"}
@@ -95,7 +95,7 @@ function ProfileDropdown({
               type="button"
               role="menuitem"
               onClick={() => handleLink("/account?tab=profile")}
-              className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[var(--muted)] transition hover:bg-[var(--accent)] hover:text-[var(--ink)]"
+              className="profile-menu-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition"
             >
               <User className="h-4 w-4" />
               View Profile
@@ -104,7 +104,7 @@ function ProfileDropdown({
               type="button"
               role="menuitem"
               onClick={() => handleLink("/account?tab=security")}
-              className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[var(--muted)] transition hover:bg-[var(--accent)] hover:text-[var(--ink)]"
+              className="profile-menu-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition"
             >
               <Settings className="h-4 w-4" />
               Change Password
@@ -117,7 +117,7 @@ function ProfileDropdown({
                 setIsOpen(false);
                 onLogout();
               }}
-              className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-[var(--ink)] transition hover:bg-transparent hover:font-medium text-[var(--ink)]"
+              className="profile-menu-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition"
             >
               <LogOut className="h-4 w-4" />
               Logout
@@ -164,7 +164,7 @@ export function Navbar() {
     (href.includes("?") ? false : pathname === href || (href === "/research" && pathname.startsWith("/research/")) || (href === "/dashboard" && (pathname.startsWith("/story/") || pathname.startsWith("/film/"))));
 
   return (
-    <header className="sticky top-0 z-30 border-b border-[var(--line)] bg-white/92 backdrop-blur-2xl shadow-card">
+    <header className="sticky top-0 z-30 border-b border-[var(--line)] bg-[var(--surface)]/95 backdrop-blur-2xl shadow-card">
       <div className="mx-auto flex max-w-7xl items-center justify-between h-14 px-4 sm:px-6 lg:px-8">
         <PublicBrand />
 
@@ -178,8 +178,8 @@ export function Navbar() {
                 data-selection-box
                 className={`rounded-full border px-4 py-2 text-sm transition ${
                   isActive(item.href)
-                    ? "border-[var(--accent)] bg-transparent text-[var(--ink)] hover:bg-[var(--accent)]"
-                    : "border-[var(--line)] bg-white text-[var(--muted)] hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--ink)]"
+                    ? "border-[var(--accent)] bg-[var(--accent)] font-semibold !text-[#111827] hover:!text-white focus-visible:!text-white"
+                    : "border-[var(--line)] bg-transparent text-[var(--ink)] hover:border-[var(--accent)] hover:text-[var(--accent)]"
                 }`}
               >
                 {item.label}
@@ -191,13 +191,13 @@ export function Navbar() {
             <>
               <Link
                 href="/auth"
-                className="rounded-full border border-[var(--line)] bg-white px-4 py-2 text-sm text-[var(--muted)] transition hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--ink)]"
+                className="rounded-full border border-[var(--line)] bg-transparent px-4 py-2 text-sm text-[var(--ink)] transition hover:border-[var(--accent)] hover:text-[var(--accent)]"
               >
                 Login
               </Link>
               <Link
                 href="/signup"
-                className="rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[var(--ink)] transition hover:opacity-90"
+                className="rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[#111827] transition hover:bg-[#d0ff86]"
               >
                 Sign Up
               </Link>
@@ -216,7 +216,7 @@ export function Navbar() {
         <button
           type="button"
           onClick={() => setMenuOpen((current) => !current)}
-          className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-white text-[var(--ink)] transition hover:border-[var(--line)] md:hidden"
+          className="flex h-11 w-11 items-center justify-center rounded-2xl border border-[var(--line)] bg-[var(--surface-subtle)] text-[var(--ink)] transition hover:border-[var(--accent)] md:hidden"
           aria-label="Toggle navigation menu"
           aria-expanded={menuOpen}
         >
@@ -236,8 +236,8 @@ export function Navbar() {
                 data-selection-box
                 className={`rounded-[1.2rem] border px-4 py-3 text-sm transition ${
                   isActive(item.href)
-                    ? "border-[var(--accent)] bg-transparent text-[var(--ink)] hover:bg-[var(--accent)]"
-                    : "border-[var(--line)] bg-transparent text-[var(--muted)] hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[var(--ink)]"
+                    ? "border-[var(--accent)] bg-[var(--accent)] font-semibold !text-[#111827] hover:!text-white focus-visible:!text-white"
+                    : "border-[var(--line)] bg-transparent text-[var(--muted)] hover:border-[var(--accent)] hover:bg-[var(--accent)] hover:text-[#111827]"
                 }`}
               >
                 {item.label}
@@ -256,7 +256,7 @@ export function Navbar() {
                 <Link
                   href="/signup"
                   onClick={() => setMenuOpen(false)}
-                  className="rounded-[1.2rem] bg-[var(--accent)] px-4 py-3 text-center text-sm font-semibold text-[var(--ink)] transition hover:opacity-90"
+                  className="rounded-[1.2rem] bg-[var(--accent)] px-4 py-3 text-center text-sm font-semibold text-[#111827] transition hover:bg-[#d0ff86]"
                 >
                   Sign Up
                 </Link>
@@ -266,7 +266,7 @@ export function Navbar() {
             {!loading && currentUser ? (
               <div className="mt-2 rounded-[1.2rem] border border-[var(--line)] bg-transparent p-4">
                 <div className="mb-4 flex items-center gap-3 border-b border-[var(--line)] pb-4">
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-base font-bold text-[var(--ink)]">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-base font-bold text-[#111827]">
                     {(currentUser.name || currentUser.email || "?")
                       .charAt(0)
                       .toUpperCase()}
@@ -285,7 +285,7 @@ export function Navbar() {
                   <Link
                     href="/account?tab=profile"
                     onClick={() => setMenuOpen(false)}
-                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[var(--muted)] transition hover:bg-[var(--accent)] hover:text-[var(--ink)]"
+                    className="profile-menu-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition"
                   >
                     <User className="h-4 w-4" />
                     View Profile
@@ -293,7 +293,7 @@ export function Navbar() {
                   <Link
                     href="/account?tab=security"
                     onClick={() => setMenuOpen(false)}
-                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm text-[var(--muted)] transition hover:bg-[var(--accent)] hover:text-[var(--ink)]"
+                    className="profile-menu-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition"
                   >
                     <Settings className="h-4 w-4" />
                     Change Password
@@ -302,7 +302,7 @@ export function Navbar() {
                   <button
                     type="button"
                     onClick={handleLogout}
-                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-[var(--ink)] transition hover:bg-transparent hover:font-medium text-[var(--ink)]"
+                    className="profile-menu-item flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium transition"
                   >
                     <LogOut className="h-4 w-4" />
                     Logout

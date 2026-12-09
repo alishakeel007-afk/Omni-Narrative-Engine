@@ -90,8 +90,8 @@ fs.mkdirSync(artifacts, {recursive:true});
       // scenes through the real undoable UI so a rerun does not accumulate them.
       while(await page.getByLabel('Scene title').count()) {
         const before=await page.getByLabel('Scene title').count();
-        page.once('dialog',dialog=>dialog.accept());
         await page.getByRole('button',{name:'Remove scene 1',exact:true}).click();
+        await page.getByRole('alertdialog').getByRole('button',{name:'Remove scene'}).click();
         await expect(page.getByLabel('Scene title')).toHaveCount(before-1);
       }
       await page.getByRole('button',{name:'Add scene',exact:true}).click();
@@ -102,8 +102,8 @@ fs.mkdirSync(artifacts, {recursive:true});
       await expect(page.getByLabel('Scene title')).toHaveCount(2);
       await page.getByRole('button',{name:'Move scene 2 up',exact:true}).click();
       await expect(page.getByLabel('Scene title').first()).toHaveValue('Scene 2');
-      page.once('dialog',dialog=>dialog.accept());
       await page.getByRole('button',{name:'Remove scene 1',exact:true}).click();
+      await page.getByRole('alertdialog').getByRole('button',{name:'Remove scene'}).click();
       await expect(page.getByLabel('Scene title')).toHaveCount(1);
       await page.getByRole('button',{name:'Undo script change',exact:true}).click();
       await expect(page.getByLabel('Scene title')).toHaveCount(2);

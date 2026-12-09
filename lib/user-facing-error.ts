@@ -2,6 +2,8 @@
 export function userFacingError(error: unknown, fallback = "We couldn't complete that request. Please try again."): string {
   const message = typeof error === "string" ? error : error && typeof error === "object" && "message" in error && typeof error.message === "string" ? error.message : "";
   if (!message.trim()) return fallback;
+  if (/\b(?:localhost|127\.0\.0\.1|0\.0\.0\.0)(?::\d+)?\b/i.test(message))
+    return "The service is temporarily unavailable. Please try again. If it continues, contact support.";
   if (/^forbidden[.!]?$/i.test(message.trim()))
     return "You don't have access to this item. Return to your stories and choose another.";
   if (/^(unauthorized|jwt expired|invalid jwt|auth session missing!?|session expired)[.!]?$/i.test(message.trim()))
