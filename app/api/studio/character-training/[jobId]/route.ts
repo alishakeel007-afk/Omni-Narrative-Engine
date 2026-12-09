@@ -12,6 +12,7 @@ import {
   trainingJobResponseWithEstimate,
   logTrainingFailure,
 } from "@/lib/studio/character-training";
+import { isWorkerRecordMissing } from "@/lib/studio/character-training-abandon";
 import { deletePrivateStorageObjects } from "@/lib/supabase-storage";
 import { StudioError } from "@/lib/studio/errors";
 
@@ -40,6 +41,7 @@ export async function GET(_request: Request, context: Context) {
     const user = await requireStudioUser();
     const { jobId } = await context.params;
     let job = await findOwnedCharacterTrainingJob({ userId: user.id, jobId });
+    let workerRecordMissing = false;
     if (["queued", "running"].includes(job.status)) {
       const ownerHash = createHash("sha256").update(user.id).digest("hex").slice(0, 32);
       const remote = workerStatusSchema.safeParse(await callCharacterTrainingWorker<unknown>(
@@ -78,11 +80,12 @@ export async function GET(_request: Request, context: Context) {
           },
         });
         job = await findOwnedCharacterTrainingJob({ userId: user.id, jobId });
-      } else if (remote.data.status === "not_found" && Date.now() - job.createdAt.getTime() > 5 * 60 * 1000) {
-        throw new StudioError("The worker has no record of this submitted job. It was not retried automatically; contact support before submitting another paid run.", 503);
+      } else if (isWorkerRecordMissing(job, remote.data.status)) {
+        // Reported to the user, who can mark the run failed. Never resubmitted automatically.
+        workerRecordMissing = true;
       }
     }
-    return NextResponse.json({ job: await trainingJobResponseWithEstimate(job) }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ job: { ...(await trainingJobResponseWithEstimate(job)), workerRecordMissing } }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     logTrainingFailure("[jobId]", error);
     return NextResponse.json({ error: error instanceof StudioError ? error.message : "Character training progress could not be loaded." }, { status: error instanceof StudioError ? error.status : 503, headers: { "Cache-Control": "no-store" } });

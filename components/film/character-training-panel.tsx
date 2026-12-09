@@ -45,6 +45,8 @@ type TrainingJob = {
   costEstimate: CostEstimate | null;
   prep: { status: string; phase: string; progress: number; error: string | null; maxViews: number };
   images: TrainingImage[];
+  /** Set by the status endpoint when the worker has no record of a queued/running job. */
+  workerRecordMissing?: boolean;
 };
 
 const MIN_IMAGES = 6;
@@ -167,11 +169,41 @@ export function CharacterTrainingPanel() {
   }, [job?.id, job?.status, job?.prep.status, resumePrep]);
 
   // Persisted training progress: poll while the worker run is active.
+  // The list endpoint does not read worker progress; the per-job endpoint does.
+  const refreshActive = useCallback(async (jobId: string) => {
+    try {
+      const { job: next } = await readJson<{ job: TrainingJob }>(await studioFetch(`${base}/${encodeURIComponent(jobId)}`, { cache: "no-store" }));
+      if (!mounted.current) return;
+      setJobs(current => current.map(item => item.id === next.id ? next : item));
+      setError("");
+    } catch (cause) {
+      if (mounted.current) setError(cause instanceof Error ? cause.message : "Training progress could not be loaded.");
+    }
+  }, [base]);
+
+  const activeJobId = job && ACTIVE.includes(job.status) ? job.id : "";
   useEffect(() => {
-    if (!job || !ACTIVE.includes(job.status)) return;
-    const timer = window.setInterval(() => void load(), 10000);
+    if (!activeJobId) return;
+    void refreshActive(activeJobId);
+    const timer = window.setInterval(() => void refreshActive(activeJobId), 10000);
     return () => window.clearInterval(timer);
-  }, [job, load]);
+  }, [activeJobId, refreshActive]);
+
+  async function abandonRun() {
+    if (!job) return;
+    if (!(await confirmAction(
+      "The worker has no record of this run. It will be marked failed so you can delete this dataset and submit a new run. Nothing is deleted or resubmitted automatically.",
+      { title: "Mark run as failed", confirmLabel: "Mark as failed" },
+    ))) return;
+    setBusy("abandon"); setError(""); setNotice("");
+    try {
+      const { job: next } = await readJson<{ job: TrainingJob }>(await studioFetch(`${base}/${encodeURIComponent(job.id)}/abandon`, { method: "POST" }));
+      setJob(next);
+      setNotice("The run was marked as failed. You can now delete this dataset and start a new run.");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "The run could not be marked as failed.");
+    } finally { setBusy(""); }
+  }
 
   async function createDraft() {
     setBusy("create"); setError(""); setNotice("");
@@ -408,6 +440,14 @@ export function CharacterTrainingPanel() {
                 Progress is saved: you can close the app and come back.
               </p>
               {job.error ? <p role="alert" className="mt-1 text-xs text-red-700">{job.error}</p> : null}
+              {job.workerRecordMissing && ACTIVE.includes(job.status) ? (
+                <div role="alert" className="mt-2 rounded-lg border border-amber-700 p-2 text-xs">
+                  <p>The training worker has no record of this run, so it is not progressing. This can happen when the worker was moved or redeployed.</p>
+                  <button type="button" className="guest-pill mt-2" disabled={busy !== ""} onClick={() => void abandonRun()}>
+                    {busy === "abandon" ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null} Mark as failed and free this slot
+                  </button>
+                </div>
+              ) : null}
             </div>
           ) : null}
 
