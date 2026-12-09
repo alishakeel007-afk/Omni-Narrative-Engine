@@ -12,7 +12,6 @@ const navLinks: { href: Route; label: string }[] = [
   { href: "/dashboard" as Route, label: "My stories" },
   { href: "/character-studio" as Route, label: "Character Studio" },
   { href: "/dashboard?new=1" as Route, label: "New story" },
-  { href: "/guide" as Route, label: "How it works" },
 ];
 import { PublicBrand } from "@/components/public/public-shell";
 
@@ -137,7 +136,6 @@ export function Navbar() {
   const hiddenHeaderPaths = [
     "/admin",
     "/",
-    "/guide",
     "/auth",
     "/signup",
     "/studio",
