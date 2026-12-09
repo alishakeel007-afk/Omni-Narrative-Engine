@@ -15,12 +15,13 @@ import { clipCapability, type ClipCapability } from "@/lib/film/duration";
 import type { FilmStep, SceneJob, StudioState, StudioScene } from "@/types/studio";
 import { LegacySceneRow } from "./legacy-scene-row";
 import { ActionErrorToast } from "@/components/ui/action-error-toast";
+import { ErrorNotice } from "@/components/ui/error-notice";
+import { useConfirmAction } from "@/components/ui/confirmation";
 import { DecisionFlow, type DecisionPage } from "./decision-flow";
 import { FieldAssist } from "./field-assist";
 
 import { generationBlockedReason } from "@/lib/film/language";
 import { StoryboardPanel } from "./storyboard-panel";
-import { productionAnalytics } from "@/lib/film/production-analytics";
 
 type Props = {
   projectId: string;
@@ -74,6 +75,7 @@ export function GenerateStep({
   onContextConsumed,
   onReviewCharacters,
 }: Props) {
+  const confirmAction = useConfirmAction();
   const [jobs, setJobs] = useState<SceneJob[]>([]);
   const [storyboardFresh, setStoryboardFresh] = useState<Record<string, boolean>>({});
   const [shotVideoFresh, setShotVideoFresh] = useState<Record<string, boolean>>({});
@@ -175,7 +177,7 @@ export function GenerateStep({
       if (!scenes.length) return true;
       const blocked = generationBlockedReason(state.language);
       if (blocked) { if (intent) throw new Error(blocked); setError(blocked); return false; }
-      if (!intent && !fixedIds && !window.confirm(`Generate ${scenes.length} legacy scene ${kind} request(s) for ${scenes.map(item => item.scene.title).join(", ")}? Existing media remains available. This may incur provider charges and video requests may also require reference images.`)) return false;
+      if (!intent && !fixedIds && !await confirmAction(`Generate ${scenes.length} legacy scene ${kind} request(s) for ${scenes.map(item => item.scene.title).join(", ")}? Existing media remains available. This may incur provider charges and video requests may also require reference images.`, { title: "Confirm generation", confirmLabel: "Continue" })) return false;
       if (kind === "video") for (const item of scenes) { const problem = clipProblem({scene:item.scene, clipSeconds:item.requestedSeconds}); if (problem) { if (intent) throw new Error(problem); setError(problem); return false; } }
       mutation.current++;
       setBusy("submit");
@@ -216,13 +218,13 @@ export function GenerateStep({
         void refreshAfterMutation();
       }
     },
-    [projectId, refreshAfterMutation, state.language],
+    [confirmAction, projectId, refreshAfterMutation, state.language],
   );
 
   const change = useCallback(
     async (jobId: string, action: "retry" | "cancel") => {
       const job = jobs.find(item => item.id === jobId);
-      if (action === "retry" && !job?.hasRetainedOutput && !job?.hasProviderTake && !window.confirm("Retry this existing job? It may make a new provider request and incur a charge. Check the previous outcome first.")) return false;
+      if (action === "retry" && !job?.hasRetainedOutput && !job?.hasProviderTake && !await confirmAction("Retry this existing job? It may make a new provider request and incur a charge. Check the previous outcome first.", { title: "Confirm retry", confirmLabel: "Retry job" })) return false;
       mutation.current++;
       setBusy(jobId);
       setError("");
@@ -243,7 +245,7 @@ export function GenerateStep({
         void refreshAfterMutation();
       }
     },
-    [projectId, refreshAfterMutation, jobs],
+    [confirmAction, projectId, refreshAfterMutation, jobs],
   );
 
   const legacyTakeAction = async (action: "deleteTake" | "keepTakes", sceneId: string, value: string | string[]) => {
@@ -297,7 +299,6 @@ export function GenerateStep({
     );
   }
 
-  const analytics = productionAnalytics(state, jobs, storyboardFresh);
   const plannedDuration = state.scenes.reduce((total, scene) => total + (scene.plannedShots ?? []).reduce((sceneTotal, shot) => sceneTotal + shot.expectedSeconds, 0), 0);
   const shots = state.scenes.flatMap(scene => (scene.plannedShots ?? []).map(shot => ({ scene, shot })));
   const readyBoards = shots.filter(({ scene, shot }) => (state.storyboards ?? []).some(board => board.sceneId === scene.id && board.shotId === shot.id && board.status === "complete" && board.assetId && board.assetUrl && storyboardFresh[board.id])).length;
@@ -332,9 +333,11 @@ export function GenerateStep({
 
   return (
     <div className="produce-refined space-y-6">
-      <ActionErrorToast message={queueError || error} onDismiss={() => { setQueueError(""); setError(""); }} />
-      {error ? <p role="alert" className="rounded-xl border border-[var(--line)] px-4 py-3 text-sm font-medium text-[var(--ink)]">{error}</p> : null}
-      {queueError && <div role="alert" className="rounded-xl border border-[var(--line)] px-4 py-3 text-sm"><p>{queueError} {hasJobSnapshot ? "The displayed job counts are last known and may be out of date." : "No live job status has been retrieved yet."} Do not resubmit until status is reconciled.</p><button type="button" className="film-text-button" onClick={() => void refresh()}>Refresh job status</button></div>}
+      <ActionErrorToast message={error} onDismiss={() => setError("")} />
+      {queueError && <ErrorNotice title="Job status is unavailable" message={queueError}>
+        <p>{hasJobSnapshot ? "Displayed job counts are last known and may be out of date." : "No live job status has been retrieved yet."} Do not resubmit until status is reconciled.</p>
+        <button type="button" className="film-text-button" onClick={() => void refresh()}>Refresh job status</button>
+      </ErrorNotice>}
       <section className="production-hero">
         <div className="production-hero-copy">
           <span>PRODUCTION STUDIO</span>
@@ -357,7 +360,6 @@ export function GenerateStep({
       </div>
       {!queueReady && <p className="film-help">Workspace contains {(state.storyboards ?? []).filter(board => board.status === "complete" && board.assetId && board.assetUrl).length} saved storyboard versions. Current approval and job status require a successful refresh.</p>}
       {unplanned > 0 && shots.length > 0 && <p className="production-partial-note">{unplanned} {unplanned === 1 ? "scene has" : "scenes have"} no saved shot plan. The duration is partial, but eligible shots can still be produced.</p>}
-      <details className="production-details"><summary>Production details</summary><p>{queueReady ? "Current jobs" : hasJobSnapshot ? "Last known jobs (may be out of date)" : "Job status unavailable"}{(queueReady || hasJobSnapshot) && `: ${analytics.shotJobs} shot jobs, ${analytics.legacyJobs} legacy jobs · ${analytics.active} active · ${analytics.failed} failed · ${analytics.attention} need attention.`}</p><p>{analytics.storyboardVersions} storyboard versions · {analytics.totalTakes} takes · {analytics.corrections} corrections · {analytics.evaluationsComplete} completed evaluations.</p></details>
       <StoryboardPanel capability={capability} projectId={projectId} state={state} jobs={jobs} fresh={storyboardFresh} videoFresh={shotVideoFresh} ready={queueReady} onState={onState} refresh={refreshAfterMutation} onPlanShots={onPlanShots ?? (() => onGoToStep("script"))} initialSceneId={initialSceneId} returnContext={returnContext} onContextConsumed={onContextConsumed} onReviewCharacters={onReviewCharacters} onAppendShot={(sceneId, shotId) => void appendShots(sceneId, shotId)} onAppendScene={sceneId => void appendShots(sceneId)} assemblyBusy={Boolean(busy)} />
       {shots.length > 0 && <section className="production-assembly"><div><h2>{!queueReady ? "Video readiness unavailable" : currentSelected.length ? "Add selected videos to the timeline" : "Choose videos for the timeline"}</h2>{!queueReady ? <p>Refresh live status to check selected takes before assembly.</p> : <><p>{currentSelected.length} current selected {currentSelected.length === 1 ? "take" : "takes"} · {shots.length - currentSelected.length} shots without a current selection · {included} already on the timeline{currentSelected.length && durationKnown ? ` · ${selectedDuration.toFixed(1)}s selected footage` : ""}.</p><p>{currentSelected.length === 0 ? "Select a current video take to assemble." : currentSelected.length <= included ? "All current selected shots are already on the timeline." : "Add available shots now; existing timeline edits are preserved and missing shots can be added later."}</p></>}</div><div className="flex flex-wrap gap-2"><button type="button" className="guest-pill" disabled={!queueReady || Boolean(busy) || currentSelected.length <= included} onClick={() => void appendShots(undefined, undefined, true, true)}>Assemble Film &amp; Continue</button>{state.clips?.length ? <button type="button" className="decision-next" onClick={() => onGoToStep("edit")}>Open Editor</button> : null}</div></section>}
       {historical && <details className="rounded-xl border border-[var(--line)] p-4">

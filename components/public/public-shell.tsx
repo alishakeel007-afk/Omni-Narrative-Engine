@@ -26,7 +26,6 @@ const links = [
   { href: "/#how-it-works", label: "How it works" },
   { href: "/#possibilities", label: "The possibilities" },
   { href: "/#questions", label: "Good to know" },
-  { href: "/research", label: "Research Lab" },
 ];
 
 export function PublicHeader({ account = false }: { account?: boolean }) {

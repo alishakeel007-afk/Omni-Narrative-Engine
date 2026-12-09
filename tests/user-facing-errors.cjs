@@ -79,7 +79,7 @@ async function browserChecks() {
         fs.mkdirSync(".run-screenshots", {recursive:true});
         await page.screenshot({path:".run-screenshots/error-feedback-mobile.png", fullPage:true});
       }
-      await page.getByRole("button", {name:"Dismiss error"}).focus();
+      await page.locator(".action-error-toast").getByRole("button", {name:"Dismiss error"}).focus();
       await page.keyboard.press("Enter");
       await expect(page.locator(".action-error-toast")).toHaveCount(0);
       await page.getByRole("button", {name:"Retry saving"}).click();

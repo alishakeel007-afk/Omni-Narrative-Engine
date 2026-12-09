@@ -34,7 +34,7 @@ const liveAI=process.argv.includes('--live-ai');
   try{
     if(!authenticated){
       await page.goto(base,{waitUntil:'domcontentloaded',timeout:90000});
-      await page.locator('.public-hero').getByRole('link',{name:'Start your story',exact:true}).click();
+      await page.locator('.public-hero').getByRole('link',{name:'Create your first film',exact:true}).click();
       const trial=page.locator('#trial-conversation');
       await expect(trial.getByRole('heading',{name:'What is your story about?',exact:true})).toBeVisible();
       await expect(trial.locator('#guest-style')).toHaveCount(0);
@@ -63,9 +63,8 @@ const liveAI=process.argv.includes('--live-ai');
       await expect(page.getByRole('heading',{name:'Your stories',exact:true})).toBeVisible();
       console.log('CHECK: dashboard and navigation');
       const nav=page.locator('header nav').first();
-      for(const label of ['Stories','New story','How it works','Settings'])await expect(nav.getByRole('link',{name:label,exact:true})).toBeVisible();
-      await nav.getByRole('link',{name:'How it works',exact:true}).click();
-      await expect(page.getByRole('heading',{name:'One story. One decision at a time.',exact:true})).toBeVisible();
+      for(const label of ['My stories','Character Studio','New story'])await expect(nav.getByRole('link',{name:label,exact:true})).toBeVisible();
+      await expect(nav.getByRole('link',{name:'How it works',exact:true})).toHaveCount(0);
       const createdResponse=page.waitForResponse(response=>response.url()===base+'/api/studio'&&response.request().method()==='POST');
       await page.locator('header nav').first().getByRole('link',{name:'New story',exact:true}).click();
       const created=await createdResponse;const createdBody=await created.json();assertOK(created,createdBody);temporaryStory=createdBody.id;

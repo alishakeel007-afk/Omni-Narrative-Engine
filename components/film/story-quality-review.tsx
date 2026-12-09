@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
+import { useConfirmAction } from "@/components/ui/confirmation";
 import { STORY_QUALITY_CRITERIA, STORY_QUALITY_POLICY_VERSION, STORY_QUALITY_RUBRIC_VERSION } from "@/lib/film/story-quality-policy";
 import { storyQualityIsStale, storySnapshot, storySnapshotSignature } from "@/lib/film/story-snapshot";
 import { validateStoryDeterministically } from "@/lib/film/story-quality";
@@ -27,6 +28,7 @@ function recordLabel(record: StoryQualityRecord) {
 }
 
 export function StoryQualityReview({ projectId, state, onState, onViewScene }: Props) {
+  const confirmAction = useConfirmAction();
   const [phase, setPhase] = useState<"idle" | "checking" | "saving" | "semantic" | "refining" | "deciding">("idle");
   const [operation, setOperation] = useState<"validate" | "evaluate" | "refine" | null>(null);
   const guard = useRef(false);
@@ -117,7 +119,7 @@ export function StoryQualityReview({ projectId, state, onState, onViewScene }: P
 
   async function evaluate() {
     if (guard.current) return;
-    if (!window.confirm("Run a deep story review? This may use a paid AI provider. Your story will not be changed.")) return;
+    if (!await confirmAction("Run a deep story review? This may use a paid AI provider. Your story will not be changed.", { title: "Run story review", confirmLabel: "Run review" })) return;
     guard.current = true; setOperation("evaluate"); setPhase("checking"); setMessage("");
     setError("");
     setPreviewOpen(false);
@@ -179,7 +181,7 @@ export function StoryQualityReview({ projectId, state, onState, onViewScene }: P
 
   async function syncAffectedShots() {
     if (guard.current || !reviewScenes.length) return;
-    if (!window.confirm(`Ask Gemini to propose updates for affected shots in ${reviewScenes.length} scene(s)? This may incur provider charges. You can review the proposal before accepting; no media will be regenerated.`)) return;
+    if (!await confirmAction(`Ask Gemini to propose updates for affected shots in ${reviewScenes.length} scene(s)? This may incur provider charges. You can review the proposal before accepting; no media will be regenerated.`, { title: "Update affected shot plans", confirmLabel: "Ask Gemini" })) return;
     guard.current = true; setOperation("refine"); setPhase("refining"); setError(""); setMessage("");
     try {
       const result = await post({action:"sync-shots", sceneIds:reviewScenes.map(scene => scene.id), expectedRevision:state.revision});
@@ -238,17 +240,17 @@ export function StoryQualityReview({ projectId, state, onState, onViewScene }: P
       </div>
       <div className="quality-options"><p><strong>Quick Check</strong><br />Checks scene structure, dialogue assignments and timing.</p><p><strong>Deep Story Review</strong><br />An independent AI review of narrative coherence, character motivation, dialogue, scene progression and plot completeness.</p></div>
       {busy ? <p role="status" className="mt-4 text-sm text-[var(--muted)]">{phase === "checking" ? "Checking story structure." : phase === "saving" ? "Saving your story." : phase === "semantic" ? "Reviewing narrative quality. You can continue working on scenes and characters." : phase === "deciding" ? "Saving your revision decision." : "Generating and validating your proposed revision."}</p> : shownMessage ? <p role="status" className="mt-4 text-sm text-[var(--muted)]">{shownMessage}</p> : null}
-      {error && (localFindings || error !== active?.semantic?.error) ? <p role="alert" className="mt-4 rounded-xl border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900">{error}</p> : null}
+      {error && (localFindings || error !== active?.semantic?.error) ? <p role="alert" className="mt-4 rounded-xl border border-[#ff9a9a] bg-[#2a1719] px-4 py-3 text-sm text-[#fff1f1]">{error}</p> : null}
       {state.activeStoryRefinement ? <p role="status" className="mt-4 text-sm text-[var(--muted)]">An authorized targeted refinement is in progress. Existing media and timeline edits are preserved.</p> : null}
 
       {reviewScenes.length > 0 && !state.pendingStoryRevision && <div className="mt-4 rounded-xl border border-[var(--line)] p-4"><p className="text-sm">Shots in {reviewScenes.map(scene => scene.title).join(", ")} still need review after a narrative revision. Ask for a proposal to update only those shots; existing media stays saved.</p><button type="button" className="guest-pill mt-2" disabled={busy || !!state.activeStoryRefinement} onClick={() => void syncAffectedShots()}>Update affected shots</button></div>}
-      {state.pendingStoryRevision ? <section className="mt-5 rounded-xl border border-[var(--line)] bg-white p-5" aria-labelledby="proposal-heading">
+      {state.pendingStoryRevision ? <section className="mt-5 rounded-xl border border-[var(--line)] bg-[var(--surface)] p-5" aria-labelledby="proposal-heading">
         <h3 id="proposal-heading" className="font-semibold">Review your proposed revision</h3>
         <p className="mt-2 text-sm text-[var(--muted)]">The proposal passed the supported scope, dialogue and structural checks. Your saved story is unchanged. Changes may make affected shot plans, storyboards and videos outdated; existing media and timeline edits remain available.</p>
         <p className="mt-2 text-sm">Affected scenes: {state.pendingStoryRevision.authorizedSceneIds.map(id => sceneTitle(state, id)).join("; ")}</p>
         <ul className="mt-2 list-disc pl-5 text-sm">{(state.storyQuality ?? []).find(item => item.id === state.pendingStoryRevision?.revision.evaluationId)?.recommendations.filter(item => state.pendingStoryRevision?.revision.findingIds.includes(item.id)).map(item => <li key={item.id}>{item.issue}: {item.proposedCorrection}</li>)}</ul>
         <RevisionComparison revision={state.pendingStoryRevision.revision} proposed />
-        {state.revision !== state.pendingStoryRevision.baseRevision ? <p role="alert" className="mt-3 text-sm text-red-800">The workspace changed after this proposal was prepared. Reject it and review the current story.</p> : null}
+        {state.revision !== state.pendingStoryRevision.baseRevision ? <p role="alert" className="mt-3 text-sm text-[#ffc2b5]">The workspace changed after this proposal was prepared. Reject it and review the current story.</p> : null}
         <div className="mt-4 flex flex-wrap gap-2"><button type="button" className="decision-next" disabled={busy || state.revision !== state.pendingStoryRevision.baseRevision} onClick={() => void decideProposal("accept-revision")}>Accept Revision</button><button type="button" className="guest-pill" disabled={busy} onClick={() => void decideProposal("reject-revision")}>Reject Revision</button></div>
       </section> : null}
 
@@ -270,8 +272,8 @@ export function StoryQualityReview({ projectId, state, onState, onViewScene }: P
           <details className="text-xs text-[var(--muted)]"><summary className="cursor-pointer">Assessment details</summary><p className="mt-2">Model: {active.semantic?.model || "not configured"} · Policy: {active.policyVersion} · Rubric: {active.rubricVersion}</p></details>
           {active.semantic?.status === "partial" ? <p role="status" className="text-sm text-[var(--muted)]">Partial assessment: one or more rubric criteria were not validly rated. No complete weighted score is shown.</p> : null}
           {active.semantic?.status === "unavailable" ? <p role="status" className="text-sm text-[var(--muted)]">{active.semantic.error || "Independent semantic evaluation is unavailable."} Deterministic findings remain available.</p> : null}
-          {active.semantic?.status === "rate-limited" ? <p role="status" className="text-sm text-amber-800">{active.semantic.error || "Semantic evaluation was rate-limited. Structural findings remain available."}</p> : null}
-          {active.semantic?.status === "failed" ? <p role="alert" className="text-sm text-red-800">{active.semantic.error || active.error || "Semantic evaluation failed."}</p> : null}
+          {active.semantic?.status === "rate-limited" ? <p role="status" className="text-sm text-[#ffd38a]">{active.semantic.error || "Semantic evaluation was rate-limited. Structural findings remain available."}</p> : null}
+          {active.semantic?.status === "failed" ? <p role="alert" className="text-sm text-[#ffc2b5]">{active.semantic.error || active.error || "Semantic evaluation failed."}</p> : null}
 
 
           {active.semantic?.criteria.length ? (
@@ -291,7 +293,7 @@ export function StoryQualityReview({ projectId, state, onState, onViewScene }: P
           ) : active.semantic?.status === "not-requested" ? <p className="text-sm text-[var(--muted)]">Semantic assessment has not been requested for this validation.</p> : null}
 
           <FindingList title="Quick Check findings" findings={structural} state={state} />
-          {critical.length ? <p role="alert" className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-950">Critical structural issues are shown separately and are not hidden by the aggregate semantic score.</p> : null}
+          {critical.length ? <p role="alert" className="rounded-xl border border-[#8a6a31] bg-[#2d2417] px-4 py-3 text-sm text-[#ffd58a]">Critical structural issues are shown separately and are not hidden by the aggregate semantic score.</p> : null}
           {(active.semantic?.status === "complete" || active.semantic?.status === "partial") && <FindingList title="Story review findings" findings={semanticFindings} state={state} />}
 
           {active.recommendations.length ? (

@@ -188,7 +188,7 @@ export default function DashboardScreen() {
             type="button"
             onClick={create}
             disabled={creating}
-            className="inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[var(--ink)] transition hover:opacity-90 disabled:opacity-60"
+            className="inline-flex items-center gap-2 rounded-full bg-[var(--accent)] px-5 py-2.5 text-sm font-semibold text-[#111827] transition hover:bg-[#d0ff86] disabled:opacity-60"
           >
             {creating ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
@@ -199,7 +199,7 @@ export default function DashboardScreen() {
           </button>
         </header>
 
-        <Link href={"/character-studio" as Route} className="my-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--line)] bg-white p-6"><span><strong className="block text-lg">Character Studio</strong><span className="mt-1 block text-sm text-[var(--muted)]">Choose Ali, Hashir or Nadeem, and bring a trained identity into your story.</span></span><span className="inline-flex items-center gap-2 text-sm font-semibold">Explore trained characters <ArrowUpRight size={18} aria-hidden /></span></Link>
+        <Link href={"/character-studio" as Route} className="my-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[var(--line)] bg-[var(--surface)] p-6 transition hover:border-[#a6c57f] hover:bg-[#202821]"><span><strong className="block text-lg">Character Studio</strong><span className="mt-1 block text-sm text-[var(--muted)]">Choose Ali, Hashir or Nadeem, and bring a trained identity into your story.</span></span><span className="inline-flex items-center gap-2 text-sm font-semibold text-[#d3edb3]">Explore trained characters <ArrowUpRight size={18} aria-hidden /></span></Link>
 
         {error ? (
           <p
@@ -286,7 +286,7 @@ export default function DashboardScreen() {
             <p className="mt-3 text-sm leading-6 text-[var(--muted)]">This permanently removes the story, its scenes, generated media records, jobs, and saved progress from your workspace.</p>
             <div className="mt-6 flex justify-end gap-3">
               <button type="button" className="rounded-full border border-[var(--line)] px-4 py-2 text-sm font-semibold" disabled={deleting === confirmingDelete.id} onClick={() => setConfirmingDelete(null)}>Keep story</button>
-              <button type="button" className="rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[var(--ink)]" disabled={deleting === confirmingDelete.id} onClick={() => void remove(confirmingDelete)}>{deleting === confirmingDelete.id ? "Deleting…" : "Delete story"}</button>
+              <button type="button" className="rounded-full bg-[var(--accent)] px-4 py-2 text-sm font-semibold text-[#111827]" disabled={deleting === confirmingDelete.id} onClick={() => void remove(confirmingDelete)}>{deleting === confirmingDelete.id ? "Deleting…" : "Delete story"}</button>
             </div>
           </section>
         </div> : null}

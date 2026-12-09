@@ -7,7 +7,7 @@ const { loadTs } = require("../scripts/test-studio.cjs");
   const { EMPTY_STUDIO } = loadTs("types/studio.ts");
   const initial = { ...structuredClone(EMPTY_STUDIO), characters: [{ id: "a", name: "Aleeza", appearance: "", locked: false }], scenes: [] };
   const bundle = await require("esbuild").build({ stdin: { loader: "tsx", resolveDir: process.cwd(), contents: `
-    import React,{useState}from"react";import{createRoot}from"react-dom/client";import{CharacterPanel}from"./components/film/character-panel";
+    import React,{useState}from"react";import{createRoot}from"./tests/confirmation-root";import{CharacterPanel}from"./components/film/character-panel";
     const initial=${JSON.stringify(initial)};window.detailWrites=[];window.failDetails=false;
     function Fixture(){const[state,setState]=useState(()=>{const saved=localStorage.getItem("qa-details");if(saved)initial.characters[0].details=JSON.parse(saved);return initial});window.characterState=state;
       const ok=async()=>true;const action=async input=>{window.detailWrites.push(input);await new Promise(resolve=>setTimeout(resolve,900));if(window.failDetails){window.failDetails=false;return false}if(input.action==="characterDetails"){localStorage.setItem("qa-details",JSON.stringify(input.details));setState(current=>({...current,characters:current.characters.map(character=>({...character,details:input.details}))}))}return true};

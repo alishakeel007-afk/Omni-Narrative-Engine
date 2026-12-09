@@ -102,3 +102,33 @@
 .admin-dialog details { margin:16px 0; font-size:13px; overflow-wrap:anywhere; }
 @media(max-width:1100px) { .admin-card-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .admin-three { grid-template-columns:1fr; } .admin-table-hint { display:block; } }
 @media(max-width:640px) { .admin-shell { padding-top:20px; } .admin-hero { align-items:flex-start; flex-direction:column; gap:16px; } .admin-hero button { width:100%; } .admin-card-grid,.admin-two { grid-template-columns:1fr; } .admin-panel { padding:16px; } .admin-panel>header { flex-wrap:wrap; } .admin-table-panel>header label { width:100%; } .admin-tabs { gap:4px; } .admin-tabs button { padding:8px 12px; } .admin-balance dl,.admin-policy-fields { grid-template-columns:1fr; } .admin-dialog { padding:20px; } .admin-user-actions { width:100%; } .admin-user-actions button { flex:1 1 auto; } }
+
+/* Keep the operational dashboard in the same cinematic system as the studio. */
+.admin-shell { --admin-dark:#bef264; --admin-soft:#202821; color:#f0f3ed; }
+.admin-shell button { color:#d5e1cd; background:#181e19; border-color:#4b5a43; }
+.admin-shell button:hover:not(:disabled) { color:#f0f3ed; background:#293726; border-color:#a6c57f; }
+.admin-shell :is(button,input,summary):focus-visible { outline-color:#d9ffa6; }
+.admin-shell :is(input:not([type=checkbox])) { color:#f0f3ed; background:#101611; border-color:#53634e; }
+.admin-kicker { color:#bef264; }
+.admin-meta strong { color:#ffd38a; }
+.admin-shell .admin-tabs button[aria-current=page],
+.admin-shell .admin-tabs button[aria-current=page]:hover,
+.admin-primary { color:#111827!important; background:#bef264!important; border-color:#bef264!important; }
+.admin-card,.admin-panel { background:#181e19; border-color:#354237; }
+.admin-card-icon { color:#d6eeb9; background:#30422a; }
+.admin-card>p,.admin-card>small,.admin-muted,.admin-table-wrap th,
+.admin-table-wrap td small,.admin-empty,.admin-balance dt,.admin-table-hint,
+.admin-section-status span,.admin-history-details dt { color:#b0bbae; }
+.admin-bar-track,.admin-status,.admin-balance dl>div { background:#202821; }
+.admin-bar-track i { background:#bef264; }
+.admin-notice,.admin-feedback { color:#cad8c3; background:#142119; border-color:#354b3a; }
+.admin-error { color:#fff1f1; background:#2a1719; border-color:#ff9a9a; }
+.admin-table-wrap th,.admin-table-wrap td { border-color:#354237; }
+.admin-status.is-complete { color:#a9efb9; background:#183322; }
+.admin-status:is(.is-running,.is-queued,.is-waiting) { color:#d6eab5; background:#2d321c; }
+.admin-status:is(.is-failed,.is-blocked,.is-needs_attention) { color:#ffc2b5; background:#2a1719; }
+.admin-danger { color:#ffc2b5!important; border-color:#ff9a9a!important; }
+.admin-section-status>div { border-color:#354237; }
+.admin-dialog { color:#f0f3ed; background:#181e19; border-color:#53634e; }
+.admin-dialog::backdrop { background:rgb(0 0 0 / 68%); }
+.admin-dialog footer { background:#181e19; border-color:#354237; }

@@ -7,6 +7,7 @@ import { buildShotPrompt } from "@/lib/film/shot-prompt";
 import { runtimePlanSummary } from "@/lib/film/runtime-plan";
 import { shotProviderDuration, type ClipCapability } from "@/lib/film/duration";
 import { qualityCategory } from "@/lib/film/quality-report";
+import { userFacingError } from "@/lib/user-facing-error";
 
 type ProductionView = "storyboards" | "videos" | "review" | "activity";
 type Props = { capability?: ClipCapability; view?: ProductionView; onActivity?: () => void; sceneIds?: string[]; onSceneIdsChange?: (ids: string[]) => void; projectId: string; state: StudioState; jobs: SceneJob[]; fresh: Record<string, boolean>; videoFresh: Record<string, boolean>; ready: boolean; onState: (state: StudioState) => void; refresh: () => Promise<void>; inspect: (sceneId: string, shotId: string, panel: "storyboard" | "video" | "review") => void };
@@ -101,7 +102,7 @@ export function FilmProductionBatch({ capability, view, onActivity, sceneIds: co
     if (!id || guard.current) return;
     guard.current = true; setBusy(true); setError("");
     try { const body = kind === "storyboard" ? { action: "storyboardSelection", operation: "select", sceneId: row.scene.id, shotId: row.shot.id, storyboardId: id, expectedRevision: state.revision } : { action: "shotVideoSelection", sceneId: row.scene.id, shotId: row.shot.id, takeId: id, expectedRevision: state.revision }; const data = await request(`/api/studio/${projectId}`, body); onState(data.state); await refresh(); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Selection could not be saved."); }
+    catch (cause) { setError(userFacingError(cause, "Selection could not be saved.")); }
     finally { guard.current = false; setBusy(false); }
   }
   async function execute() {
@@ -136,8 +137,8 @@ export function FilmProductionBatch({ capability, view, onActivity, sceneIds: co
               onState(latest.state);
             }
             const data = await request(`/api/studio/${projectId}/jobs`, { action: "batch", kind: dialog as BatchKind, sceneId: scene.id, shotIds: targets.filter(row => row.scene.id === scene.id).map(row => row.shot.id), expectedRevision: revision });
-            for (const result of data.results as {status:string;message?:string}[]) { if (result.status === "submitted") submitted++; else if (result.status === "skipped") skipped++; else failed++; if (result.message) messages.push(`${scene.title}: ${result.message}`); }
-          } catch (cause) { failed++; messages.push(`${cause instanceof Error ? cause.message : "Scene submission could not be confirmed."} Some jobs may already have been accepted. Refresh activity before any further submission.`); break; }
+            for (const result of data.results as {status:string;message?:string}[]) { if (result.status === "submitted") submitted++; else if (result.status === "skipped") skipped++; else failed++; if (result.message) messages.push(`${scene.title}: ${userFacingError(result.message, "The scene request could not be completed.")}`); }
+          } catch (cause) { failed++; messages.push(`${userFacingError(cause, "Scene submission could not be confirmed.")} Some jobs may already have been accepted. Refresh activity before any further submission.`); break; }
         }
       } else {
         for (const row of targets) {
@@ -156,12 +157,12 @@ export function FilmProductionBatch({ capability, view, onActivity, sceneIds: co
               await request(`/api/studio/${projectId}/jobs`, { action: "submit", requestId, sceneId: row.scene.id, text: row.shot.visualAction, kind: "image", plan: false, storyboard: { shotId: row.shot.id, expectedRevision: revision } });
               sessionStorage.removeItem(storageKey); submitted++;
             }
-          } catch (cause) { failed++; messages.push(cause instanceof Error ? cause.message : "Shot request failed."); break; }
+          } catch (cause) { failed++; messages.push(userFacingError(cause, "Shot request failed.")); break; }
         }
       }
       setNotice(`${submitted} ${dialog === "approve" ? "approved" : "submitted"}, ${skipped} skipped, ${failed} submission issues.${messages.length ? ` ${[...new Set(messages)].join(" ")}` : ""} Jobs already submitted remain in the queue; submission issues do not mean those generations failed.`);
       setDialog(null); await refresh();
-    } catch (cause) { setError(cause instanceof Error ? cause.message : "The batch could not be completed."); setDialog(null); }
+    } catch (cause) { setError(userFacingError(cause, "The batch could not be completed.")); setDialog(null); }
     finally { guard.current = false; setBusy(false); }
   }
   async function executeRecovery() {
@@ -188,7 +189,7 @@ export function FilmProductionBatch({ capability, view, onActivity, sceneIds: co
             sessionStorage.removeItem(storageKey);
           }
           completed++;
-        } catch (cause) { failed++; setError(cause instanceof Error ? cause.message : "A recovery request could not be completed."); }
+        } catch (cause) { failed++; setError(userFacingError(cause, "A recovery request could not be completed.")); }
       }
       setNotice(`${completed} recovery actions submitted, ${failed} failed. Review each job for its current status.`);
       setRecoverySelected([]); setRecoveryDialog(null); await refresh();

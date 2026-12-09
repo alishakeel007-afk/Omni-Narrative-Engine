@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const assert = require("node:assert/strict");
 (async () => {
   const built = await esbuild.build({ stdin: { resolveDir: process.cwd(), sourcefile: "production-harness.tsx", loader: "tsx", contents: `
-    import React,{useState} from 'react'; import {createRoot} from 'react-dom/client'; import {StoryboardPanel} from './components/film/storyboard-panel';
+    import React,{useState} from 'react'; import {createRoot} from './tests/confirmation-root'; import {StoryboardPanel} from './components/film/storyboard-panel';
     const shot=id=>({id,sceneId:'s',visualAction:'A door opens',camera:'Wide',expectedSeconds:5,dialogueIds:[],characterIds:[],wardrobe:{},referenceIds:[]});
     const key=JSON.stringify(['s','p']);
     const scene={id:'s',title:'Room',description:'Door',dialogues:[],characterIds:[],takes:[],plannedShots:[shot('p'),shot('q')]};

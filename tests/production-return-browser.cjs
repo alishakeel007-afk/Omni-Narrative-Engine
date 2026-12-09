@@ -3,7 +3,7 @@ const esbuild = require('esbuild');
 const assert = require('node:assert/strict');
 (async () => {
   const built = await esbuild.build({stdin:{resolveDir:process.cwd(),sourcefile:'return-fixture.tsx',loader:'tsx',contents:`
-    import React,{useState} from 'react';import{createRoot}from'react-dom/client';
+    import React,{useState} from 'react';import{createRoot}from'./tests/confirmation-root';
     import{StoryboardPanel}from'./components/film/storyboard-panel';import{PlannedShotsEditor}from'./components/film/planned-shots-editor';
     const shots=['a','b'].map(id=>({id,sceneId:'s',visualAction:'Action '+id,camera:'Wide',expectedSeconds:5,dialogueIds:[],characterIds:[],wardrobe:{},referenceIds:[]}));
     function App(){const[stage,setStage]=useState('production');const[context,setContext]=useState<any>();const[state,setState]=useState<any>({revision:0,characters:[],scenes:[{id:'s',title:'Room',description:'Room',characterIds:[],dialogues:[],takes:[],plannedShots:shots}],storyboards:[{id:'board',sceneId:'s',shotId:'b',status:'complete',assetId:'asset',assetUrl:'asset',fingerprint:'f',approvedFingerprint:'f',approvedAt:'now'}],shotVideoTakes:[],selectedStoryboards:{[JSON.stringify(['s','b'])]:'board'},selectedShotVideos:{}});

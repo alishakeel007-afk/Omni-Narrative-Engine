@@ -26,7 +26,7 @@ process.env.STUDIO_CLIP_SECONDS = "5,10,15,20";
   const jobs = [], submissions = [], deletions = [], actions = [];
   state.scenes[0].takes.push({ ...take("bad-video", "mismatch"), kind: "video", url: "/sample.mp4", nativeAudio: true, duration: 10.04 });
   let selectRequests = 0, failSelection = true, stalePoll = true, initialPollCompleted = false, failImageCleanup = true, failNextSubmission = false, failQueue = false;
-  const bundle = await esbuild.build({ stdin: { contents: `import React from 'react';import {createRoot} from 'react-dom/client';import Film from './screens/FilmStudioScreen';createRoot(document.getElementById('root')).render(<Film/>);`, resolveDir: process.cwd(), loader: "tsx" },
+  const bundle = await esbuild.build({ stdin: { contents: `import React from 'react';import {createRoot} from 'react-dom/client';import Film from './screens/FilmStudioScreen';import{ConfirmationProvider}from'./components/ui/confirmation';createRoot(document.getElementById('root')).render(<ConfirmationProvider><Film/></ConfirmationProvider>);`, resolveDir: process.cwd(), loader: "tsx" },
     bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic", banner: { js: "var process={env:{}};" }, define: { "process.env.NODE_ENV": '"production"' },
     plugins: [{ name: "reference-fixtures", setup(build) {
       build.onResolve({ filter: /^(next\/navigation|next\/link|@\/components\/protected-route)$/ }, args => ({ path: args.path, namespace: "fixture" }));

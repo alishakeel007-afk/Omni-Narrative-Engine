@@ -4,6 +4,7 @@ import "./globals.css";
 import "./public.css";
 import { AuthProvider } from "@/context/AuthContext";
 import { Navbar } from "@/components/navbar";
+import { ConfirmationProvider } from "@/components/ui/confirmation";
 
 const body = localFont({
   src: "../public/fonts/Manrope.ttf",
@@ -31,8 +32,10 @@ export default function RootLayout({
     <html lang="en" className={body.variable}>
       <body className="font-[var(--font-body)]">
         <AuthProvider>
-          <Navbar />
-          <div className="relative">{children}</div>
+          <ConfirmationProvider>
+            <Navbar />
+            <div className="relative">{children}</div>
+          </ConfirmationProvider>
         </AuthProvider>
       </body>
     </html>

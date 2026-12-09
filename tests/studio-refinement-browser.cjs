@@ -25,7 +25,7 @@ function fixture(id) {
 }
 const getSession=id=>{if(!sessions.has(id))sessions.set(id,fixture(id));return sessions.get(id)};
 (async()=>{
-  const built=await esbuild.build({stdin:{loader:'tsx',resolveDir:process.cwd(),contents:`import React from 'react';import{createRoot}from'react-dom/client';import Screen from './screens/FilmStudioScreen';import{Navbar}from'./components/navbar';createRoot(document.getElementById('root')).render(<><Navbar/><div className="relative"><Screen/></div></>);`},
+  const built=await esbuild.build({stdin:{loader:'tsx',resolveDir:process.cwd(),contents:`import React from 'react';import{createRoot}from'react-dom/client';import Screen from './screens/FilmStudioScreen';import{Navbar}from'./components/navbar';import{ConfirmationProvider}from'./components/ui/confirmation';createRoot(document.getElementById('root')).render(<ConfirmationProvider><><Navbar/><div className="relative"><Screen/></div></></ConfirmationProvider>);`},
     bundle:true,write:false,platform:'browser',format:'iife',jsx:'automatic',alias:{'@':process.cwd()},define:{'process.env.NODE_ENV':'"production"'},
     plugins:[{name:'isolated-studio',setup(build){
       build.onLoad({filter:/\.tsx$/},args=>{if(phase!=='before')return;const relative=path.relative(process.cwd(),args.path).split(path.sep).join('/');const snapshot=path.resolve('deliverables/studio-refinement/before',relative.replaceAll('/','__')+'.snapshot');if(fs.existsSync(snapshot))return{contents:fs.readFileSync(snapshot,'utf8'),loader:'tsx'};});
@@ -88,7 +88,7 @@ const getSession=id=>{if(!sessions.has(id))sessions.set(id,fixture(id));return s
         await page.getByRole('button',{name:'Edit Story',exact:true}).click();await expect(page.getByLabel('Story title',{exact:true})).toBeVisible();await page.locator('.story-overview-edit').scrollIntoViewIfNeeded();await page.screenshot({path:path.join(out,'story-editor.png')});
         if(phase!=='before'){await page.locator('.story-shot-outline summary').first().click();await expect(page.locator('.story-shot-outline').first()).toContainText('keyboard');await page.screenshot({path:path.join(out,'shot-outline.png')});}
         if(phase!=='before'){
-          const title=page.getByLabel('Story title',{exact:true});await title.fill('Unsaved title');page.once('dialog',d=>d.dismiss());await page.locator('.story-cast-card').nth(1).click();await expect(title).toHaveValue('Unsaved title');await title.fill(getSession('script-default').title);
+          const title=page.getByLabel('Story title',{exact:true});await title.fill('Unsaved title');await page.locator('.story-cast-card').nth(1).click();await page.getByRole('alertdialog').getByRole('button',{name:'Continue without saving'}).click();await expect(title).toHaveValue('Unsaved title');await title.fill(getSession('script-default').title);
           await page.locator('.story-cast-card').nth(1).click();await expect(page.locator('.character-editor:not([hidden])').getByLabel('Character name',{exact:true})).toHaveValue('Maya');
           await page.locator('.character-library-card').first().click();await page.getByRole('button',{name:'Story Overview',exact:true}).click();await page.locator('.story-cast-card').nth(1).click();await expect(page.locator('.character-editor:not([hidden])').getByLabel('Character name',{exact:true})).toHaveValue('Maya');
         }

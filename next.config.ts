@@ -7,8 +7,6 @@ const nextConfig: NextConfig = {
   outputFileTracingIncludes: {
     "/*": ["./certs/prod-ca-2021.crt"],
     "/api/studio/*": ["./assets/trained-characters/*.jpg"],
-    "/research": ["./tests/fixtures/story-quality-deterministic-benchmark.json", "./docs/research/story-quality-pilot/results/*.json", "./docs/research/public-artifacts/*.json"],
-    "/research/*": ["./tests/fixtures/story-quality-deterministic-benchmark.json", "./docs/research/story-quality-pilot/results/*.json", "./docs/research/public-artifacts/*.json"],
   },
 };
 

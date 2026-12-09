@@ -1,6 +1,7 @@
 "use client";
 
 import { ErrorNotice } from "@/components/ui/error-notice";
+import { useConfirmAction } from "@/components/ui/confirmation";
 
 import { useEffect, useRef, useState, type ComponentProps } from "react";
 import { Loader2, X } from "lucide-react";
@@ -12,6 +13,7 @@ export function FieldAssist({ projectId, state, field, label, value = "", sceneI
   projectId: string; state: StudioState; field: AssistRequest["field"]; label: string; value?: string;
   sceneId?: string; characterId?: string; dialogueId?: string; onAccept: (value: string) => void | Promise<unknown>;
 }) {
+  const confirmAction = useConfirmAction();
   const assist = useAssist(projectId);
   const [open, setOpen] = useState(false);
   const [message, setMessage] = useState("");
@@ -24,7 +26,7 @@ export function FieldAssist({ projectId, state, field, label, value = "", sceneI
   const depends = JSON.stringify([context, sceneId, characterId, dialogueId, value]);
   useEffect(() => { assist.cancel(); setResult(undefined); }, [depends, assist.cancel]);
   const ask = async () => {
-    if (!window.confirm(`Ask Omni to ${label}? This sends an AI request that may incur a charge. Your current content remains editable.`)) return;
+    if (!await confirmAction(`Ask Omni to ${label}? This sends an AI request that may incur a charge. Your current content remains editable.`, { title: "Confirm AI request", confirmLabel: "Continue" })) return;
     setOpen(true); setAcceptError("");
     const response = await assist.ask({ field, language: state.language ?? "en", assist: state.assist ?? "guided", depends },
       { field, currentValue: value, sceneId, characterId, dialogueId, message: message.trim() || undefined, context }, { refresh: true });

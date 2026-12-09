@@ -97,7 +97,7 @@ const { markStaleClips, exportProblem } = loadTs("lib/film/edit.ts");
   reset(); queue = []; exports = [];
   const fs = require("node:fs"), http = require("node:http"), path = require("node:path");
   const { chromium, expect } = require("@playwright/test");
-  const bundle = await require("esbuild").build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import Film from './screens/FilmStudioScreen';createRoot(document.getElementById('root')).render(<Film/>);`, resolveDir: process.cwd(), loader: "tsx" },
+  const bundle = await require("esbuild").build({ stdin: { contents: `import React from 'react';import{createRoot}from'react-dom/client';import Film from './screens/FilmStudioScreen';import{ConfirmationProvider}from'./components/ui/confirmation';createRoot(document.getElementById('root')).render(<ConfirmationProvider><Film/></ConfirmationProvider>);`, resolveDir: process.cwd(), loader: "tsx" },
     bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic", banner: { js: "var process={env:{}};" }, define: { "process.env.NODE_ENV": '"production"' },
     plugins: [{ name: "fixture", setup(build) {
       build.onResolve({ filter: /^(next\/navigation|next\/link|@\/components\/protected-route)$/ }, args => ({ path: args.path, namespace: "fixture" }));

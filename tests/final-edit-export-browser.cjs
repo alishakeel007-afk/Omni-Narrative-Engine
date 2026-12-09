@@ -11,7 +11,7 @@ const out = path.resolve('deliverables/final-qa');
 const downloadOnly = process.argv.includes('--download');
 (async () => {
   const source = `
-    import React,{useState} from 'react'; import{createRoot}from'react-dom/client';
+    import React,{useState} from 'react'; import{createRoot}from'./tests/confirmation-root';
     import{GenerateStep}from'./components/film/generate-step'; import{FilmProductionBatch}from'./components/film/film-production-batch'; import{EditStep}from'./components/film/edit-step';
     import{normalizeStudioState}from'./types/studio'; import{appendSelectedShots}from'./lib/film/shot-timeline';
     import{trimClip,moveClip,patchClip,pushHistory,trimReviewKey,renderClips,filmDuration}from'./lib/film/edit';

@@ -20,7 +20,7 @@ const expect = baseExpect.configure({ timeout: 12000 });
       <ol className="story-progress-stages"><li className="story-progress-stage current"><button aria-current="step"><span className="story-stage-number">1</span><span>Project story step</span></button></li></ol>
       <button aria-pressed="true">Selected text control</button>
       <div style={{height:52,overflow:'hidden',marginTop:20}}><Select aria-label="Clipped options" value="a"><option value="a">First</option><option value="b">Second</option><option value="c">Third</option></Select></div>
-      <DecisionFlow storageKey="controls-test" pages={[{id:'first',title:'First decision',content:'First'},{id:'second',title:'Second decision',content:'Second'}]}/>
+      <section className="guest-flow"><DecisionFlow storageKey="controls-test" pages={[{id:'first',title:'First decision',content:'First'},{id:'second',title:'Second decision',content:'Second'}]}/></section>
       </main><PublicMotion><HeroSection/></PublicMotion>
       <aside style={{position:'fixed',bottom:8,right:8,width:160,zIndex:30}}><Select aria-label="Bottom options" value="a"><option value="a">First</option><option value="b">Second</option><option value="c">Third</option></Select></aside></>}
     createRoot(document.getElementById('root')).render(<Fixture/>);` }, bundle: true, write: false, platform: "browser", format: "iife", jsx: "automatic",
@@ -51,11 +51,11 @@ const expect = baseExpect.configure({ timeout: 12000 });
     const combo = page.getByRole("combobox", { name: "Scene length", exact: true });
     await combo.click();
     const selected = page.getByRole("option", { name: "5s", exact: true });
-    await expect(selected).toHaveCSS("background-color", "rgb(255, 255, 255)");
-    await expect(selected).toHaveCSS("border-top-color", accent);
+    await expect(selected).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(selected.locator("svg")).toBeVisible();
     await selected.hover(); await expect(selected).toHaveCSS("background-color", accent);
     await page.mouse.move(3, 3);
-    await expect(selected).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(selected).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
     await expect(combo).toHaveAttribute("aria-expanded", "true");
     const ten = page.getByRole("option", { name: "10s", exact: true });
     await ten.hover(); await expect(ten).toHaveCSS("background-color", accent);
@@ -79,23 +79,27 @@ const expect = baseExpect.configure({ timeout: 12000 });
     assert.ok((await bottomList.boundingBox()).y < (await bottom.boundingBox()).y); await bottom.press("Escape");
     await page.getByRole("button", { name: "Use this video", exact: true }).click();
     await expect(page.getByRole("button", { name: "Use this video", exact: true })).toHaveCSS("background-color", accent);
-    for (const name of ["Home story step", "Project story step", "Selected text control"]) {
+    for (const name of ["Home story step", "Project story step"]) {
       const button = page.getByRole("button", { name, exact: false });
       await expect(button).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
       await expect(button).toHaveCSS("box-shadow", "none");
     }
+    await expect(page.getByRole("button", { name: "Selected text control", exact: true })).toHaveCSS("background-color", accent);
+    await expect(page.getByRole("button", { name: "Selected text control", exact: true })).toHaveCSS("color", "rgb(17, 24, 39)");
+    await expect(page.locator(".guest-progress-overview .guest-step-number")).toHaveCSS("background-color", accent);
+    await expect(page.locator(".guest-flow .decision-actions .decision-next")).toHaveCSS("color", "rgb(17, 24, 39)");
     const motion = page.locator(".public-motion-toggle").first();
     assert.notEqual(await motion.evaluate(el => getComputedStyle(el).backgroundColor), accent);
     await expect(motion).toHaveCSS("box-shadow", "none");
     await page.locator(".decision-jump-trigger").click();
     const firstDecision = page.getByRole("option", { name: "1. First decision", exact: true });
-    await expect(firstDecision).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(firstDecision).toHaveCSS("background-color", accent);
     await firstDecision.hover(); await expect(firstDecision).toHaveCSS("background-color", accent);
     await page.getByRole("option", { name: "2. Second decision", exact: true }).hover();
     await expect(page.getByRole("option", { name: "2. Second decision", exact: true })).toHaveCSS("background-color", accent);
     await page.mouse.move(3, 3);
     await expect(page.locator(".decision-jump-trigger")).toHaveAttribute("aria-expanded", "true");
-    await expect(firstDecision).toHaveCSS("background-color", "rgb(255, 255, 255)");
+    await expect(firstDecision).toHaveCSS("background-color", accent);
     await page.mouse.click(3, 3);
     await expect(page.locator(".decision-jump-trigger")).toHaveAttribute("aria-expanded", "false");
     const hero = page.locator(".public-hero video");
@@ -117,6 +121,6 @@ const expect = baseExpect.configure({ timeout: 12000 });
     await expect(touch.getByRole("combobox", { name: "Scene length", exact: true })).toHaveAttribute("aria-expanded", "false");
     assert.equal(await touch.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await touch.close(); assert.deepEqual(errors, []);
-    console.log("PASS: 20s hero playback and sound, no old hero requests, green boxed selections only, original motion/story-step styling, outlined dropdown selection, all options green on hover, keyboard/typeahead, disabled choices, pointer/scroll/resize persistence, outside-click dismissal, unclipped/above placement and touch selection/dismissal. No paid calls.");
+    console.log("PASS: 20s hero playback and sound, no old hero requests, green boxed selections only, original motion/story-step styling, tick-marked dropdown selections, green hover states, keyboard/typeahead, disabled choices, pointer/scroll/resize persistence, outside-click dismissal, unclipped/above placement and touch selection/dismissal. No paid calls.");
   } finally { if (browser) await browser.close(); await new Promise(resolve => server.close(resolve)); }
 })().catch(error => { console.error(error); process.exitCode = 1; });
