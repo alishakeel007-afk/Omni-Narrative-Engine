@@ -10,48 +10,44 @@ import {
   parseTrainingRequestJson,
   trainingJobResponse,
   trainingJobResponseWithEstimate,
+  logTrainingFailure,
 } from "@/lib/studio/character-training";
-import { loadStudio, StudioError } from "@/lib/studio/store";
+import { StudioError } from "@/lib/studio/errors";
 
 export const runtime = "nodejs";
 
-type Context = { params: Promise<{ id: string; characterId: string }> };
-const createSchema = z.object({ requestId: z.string().uuid() }).strict();
+const createSchema = z.object({ requestId: z.string().uuid(), name: z.string().trim().min(2).max(60) }).strict();
 
-export async function GET(_request: Request, context: Context) {
+export async function GET() {
   try {
     const user = await requireStudioUser();
     await assertAccountActive(user.id);
-    const { id: workspaceId, characterId } = await context.params;
-    const loaded = await loadStudio(user.id, workspaceId);
-    if (!loaded.state.characters.some(character => character.id === characterId)) throw new StudioError("Character not found.", 404);
+    
     const jobs = await prisma.filmCharacterTrainingJob.findMany({
-      where: { userId: user.id, workspaceId, characterId },
+      where: { userId: user.id },
       include: { images: { orderBy: { ordinal: "asc" } } },
       orderBy: { createdAt: "desc" },
       take: 20,
     });
     return NextResponse.json({ jobs: await Promise.all(jobs.map(job => trainingJobResponseWithEstimate(job))) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
+    logTrainingFailure("list", error);
     return NextResponse.json({ error: error instanceof StudioError ? error.message : "Character training could not be loaded." }, { status: error instanceof StudioError ? error.status : 503 });
   }
 }
 
-export async function POST(request: Request, context: Context) {
+export async function POST(request: Request) {
   try {
     const user = await requireStudioUser();
     await assertAccountActive(user.id);
     const parsed = createSchema.safeParse(await parseTrainingRequestJson(request));
-    if (!parsed.success) throw new StudioError("A valid upload request identifier is required.", 400);
-    const { id: workspaceId, characterId } = await context.params;
-    const loaded = await loadStudio(user.id, workspaceId);
-    if (!loaded.state.characters.some(character => character.id === characterId)) throw new StudioError("Character not found.", 404);
+    if (!parsed.success) throw new StudioError("Enter a character name (2-60 characters) to start.", 400);
+    
     const prior = await prisma.filmCharacterTrainingJob.findUnique({
-      where: { workspaceId_requestId: { workspaceId, requestId: parsed.data.requestId } },
+      where: { userId_requestId: { userId: user.id, requestId: parsed.data.requestId } },
       include: { images: { orderBy: { ordinal: "asc" } } },
     });
     if (prior) {
-      if (prior.userId !== user.id || prior.characterId !== characterId) throw new StudioError("This upload request belongs to another character.", 409);
       return NextResponse.json({ job: await trainingJobResponseWithEstimate(prior) }, { headers: { "Cache-Control": "no-store" } });
     }
 
@@ -63,8 +59,7 @@ export async function POST(request: Request, context: Context) {
         data: {
           id: jobId,
           userId: user.id,
-          workspaceId,
-          characterId,
+          characterName: parsed.data.name,
           requestId: parsed.data.requestId,
           runId: `ct-${token.slice(0, 20)}`,
           triggerToken: `omni-${token.slice(20, 32)}`,
@@ -76,15 +71,16 @@ export async function POST(request: Request, context: Context) {
       return NextResponse.json({ job: await trainingJobResponseWithEstimate(job) }, { status: 201, headers: { "Cache-Control": "no-store" } });
     } catch (error) {
       const raced = await prisma.filmCharacterTrainingJob.findUnique({
-        where: { workspaceId_requestId: { workspaceId, requestId: parsed.data.requestId } },
+        where: { userId_requestId: { userId: user.id, requestId: parsed.data.requestId } },
         include: { images: { orderBy: { ordinal: "asc" } } },
       });
-      if (raced && raced.userId === user.id && raced.characterId === characterId) {
+      if (raced) {
         return NextResponse.json({ job: trainingJobResponse(raced) }, { headers: { "Cache-Control": "no-store" } });
       }
       throw error;
     }
   } catch (error) {
+    logTrainingFailure("list", error);
     return NextResponse.json({ error: error instanceof StudioError ? error.message : "The training dataset could not be created." }, { status: error instanceof StudioError ? error.status : 503 });
   }
 }

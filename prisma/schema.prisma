@@ -22,7 +22,6 @@ model FilmWorkspace {
   sceneThreads FilmSceneThread[]
   sceneJobs FilmSceneJob[]
   sceneRevisions FilmSceneRevision[]
-  characterTrainingJobs FilmCharacterTrainingJob[]
 
   @@index([userId, updatedAt])
 }
@@ -104,8 +103,7 @@ model FilmReference {
 model FilmCharacterTrainingJob {
   id String @id @default(uuid())
   userId String
-  workspaceId String
-  characterId String
+  characterName String
   requestId String
   runId String @unique
   triggerToken String @unique
@@ -127,11 +125,10 @@ model FilmCharacterTrainingJob {
   prepLeaseUntil DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  workspace FilmWorkspace @relation(fields: [workspaceId], references: [id], onDelete: Restrict)
   images FilmCharacterTrainingImage[]
 
-  @@unique([workspaceId, requestId])
-  @@index([userId, workspaceId, characterId, createdAt])
+  @@unique([userId, requestId])
+  @@index([userId, createdAt])
   @@index([userId, status, updatedAt])
 }
 

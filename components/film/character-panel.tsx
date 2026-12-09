@@ -13,7 +13,6 @@ import { characterVisualRole } from "@/lib/film/planned-shots";
 import { CharacterDetailsEditor } from "./character-details-editor";
 import { characterAppearanceText } from "@/lib/film/character-details";
 import { useConfirmAction } from "@/components/ui/confirmation";
-import { CharacterTrainingPanel } from "./character-training-panel";
 
 type Props = {
   projectId: string;
@@ -130,7 +129,7 @@ function CharacterCard({
 } & Pick<Props, "onCharacter" | "onReference" | "onUpload" | "onAction" | "onState">) {
   const confirmAction = useConfirmAction();
   const assist = useAssist(projectId);
-  const [part, setPart] = useState<"identity" | "story" | "references" | "training">("identity");
+  const [part, setPart] = useState<"identity" | "story" | "references">("identity");
   const [name, setName] = useState(character.name);
   const [appearance, setAppearance] = useState(character.appearance);
   const [wardrobeDefault, setWardrobeDefault] = useState(character.wardrobeDefault ?? "");
@@ -236,7 +235,7 @@ function CharacterCard({
         }}
       />
       <div className="mb-5 flex flex-wrap gap-2" role="group" aria-label="Character details">
-        {([ ["identity", "Identity"], ["story", "Their story"], ["references", "References"], ["training", "Training"] ] as const).map(([id, label]) => <button type="button" key={id} className={`guest-pill ${part === id ? "active" : ""}`} aria-pressed={part === id} onClick={() => { setError(""); setPart(id); }}>{label}</button>)}
+        {([ ["identity", "Identity"], ["story", "Their story"], ["references", "References"] ] as const).map(([id, label]) => <button type="button" key={id} className={`guest-pill ${part === id ? "active" : ""}`} aria-pressed={part === id} onClick={() => { setError(""); setPart(id); }}>{label}</button>)}
       </div>
       <div hidden={part !== "identity"}>
       <div className="flex flex-wrap items-start gap-3">
@@ -333,7 +332,6 @@ function CharacterCard({
       </div>)}
 
       </div>
-      <div hidden={part !== "training"}>{part === "training" ? <CharacterTrainingPanel workspaceId={projectId} character={{ id: character.id, name: character.name }} /> : null}</div>
       <div hidden={part !== "identity"}>
       {character.locked ? (
         <p className="mt-1.5 text-xs leading-5 text-[var(--muted)]">

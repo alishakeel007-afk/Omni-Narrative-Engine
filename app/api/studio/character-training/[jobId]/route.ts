@@ -10,13 +10,14 @@ import {
   findOwnedCharacterTrainingJob,
   parseTrainingRequestJson,
   trainingJobResponseWithEstimate,
+  logTrainingFailure,
 } from "@/lib/studio/character-training";
 import { deletePrivateStorageObjects } from "@/lib/supabase-storage";
-import { loadStudio, StudioError } from "@/lib/studio/store";
+import { StudioError } from "@/lib/studio/errors";
 
 export const runtime = "nodejs";
 
-type Context = { params: Promise<{ id: string; characterId: string; jobId: string }> };
+type Context = { params: Promise<{ jobId: string }> };
 const reviewSchema = z.union([
   z.object({ imageId: z.string().uuid(), reviewStatus: z.enum(["accepted", "rejected"]) }).strict(),
   z.object({ acceptAllGenerated: z.literal(true) }).strict(),
@@ -37,10 +38,8 @@ const workerStatusSchema = z.object({
 export async function GET(_request: Request, context: Context) {
   try {
     const user = await requireStudioUser();
-    const { id: workspaceId, characterId, jobId } = await context.params;
-    const loaded = await loadStudio(user.id, workspaceId);
-    if (!loaded.state.characters.some(character => character.id === characterId)) throw new StudioError("Character not found.", 404);
-    let job = await findOwnedCharacterTrainingJob({ userId: user.id, workspaceId, characterId, jobId });
+    const { jobId } = await context.params;
+    let job = await findOwnedCharacterTrainingJob({ userId: user.id, jobId });
     if (["queued", "running"].includes(job.status)) {
       const ownerHash = createHash("sha256").update(user.id).digest("hex").slice(0, 32);
       const remote = workerStatusSchema.safeParse(await callCharacterTrainingWorker<unknown>(
@@ -78,13 +77,14 @@ export async function GET(_request: Request, context: Context) {
             ...(result ? { result } : {}),
           },
         });
-        job = await findOwnedCharacterTrainingJob({ userId: user.id, workspaceId, characterId, jobId });
+        job = await findOwnedCharacterTrainingJob({ userId: user.id, jobId });
       } else if (remote.data.status === "not_found" && Date.now() - job.createdAt.getTime() > 5 * 60 * 1000) {
         throw new StudioError("The worker has no record of this submitted job. It was not retried automatically; contact support before submitting another paid run.", 503);
       }
     }
     return NextResponse.json({ job: await trainingJobResponseWithEstimate(job) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
+    logTrainingFailure("[jobId]", error);
     return NextResponse.json({ error: error instanceof StudioError ? error.message : "Character training progress could not be loaded." }, { status: error instanceof StudioError ? error.status : 503, headers: { "Cache-Control": "no-store" } });
   }
 }
@@ -94,10 +94,8 @@ export async function PATCH(request: Request, context: Context) {
     const user = await requireStudioUser();
     const parsed = reviewSchema.safeParse(await parseTrainingRequestJson(request));
     if (!parsed.success) throw new StudioError("Choose a training image and an accepted or rejected review status.", 400);
-    const { id: workspaceId, characterId, jobId } = await context.params;
-    const loaded = await loadStudio(user.id, workspaceId);
-    if (!loaded.state.characters.some(character => character.id === characterId)) throw new StudioError("Character not found.", 404);
-    const job = await findOwnedCharacterTrainingJob({ userId: user.id, workspaceId, characterId, jobId });
+    const { jobId } = await context.params;
+    const job = await findOwnedCharacterTrainingJob({ userId: user.id, jobId });
     if (job.status !== "draft") throw new StudioError("Training images cannot be changed after training starts.", 409);
     if ("acceptAllGenerated" in parsed.data) {
       // Includes only completed, captioned, still-pending generated views, up to the 100-image training limit.
@@ -118,9 +116,10 @@ export async function PATCH(request: Request, context: Context) {
         data: { reviewStatus: parsed.data.reviewStatus },
       });
     }
-    const updated = await findOwnedCharacterTrainingJob({ userId: user.id, workspaceId, characterId, jobId });
+    const updated = await findOwnedCharacterTrainingJob({ userId: user.id, jobId });
     return NextResponse.json({ job: await trainingJobResponseWithEstimate(updated) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
+    logTrainingFailure("[jobId]", error);
     return NextResponse.json({ error: error instanceof StudioError ? error.message : "The training image review could not be saved." }, { status: error instanceof StudioError ? error.status : 503, headers: { "Cache-Control": "no-store" } });
   }
 }
@@ -128,10 +127,8 @@ export async function PATCH(request: Request, context: Context) {
 export async function DELETE(_request: Request, context: Context) {
   try {
     const user = await requireStudioUser();
-    const { id: workspaceId, characterId, jobId } = await context.params;
-    const loaded = await loadStudio(user.id, workspaceId);
-    if (!loaded.state.characters.some(character => character.id === characterId)) throw new StudioError("Character not found.", 404);
-    const job = await findOwnedCharacterTrainingJob({ userId: user.id, workspaceId, characterId, jobId });
+    const { jobId } = await context.params;
+    const job = await findOwnedCharacterTrainingJob({ userId: user.id, jobId });
     if (["queued", "running"].includes(job.status)) throw new StudioError("An active training run cannot be deleted. Wait for it to finish first.", 409);
     if (job.prepStatus === "running" && job.prepLeaseUntil && job.prepLeaseUntil > new Date()) {
       throw new StudioError("Wait for dataset preparation to finish before deleting this draft.", 409);
@@ -161,11 +158,12 @@ export async function DELETE(_request: Request, context: Context) {
     }
     await deletePrivateStorageObjects(CHARACTER_TRAINING_BUCKET, job.images.map(image => image.objectPath));
     const deleted = await prisma.filmCharacterTrainingJob.deleteMany({
-      where: { id: job.id, userId: user.id, workspaceId, characterId, status: "deleting" },
+      where: { id: job.id, userId: user.id, status: "deleting" },
     });
     if (!deleted.count) throw new StudioError("Private files were removed, but the training record could not be deleted. Refresh and retry.", 503);
     return NextResponse.json({ deleted: true }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
+    logTrainingFailure("[jobId]", error);
     return NextResponse.json({ error: error instanceof StudioError ? error.message : "The private training data could not be deleted. Retry deletion before creating another run." }, { status: error instanceof StudioError ? error.status : 503, headers: { "Cache-Control": "no-store" } });
   }
 }

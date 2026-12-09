@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { ArrowLeft, ArrowUpRight, Check, Loader2 } from "lucide-react";
 import { ProtectedRoute } from "@/components/protected-route";
 import { ErrorNotice } from "@/components/ui/error-notice";
+import { CharacterTrainingPanel } from "@/components/film/character-training-panel";
 import { studioFetch } from "@/lib/auth/studio-fetch";
 import type { CatalogCharacter } from "@/lib/studio/trained-character-catalog";
 import type { StudioProject, StudioState } from "@/types/studio";
@@ -102,5 +103,6 @@ export function CharacterStudioContent() {
       </article>)}</div>}
     </section>
     {selected && <section className="cs-selection" aria-labelledby="cs-selection-title"><h2 id="cs-selection-title">Add {selected.name}</h2><form onSubmit={event => { event.preventDefault(); void add(); }}><div className="cs-form-grid"><label>Story name<input required maxLength={100} value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label><label>Role <small>Optional</small><input maxLength={1000} placeholder="For example, a night-shift engineer" value={role} disabled={busy} onChange={event => setRole(event.target.value)} /></label><label>Story<select value={target} disabled={busy} onChange={event => setTarget(event.target.value)}><option value="">Create a new story</option>{projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}</select></label></div>{projectsFailed && <p role="status">Your story list is unavailable. Reload the page before choosing an existing story.</p>}<button className="cs-primary" type="submit" disabled={busy || !name.trim()}>{busy ? <><Loader2 className="animate-spin" size={16} aria-hidden /> Adding character…</> : target ? "Add and open story" : "Create story"}</button></form></section>}
+    <CharacterTrainingPanel />
   </main>;
 }

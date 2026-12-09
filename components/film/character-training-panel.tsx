@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Loader2, Trash2, Upload, X } from "lucide-react";
 import { useConfirmAction } from "@/components/ui/confirmation";
+import { studioFetch } from "@/lib/auth/studio-fetch";
 
 type TrainingImage = {
   id: string;
@@ -32,6 +33,7 @@ type CostEstimate = {
 
 type TrainingJob = {
   id: string;
+  characterName: string;
   status: string;
   phase: string;
   progress: number;
@@ -44,8 +46,6 @@ type TrainingJob = {
   prep: { status: string; phase: string; progress: number; error: string | null; maxViews: number };
   images: TrainingImage[];
 };
-
-type Props = { workspaceId: string; character: { id: string; name: string } };
 
 const MIN_IMAGES = 6;
 const MAX_IMAGES = 100;
@@ -85,10 +85,19 @@ function stageIndex(job: TrainingJob) {
   return 0;
 }
 
-export function CharacterTrainingPanel({ workspaceId, character }: Props) {
+/** Private character training. Lives in Character Studio, independent of any story. */
+export function CharacterTrainingPanel() {
   const confirmAction = useConfirmAction();
-  const base = `/api/studio/${encodeURIComponent(workspaceId)}/characters/${encodeURIComponent(character.id)}/training`;
-  const [job, setJob] = useState<TrainingJob | null>(null);
+  const base = "/api/studio/character-training";
+  const [jobs, setJobs] = useState<TrainingJob[]>([]);
+  const [selectedId, setSelectedId] = useState("");
+  const [newName, setNewName] = useState("");
+  const job = jobs.find(item => item.id === selectedId) ?? null;
+  const setJob = useCallback((next: TrainingJob | null) => {
+    if (!next) { setJobs(current => current.filter(item => item.id !== selectedId)); setSelectedId(""); return; }
+    setJobs(current => current.some(item => item.id === next.id) ? current.map(item => item.id === next.id ? next : item) : [next, ...current]);
+    setSelectedId(next.id);
+  }, [selectedId]);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
@@ -106,9 +115,11 @@ export function CharacterTrainingPanel({ workspaceId, character }: Props) {
 
   const load = useCallback(async () => {
     try {
-      const { jobs } = await readJson<{ jobs: TrainingJob[] }>(await fetch(base, { cache: "no-store" }));
+      const { jobs: loaded } = await readJson<{ jobs: TrainingJob[] }>(await studioFetch(base, { cache: "no-store" }));
       if (!mounted.current) return;
-      setJob(jobs.find(item => !["deleting"].includes(item.status)) ?? null);
+      const visible = loaded.filter(item => item.status !== "deleting");
+      setJobs(visible);
+      setSelectedId(current => visible.some(item => item.id === current) ? current : visible[0]?.id ?? "");
       setError("");
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : "Training status could not be loaded.");
@@ -125,7 +136,7 @@ export function CharacterTrainingPanel({ workspaceId, character }: Props) {
     resuming.current = true;
     try {
       for (let attempt = 0; attempt < 200 && mounted.current; attempt += 1) {
-        const { job: next } = await readJson<{ job: TrainingJob }>(await fetch(`${base}/${encodeURIComponent(jobId)}/prepare`, {
+        const { job: next } = await readJson<{ job: TrainingJob }>(await studioFetch(`${base}/${encodeURIComponent(jobId)}/prepare`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ resume: true }),
@@ -157,13 +168,14 @@ export function CharacterTrainingPanel({ workspaceId, character }: Props) {
   async function createDraft() {
     setBusy("create"); setError(""); setNotice("");
     try {
-      const { job: created } = await readJson<{ job: TrainingJob }>(await fetch(base, {
+      const { job: created } = await readJson<{ job: TrainingJob }>(await studioFetch(base, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ requestId: crypto.randomUUID() }),
+        body: JSON.stringify({ requestId: crypto.randomUUID(), name: newName.trim() }),
       }));
       setJob(created);
-      setNotice("Private training workspace created. Add photos of this character.");
+      setNewName("");
+      setNotice("Private training dataset created. Add photos of this character.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The training workspace could not be created.");
     } finally { setBusy(""); }
@@ -183,7 +195,7 @@ export function CharacterTrainingPanel({ workspaceId, character }: Props) {
         const form = new FormData();
         form.set("image", file);
         form.set("visionConsent", "true");
-        await readJson(await fetch(`${base}/${encodeURIComponent(job.id)}/images`, { method: "POST", body: form }));
+        await readJson(await studioFetch(`${base}/${encodeURIComponent(job.id)}/images`, { method: "POST", body: form }));
         done += 1;
       }
       setNotice(`${done} photo${done === 1 ? "" : "s"} uploaded and described automatically.`);
@@ -204,7 +216,7 @@ export function CharacterTrainingPanel({ workspaceId, character }: Props) {
     ))) return;
     setBusy("prepare"); setError(""); setNotice("");
     try {
-      const { job: next } = await readJson<{ job: TrainingJob }>(await fetch(`${base}/${encodeURIComponent(job.id)}/prepare`, {
+      const { job: next } = await readJson<{ job: TrainingJob }>(await studioFetch(`${base}/${encodeURIComponent(job.id)}/prepare`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ visionConsent: true, generateViews, generationConsent: generateViews, maxViews: generateViews ? maxViews : 0 }),
@@ -222,7 +234,7 @@ export function CharacterTrainingPanel({ workspaceId, character }: Props) {
     if (!job) return;
     setBusy("review"); setError("");
     try {
-      const { job: next } = await readJson<{ job: TrainingJob }>(await fetch(`${base}/${encodeURIComponent(job.id)}`, {
+      const { job: next } = await readJson<{ job: TrainingJob }>(await studioFetch(`${base}/${encodeURIComponent(job.id)}`, {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -237,7 +249,7 @@ export function CharacterTrainingPanel({ workspaceId, character }: Props) {
     if (!job) return;
     setBusy(`caption:${image.id}`); setError("");
     try {
-      await readJson(await fetch(`${base}/${encodeURIComponent(job.id)}/images/${encodeURIComponent(image.id)}/caption`, {
+      await readJson(await studioFetch(`${base}/${encodeURIComponent(job.id)}/images/${encodeURIComponent(image.id)}/caption`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ visionConsent: true }),
@@ -257,7 +269,7 @@ export function CharacterTrainingPanel({ workspaceId, character }: Props) {
     ))) return;
     setBusy("start"); setError("");
     try {
-      const { job: next } = await readJson<{ job: TrainingJob }>(await fetch(`${base}/${encodeURIComponent(job.id)}/start`, {
+      const { job: next } = await readJson<{ job: TrainingJob }>(await studioFetch(`${base}/${encodeURIComponent(job.id)}/start`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ confirmed: true, estimateFingerprint: estimate.fingerprint }),
@@ -275,7 +287,7 @@ export function CharacterTrainingPanel({ workspaceId, character }: Props) {
     if (!(await confirmAction("This permanently deletes this private training dataset, captions, crops, generated views, progress and any private adapter output. It cannot be undone.", { title: "Delete training data", confirmLabel: "Delete", tone: "danger" }))) return;
     setBusy("delete"); setError("");
     try {
-      await readJson(await fetch(`${base}/${encodeURIComponent(job.id)}`, { method: "DELETE" }));
+      await readJson(await studioFetch(`${base}/${encodeURIComponent(job.id)}`, { method: "DELETE" }));
       setJob(null); setNotice("Training data deleted.");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "The training data could not be deleted.");
@@ -292,22 +304,30 @@ export function CharacterTrainingPanel({ workspaceId, character }: Props) {
   if (loading) return <p className="film-help mt-3" role="status"><Loader2 className="inline h-3.5 w-3.5 animate-spin" aria-hidden /> Loading training status…</p>;
 
   return (
-    <section className="mt-3 grid gap-4" aria-label={`Train ${character.name}`}>
+    <section className="cs-training grid gap-4" aria-labelledby="cs-training-title">
       <div>
-        <h4 className="text-sm font-semibold">Train {character.name}</h4>
-        <p className="film-help">Upload photos. Omni describes each one, prepares zoomed face and body crops, and can generate missing angles, then trains a private character model. Your photos stay private to this workspace.</p>
+        <h2 id="cs-training-title">Train a new character</h2>
+        <p className="film-help">Upload photos. Omni describes each one, prepares zoomed face and body crops, and can generate missing angles, then trains a private character model. Your photos stay private to your account.</p>
       </div>
       {error ? <p role="alert" className="film-help text-red-700">{error}</p> : null}
       {notice ? <p role="status" aria-live="polite" className="film-help">{notice}</p> : null}
 
-      {!job ? (
-        <div>
-          <button type="button" className="guest-pill" disabled={locked} onClick={() => void createDraft()}>
-            {busy === "create" ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Upload className="h-3.5 w-3.5" aria-hidden />} Start a training dataset
-          </button>
+      <form className="flex flex-wrap items-end gap-3" onSubmit={event => { event.preventDefault(); if (newName.trim().length >= 2) void createDraft(); }}>
+        <label className="text-xs">Character name<input className="decision-input mt-1" value={newName} minLength={2} maxLength={60} placeholder="e.g. Ali" onChange={event => setNewName(event.target.value)} disabled={locked} /></label>
+        <button type="submit" className="guest-pill" disabled={locked || newName.trim().length < 2}>
+          {busy === "create" ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Upload className="h-3.5 w-3.5" aria-hidden />} Start a training dataset
+        </button>
+      </form>
+      {jobs.length > 0 ? (
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Your training datasets">
+          {jobs.map(item => <button key={item.id} type="button" className={`guest-pill ${item.id === selectedId ? "active" : ""}`} aria-pressed={item.id === selectedId} onClick={() => setSelectedId(item.id)}>{item.characterName} · {item.status === "draft" ? "dataset" : item.status}</button>)}
         </div>
+      ) : null}
+      {!job ? (
+        <p className="film-help">{jobs.length ? "Choose a dataset above." : "No training datasets yet. Enter a name to begin."}</p>
       ) : (
         <>
+          <h3 className="text-base">{job.characterName}</h3>
           <ol className="flex flex-wrap gap-2 text-xs" aria-label="Training stages">
             {STAGES.map((stage, index) => (
               <li key={stage.id} aria-current={index === stageIndex(job) ? "step" : undefined} className={`rounded-full border border-[var(--line)] px-3 py-1 ${index === stageIndex(job) ? "bg-[var(--accent)] text-black" : index < stageIndex(job) ? "opacity-70" : "opacity-50"}`}>{index + 1}. {stage.label}</li>
@@ -338,7 +358,7 @@ export function CharacterTrainingPanel({ workspaceId, character }: Props) {
                   <Upload className="h-3.5 w-3.5" aria-hidden /> Choose photos ({uploadedCount} of {MAX_IMAGES})
                   <input type="file" accept="image/jpeg,image/png,image/webp" multiple className="sr-only" disabled={!visionConsent || locked} onChange={event => { void upload(event.target.files); event.target.value = ""; }} />
                 </label>
-                <p className="text-xs text-[var(--muted)]">JPG, PNG or WebP, up to 4 MB each. Varied angles, lighting and outfits give better results.</p>
+                <p className="text-xs text-[var(--muted)]">JPG, PNG or WebP, up to 20 MB each. Photos are resized to at most 2048 px on the long side and saved as high-quality JPEG. Varied angles, lighting and outfits give better results.</p>
               </fieldset>
 
               <fieldset className="grid gap-2 rounded-xl border border-[var(--line)] p-3 text-sm" disabled={locked || uploadedCount === 0}>

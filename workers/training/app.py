@@ -701,6 +701,13 @@ def character_training_api():
     from fastapi import FastAPI, Request
     from fastapi.responses import JSONResponse
 
+    def with_request(handler):
+        # `from __future__ import annotations` turns annotations into strings that
+        # FastAPI resolves from module globals, where this locally imported Request
+        # does not exist, so it would be treated as a required query parameter.
+        handler.__annotations__ = {"request": Request}
+        return handler
+
     api = FastAPI()
 
     def authorize(request: Request) -> bool:
@@ -710,7 +717,12 @@ def character_training_api():
             return False
         return hmac.compare_digest(supplied[7:], expected)
 
+    @api.get("/v1/health")
+    async def health():
+        return {"ok": True, "api": "character-training-v1"}
+
     @api.post("/v1/jobs/start")
+    @with_request
     async def start_job(request: Request):
         if not authorize(request):
             return JSONResponse({"error": "Unauthorized"}, status_code=401)
@@ -732,6 +744,7 @@ def character_training_api():
             return JSONResponse({"error": "The private training job could not be submitted."}, status_code=503)
 
     @api.post("/v1/jobs/status")
+    @with_request
     async def read_job_status(request: Request):
         if not authorize(request):
             return JSONResponse({"error": "Unauthorized"}, status_code=401)
@@ -769,6 +782,7 @@ def character_training_api():
             return JSONResponse({"error": "The private training status could not be read."}, status_code=503)
 
     @api.post("/v1/jobs/delete")
+    @with_request
     async def delete_job(request: Request):
         if not authorize(request):
             return JSONResponse({"error": "Unauthorized"}, status_code=401)
@@ -789,6 +803,7 @@ def character_training_api():
             return JSONResponse({"error": "The private training output could not be deleted."}, status_code=503)
 
     @api.post("/v1/images/preprocess")
+    @with_request
     async def preprocess_image(request: Request):
         if not authorize(request):
             return JSONResponse({"error": "Unauthorized"}, status_code=401)

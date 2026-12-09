@@ -1,8 +1,7 @@
 CREATE TABLE "FilmCharacterTrainingJob" (
   "id" TEXT NOT NULL,
   "userId" TEXT NOT NULL,
-  "workspaceId" TEXT NOT NULL,
-  "characterId" TEXT NOT NULL,
+  "characterName" TEXT NOT NULL,
   "requestId" TEXT NOT NULL,
   "runId" TEXT NOT NULL,
   "triggerToken" TEXT NOT NULL,
@@ -18,10 +17,7 @@ CREATE TABLE "FilmCharacterTrainingJob" (
   "result" JSONB,
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  CONSTRAINT "FilmCharacterTrainingJob_pkey" PRIMARY KEY ("id"),
-  CONSTRAINT "FilmCharacterTrainingJob_workspaceId_fkey"
-    FOREIGN KEY ("workspaceId") REFERENCES "FilmWorkspace"("id")
-    ON DELETE RESTRICT ON UPDATE CASCADE
+  CONSTRAINT "FilmCharacterTrainingJob_pkey" PRIMARY KEY ("id")
 );
 
 CREATE TABLE "FilmCharacterTrainingImage" (
@@ -56,8 +52,8 @@ CREATE TABLE "FilmCharacterTrainingImage" (
 
 CREATE UNIQUE INDEX "FilmCharacterTrainingJob_runId_key" ON "FilmCharacterTrainingJob"("runId");
 CREATE UNIQUE INDEX "FilmCharacterTrainingJob_triggerToken_key" ON "FilmCharacterTrainingJob"("triggerToken");
-CREATE UNIQUE INDEX "FilmCharacterTrainingJob_workspaceId_requestId_key" ON "FilmCharacterTrainingJob"("workspaceId", "requestId");
-CREATE INDEX "FilmCharacterTrainingJob_userId_workspaceId_characterId_createdAt_idx" ON "FilmCharacterTrainingJob"("userId", "workspaceId", "characterId", "createdAt");
+CREATE UNIQUE INDEX "FilmCharacterTrainingJob_userId_requestId_key" ON "FilmCharacterTrainingJob"("userId", "requestId");
+CREATE INDEX "FilmCharacterTrainingJob_userId_createdAt_idx" ON "FilmCharacterTrainingJob"("userId", "createdAt");
 CREATE INDEX "FilmCharacterTrainingJob_userId_status_updatedAt_idx" ON "FilmCharacterTrainingJob"("userId", "status", "updatedAt");
 CREATE UNIQUE INDEX "FilmCharacterTrainingImage_requestId_key" ON "FilmCharacterTrainingImage"("requestId");
 CREATE UNIQUE INDEX "FilmCharacterTrainingImage_objectPath_key" ON "FilmCharacterTrainingImage"("objectPath");

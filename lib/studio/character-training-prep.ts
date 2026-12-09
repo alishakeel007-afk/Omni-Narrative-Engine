@@ -18,7 +18,7 @@ const LEASE_MS = 5 * 60 * 1000;
 /** A new step starts only while this budget remains, so one request stays inside the route's maximum duration. */
 export const PREP_STEP_START_BUDGET_MS = 90 * 1000;
 
-type Key = { userId: string; workspaceId: string; characterId: string; jobId: string };
+type Key = { userId: string; jobId: string };
 
 function plan(job: OwnedCharacterTrainingJob) {
   const uploaded = job.images.filter(image => image.kind === "uploaded" && image.captionStatus === "ready");

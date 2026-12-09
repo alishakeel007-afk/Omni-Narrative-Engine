@@ -9,7 +9,11 @@ export const CHARACTER_TRAINING_ADAPTER = "ltx-2.5-lora-v1";
 export const CHARACTER_TRAINING_BUCKET = getEnvValue(["CHARACTER_TRAINING_BUCKET"]) || "character-training-private";
 export const CHARACTER_TRAINING_MAX_IMAGES = 100;
 export const CHARACTER_TRAINING_MIN_IMAGES = 6;
+/** Largest original a user may upload; every upload is normalized before it is stored. */
+export const CHARACTER_TRAINING_MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
+/** Stored/worker image limit (the worker and bucket accept at most 4 MiB per image). */
 export const CHARACTER_TRAINING_MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+export const CHARACTER_TRAINING_STORED_MAX_SIDE = 2048;
 export const CHARACTER_TRAINING_MAX_SECONDS = 6 * 60 * 60;
 
 export async function parseTrainingRequestJson(request: Request) {
@@ -92,8 +96,6 @@ export async function callCharacterTrainingWorker<T>(path: string, payload: unkn
 
 export async function findOwnedCharacterTrainingJob(params: {
   userId: string;
-  workspaceId: string;
-  characterId: string;
   jobId: string;
 }) {
   await assertAccountActive(params.userId);
@@ -101,8 +103,6 @@ export async function findOwnedCharacterTrainingJob(params: {
     where: {
       id: params.jobId,
       userId: params.userId,
-      workspaceId: params.workspaceId,
-      characterId: params.characterId,
     },
     include: { images: { orderBy: { ordinal: "asc" } } },
   });
@@ -139,7 +139,6 @@ export async function expectedTrainingDuration(totalSteps = 1000): Promise<{ sec
 
 export async function claimCharacterTrainingJob(params: {
   userId: string;
-  workspaceId: string;
   jobId: string;
   estimate: ReturnType<typeof characterTrainingEstimate>;
 }) {
@@ -151,7 +150,7 @@ export async function claimCharacterTrainingJob(params: {
     });
     if (active) throw new StudioError("One private character training run is already active for this account.", 429);
     const changed = await tx.filmCharacterTrainingJob.updateMany({
-      where: { id: params.jobId, userId: params.userId, workspaceId: params.workspaceId, status: "draft" },
+      where: { id: params.jobId, userId: params.userId, status: "draft" },
       data: {
         status: "queued",
         phase: "queued",
@@ -173,7 +172,7 @@ export function trainingJobResponse(
 ) {
   return {
     id: job.id,
-    characterId: job.characterId,
+    characterName: job.characterName,
     status: job.status,
     phase: job.phase,
     progress: job.progress,
@@ -208,7 +207,7 @@ export function trainingJobResponse(
       reviewStatus: image.reviewStatus,
       width: image.width,
       height: image.height,
-      previewUrl: `/api/studio/${encodeURIComponent(job.workspaceId)}/characters/${encodeURIComponent(job.characterId)}/training/${encodeURIComponent(job.id)}/images/${encodeURIComponent(image.id)}`,
+      previewUrl: `/api/studio/character-training/${encodeURIComponent(job.id)}/images/${encodeURIComponent(image.id)}`,
       createdAt: image.createdAt,
     })),
   };
@@ -218,4 +217,15 @@ export function trainingJobResponse(
 export async function trainingJobResponseWithEstimate(job: OwnedCharacterTrainingJob) {
   const expected = job.status === "draft" ? await expectedTrainingDuration(job.totalSteps ?? 1000).catch(() => null) : null;
   return trainingJobResponse(job, expected);
+}
+
+/** Logs an unexpected (non-StudioError) training failure without user data so a generic 503 stays diagnosable. */
+export function logTrainingFailure(operation: string, error: unknown) {
+  if (error instanceof StudioError) return;
+  const detail = error && typeof error === "object" ? error as { name?: unknown; code?: unknown } : {};
+  console.error("[character-training]", JSON.stringify({
+    operation,
+    name: typeof detail.name === "string" ? detail.name : "Error",
+    ...(typeof detail.code === "string" ? { code: detail.code } : {}),
+  }));
 }

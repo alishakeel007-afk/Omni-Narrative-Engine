@@ -14,14 +14,15 @@ import {
   findOwnedCharacterTrainingJob,
   parseTrainingRequestJson,
   trainingJobResponse,
+  logTrainingFailure,
 } from "@/lib/studio/character-training";
 import { assertPrivateStorageBucket, createPrivateSignedUrl, privateStorageOrigin } from "@/lib/supabase-storage";
-import { loadStudio, StudioError } from "@/lib/studio/store";
+import { StudioError } from "@/lib/studio/errors";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
-type Context = { params: Promise<{ id: string; characterId: string; jobId: string }> };
+type Context = { params: Promise<{ jobId: string }> };
 const startSchema = z.object({
   estimateFingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   confirmed: z.literal(true),
@@ -34,10 +35,8 @@ export async function POST(request: Request, context: Context) {
     const parsed = startSchema.safeParse(await parseTrainingRequestJson(request));
     if (!parsed.success) throw new StudioError("Explicit confirmation of the displayed training cost estimate is required.", 400);
     assertCharacterTrainingWorkerConfigured();
-    const { id: workspaceId, characterId, jobId } = await context.params;
-    const loaded = await loadStudio(user.id, workspaceId);
-    if (!loaded.state.characters.some(character => character.id === characterId)) throw new StudioError("Character not found.", 404);
-    const job = await findOwnedCharacterTrainingJob({ userId: user.id, workspaceId, characterId, jobId });
+    const { jobId } = await context.params;
+    const job = await findOwnedCharacterTrainingJob({ userId: user.id, jobId });
     if (job.status !== "draft") throw new StudioError("This training job has already been submitted or is no longer editable.", 409);
     if (job.prepStatus === "running") throw new StudioError("Wait for dataset preparation to finish before starting training.", 409);
     const estimate = characterTrainingEstimate(job.id);
@@ -58,7 +57,7 @@ export async function POST(request: Request, context: Context) {
       signedUrl: await createPrivateSignedUrl(CHARACTER_TRAINING_BUCKET, image.objectPath, 3600),
       caption: image.caption!.trim(),
     })));
-    await claimCharacterTrainingJob({ userId: user.id, workspaceId, jobId: job.id, estimate });
+    await claimCharacterTrainingJob({ userId: user.id, jobId: job.id, estimate });
 
     try {
       await callCharacterTrainingWorker("/v1/jobs/start", {
@@ -79,9 +78,10 @@ export async function POST(request: Request, context: Context) {
       }
       throw new StudioError("The worker accepted no verifiable training status. The job remains queued for recovery; do not submit another run.", 503);
     }
-    const updated = await findOwnedCharacterTrainingJob({ userId: user.id, workspaceId, characterId, jobId });
+    const updated = await findOwnedCharacterTrainingJob({ userId: user.id, jobId });
     return NextResponse.json({ job: trainingJobResponse(updated) }, { status: 202, headers: { "Cache-Control": "no-store" } });
   } catch (error) {
+    logTrainingFailure("[jobId]/start", error);
     return NextResponse.json({ error: error instanceof StudioError ? error.message : "Character training could not be started." }, { status: error instanceof StudioError ? error.status : 503, headers: { "Cache-Control": "no-store" } });
   }
 }

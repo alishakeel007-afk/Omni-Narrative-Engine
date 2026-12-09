@@ -5,14 +5,14 @@ import { reserveAccountUsage } from "@/lib/admin/account-policy";
 import { prisma } from "@/lib/prisma";
 import { requireStudioUser } from "@/lib/studio/auth";
 import { describeCharacterTrainingImage } from "@/lib/studio/ai";
-import { CHARACTER_TRAINING_BUCKET, findOwnedCharacterTrainingJob, parseTrainingRequestJson } from "@/lib/studio/character-training";
+import { CHARACTER_TRAINING_BUCKET, findOwnedCharacterTrainingJob, parseTrainingRequestJson, logTrainingFailure } from "@/lib/studio/character-training";
 import { readPrivateStorageObject } from "@/lib/supabase-storage";
-import { loadStudio, StudioError } from "@/lib/studio/store";
+import { StudioError } from "@/lib/studio/errors";
 
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
-type Context = { params: Promise<{ id: string; characterId: string; jobId: string; imageId: string }> };
+type Context = { params: Promise<{ jobId: string; imageId: string }> };
 const schema = z.object({ visionConsent: z.literal(true) }).strict();
 
 /** Retries the automatic caption of a generated view whose first caption failed. */
@@ -22,10 +22,8 @@ export async function POST(request: Request, context: Context) {
     if (!schema.safeParse(await parseTrainingRequestJson(request)).success) {
       throw new StudioError("Confirm that the generated image may be sent to the configured vision provider for its automatic caption.", 400);
     }
-    const { id: workspaceId, characterId, jobId, imageId } = await context.params;
-    const loaded = await loadStudio(user.id, workspaceId);
-    if (!loaded.state.characters.some(character => character.id === characterId)) throw new StudioError("Character not found.", 404);
-    const job = await findOwnedCharacterTrainingJob({ userId: user.id, workspaceId, characterId, jobId });
+    const { jobId, imageId } = await context.params;
+    const job = await findOwnedCharacterTrainingJob({ userId: user.id, jobId });
     if (job.status !== "draft") throw new StudioError("Image captions cannot be changed after training starts.", 409);
     const image = job.images.find(item => item.id === imageId && item.kind === "synthetic" && item.imageStatus === "complete");
     if (!image) throw new StudioError("Generated training image not found.", 404);
@@ -56,6 +54,7 @@ export async function POST(request: Request, context: Context) {
       throw error;
     }
   } catch (error) {
+    logTrainingFailure("[jobId]/images/[imageId]/caption", error);
     return NextResponse.json({ error: error instanceof StudioError ? error.message : "The automatic caption could not be generated." }, { status: error instanceof StudioError ? error.status : 503, headers: { "Cache-Control": "no-store" } });
   }
 }
