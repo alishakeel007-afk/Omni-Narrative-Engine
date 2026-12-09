@@ -11,7 +11,9 @@ import {
   type SceneGeneration,
 } from "@/lib/film/generate";
 import { clipProblem } from "@/lib/film/shots";
-import { clipCapability, type ClipCapability } from "@/lib/film/duration";
+import { clipCapability, shotProviderDuration, type ClipCapability } from "@/lib/film/duration";
+import { filmDuration } from "@/lib/film/edit";
+import { runtimePlanSummary } from "@/lib/film/runtime-plan";
 import type { FilmStep, SceneJob, StudioState, StudioScene } from "@/types/studio";
 import { LegacySceneRow } from "./legacy-scene-row";
 import { ActionErrorToast } from "@/components/ui/action-error-toast";
@@ -300,6 +302,13 @@ export function GenerateStep({
   const analytics = productionAnalytics(state, jobs, storyboardFresh);
   const plannedDuration = state.scenes.reduce((total, scene) => total + (scene.plannedShots ?? []).reduce((sceneTotal, shot) => sceneTotal + shot.expectedSeconds, 0), 0);
   const shots = state.scenes.flatMap(scene => (scene.plannedShots ?? []).map(shot => ({ scene, shot })));
+  const durationSummary = runtimePlanSummary(state);
+  const durationCapability = capability ?? clipCapability();
+  const providerDurations = shots.map(({ shot }) => shotProviderDuration(shot.expectedSeconds, durationCapability));
+  const estimatedProviderDuration = shots.length && providerDurations.every(Boolean)
+    ? providerDurations.reduce((total, item) => total + (item?.providerSeconds ?? 0), 0)
+    : undefined;
+  const trimReviewCount = providerDurations.filter(item => item?.requiresTrimReview).length;
   const readyBoards = shots.filter(({ scene, shot }) => (state.storyboards ?? []).some(board => board.sceneId === scene.id && board.shotId === shot.id && board.status === "complete" && board.assetId && board.assetUrl && storyboardFresh[board.id])).length;
   const approvedBoards = shots.filter(({ scene, shot }) => (state.storyboards ?? []).some(board => board.id === state.selectedStoryboards?.[JSON.stringify([scene.id, shot.id])] && board.sceneId === scene.id && board.shotId === shot.id && board.status === "complete" && board.assetId && board.assetUrl && board.approvedAt && board.approvedFingerprint && board.approvedFingerprint === board.fingerprint && storyboardFresh[board.id])).length;
   const readyVideos = shots.filter(({ scene, shot }) => (state.shotVideoTakes ?? []).some(take => take.sceneId === scene.id && take.shotId === shot.id && take.status === "complete" && take.assetId && take.assetUrl && shotVideoFresh[take.id])).length;
@@ -355,6 +364,21 @@ export function GenerateStep({
         <div><strong>{plannedDuration ? `${plannedDuration.toFixed(1)}s` : "—"}</strong><span>{unplanned ? "Partial planned duration" : "Estimated planned duration"}</span></div>
         <div><strong>{queueReady || hasJobSnapshot ? attentionCount : "—"}</strong><span>Shot jobs needing attention{!queueReady && hasJobSnapshot ? " (last known)" : ""}</span></div>
       </div>
+      <section aria-label="Film duration breakdown" className="rounded-xl border border-[var(--line)] p-4">
+        <h3 className="font-semibold">Film duration breakdown</h3>
+        <dl className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+          <div><dt className="text-xs text-[var(--muted)]">User-requested target</dt><dd className="font-semibold">{durationSummary.target ? `${durationSummary.target}s` : "Not selected"}</dd></div>
+          <div><dt className="text-xs text-[var(--muted)]">Planned narrative duration</dt><dd className="font-semibold">{plannedDuration.toFixed(1)}s{unplanned ? " (partial)" : ""}</dd></div>
+          <div><dt className="text-xs text-[var(--muted)]">Estimated provider-requested duration</dt><dd className="font-semibold">{estimatedProviderDuration === undefined ? "Unavailable" : `${estimatedProviderDuration.toFixed(1)}s`}</dd></div>
+          <div><dt className="text-xs text-[var(--muted)]">Current selected footage</dt><dd className="font-semibold">{currentSelected.length ? durationKnown ? `${selectedDuration.toFixed(1)}s` : "Duration not available" : "No current selected footage"}</dd></div>
+          <div><dt className="text-xs text-[var(--muted)]">Final edited timeline</dt><dd className="font-semibold">{state.clips?.length ? `${filmDuration(state.clips).toFixed(1)}s` : "No clips assembled"}</dd></div>
+        </dl>
+        <p className="film-help mt-3">Provider duration is estimated from current per-shot limits{trimReviewCount ? `; ${trimReviewCount} shot${trimReviewCount === 1 ? "" : "s"} need trim review` : ""}. Selected footage uses its saved duration; final timeline time reflects edits and trims.</p>
+      </section>
+      {durationSummary.significant && <section role="status" className="rounded-xl border border-amber-500/50 p-4">
+        <p>{durationSummary.notice} Review or expand the plan before starting production if this difference is unintended.</p>
+        <button type="button" className="guest-pill mt-3" disabled={Boolean(busy)} onClick={() => onGoToStep("script")}>Review or expand duration plan</button>
+      </section>}
       {!queueReady && <p className="film-help">Workspace contains {(state.storyboards ?? []).filter(board => board.status === "complete" && board.assetId && board.assetUrl).length} saved storyboard versions. Current approval and job status require a successful refresh.</p>}
       {unplanned > 0 && shots.length > 0 && <p className="production-partial-note">{unplanned} {unplanned === 1 ? "scene has" : "scenes have"} no saved shot plan. The duration is partial, but eligible shots can still be produced.</p>}
       <details className="production-details"><summary>Production details</summary><p>{queueReady ? "Current jobs" : hasJobSnapshot ? "Last known jobs (may be out of date)" : "Job status unavailable"}{(queueReady || hasJobSnapshot) && `: ${analytics.shotJobs} shot jobs, ${analytics.legacyJobs} legacy jobs · ${analytics.active} active · ${analytics.failed} failed · ${analytics.attention} need attention.`}</p><p>{analytics.storyboardVersions} storyboard versions · {analytics.totalTakes} takes · {analytics.corrections} corrections · {analytics.evaluationsComplete} completed evaluations.</p></details>

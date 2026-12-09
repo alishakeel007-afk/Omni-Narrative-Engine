@@ -14,6 +14,8 @@ import {
 } from "./duration";
 import { generationBlockedReason } from "./language";
 import { clipProblem } from "./shots";
+import { MAX_FILM_CLIPS, MAX_FILM_SECONDS } from "./limits";
+export { MAX_FILM_CLIPS, MAX_FILM_SECONDS } from "./limits";
 
 /**
  * Step 3 as a pure function of the project and its job queue.
@@ -24,9 +26,6 @@ import { clipProblem } from "./shots";
  * source file into several and break exactly the thing the beats are for.
  *
  */
-
-export const MAX_FILM_CLIPS = 24;
-export const MAX_FILM_SECONDS = 180;
 
 const ACTIVE_JOB = ["queued", "waiting", "running"];
 

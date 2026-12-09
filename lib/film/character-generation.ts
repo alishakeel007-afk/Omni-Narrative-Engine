@@ -46,6 +46,15 @@ export function registeredCharacter(id: string, registry = trainedCharacters): T
   return item;
 }
 
+/** Shared planning/provider composition contract; off-screen speakers are excluded. */
+export function trainedShotCompositionProblem(characters: Pick<StudioCharacter, "id" | "generation">[], visibleIds: string[]): string | null {
+  const visible = characters.filter(character => visibleIds.includes(character.id));
+  const trained = visible.filter(character => character.generation?.source === "trained");
+  if (trained.length > 1) return "Multiple trained characters in one shot are not supported by the verified backend contract. Use separate shots.";
+  if (trained.length && visible.length > 1) return "A trained character with other visible characters requires verified subject-specific conditioning. Use separate shots until supported.";
+  return null;
+}
+
 /** Only visible cast participates. Dialogue speakers are deliberately not inputs. */
 export function resolveVideoGeneration(characters: Pick<StudioCharacter, "id" | "generation">[], visibleIds: string[], registry = trainedCharacters): VideoGenerationRoute {
   if (new Set(visibleIds).size !== visibleIds.length || visibleIds.some(id => !characters.some(character => character.id === id))) throw new GenerationRoutingError("The visible cast is invalid. Review this shot before generation.");
@@ -53,8 +62,8 @@ export function resolveVideoGeneration(characters: Pick<StudioCharacter, "id" | 
   const trained = visible.filter(character => character.generation?.source === "trained");
   const base: VideoGenerationRoute = { version: "ltx-routing-v1", workflow: "distilled", modelFamily: "ltx-2.5", endpointKey: "distilled", characters: [] };
   if (!trained.length) return base;
-  if (trained.length > 1) throw new GenerationRoutingError("Multiple trained characters in one shot are not supported by the verified backend contract. Use separate shots.");
-  if (visible.length > 1) throw new GenerationRoutingError("A trained character with other visible characters requires verified subject-specific conditioning. Use separate shots until supported.");
+  const compositionProblem = trainedShotCompositionProblem(characters, visibleIds);
+  if (compositionProblem) throw new GenerationRoutingError(compositionProblem);
   const character = trained[0];
   const association = character.generation!;
   if (association.source !== "trained") throw new GenerationRoutingError("Invalid trained character association.");

@@ -140,6 +140,30 @@ function CharacterCard({
   const [error, setError] = useState("");
   const file = useRef<HTMLInputElement>(null);
   const portraitRequest = useRef<string | null>(null);
+  const [pendingPortrait, setPendingPortrait] = useState<string | null>(null);
+  const [portraitStatus, setPortraitStatus] = useState("");
+  useEffect(() => {
+    try { setPendingPortrait(sessionStorage.getItem(`portrait-batch:${projectId}:${character.id}`)); }
+    catch { setPortraitStatus("Browser request history is unavailable. Check saved requests and provider history before generation."); }
+  }, [projectId, character.id, active]);
+  const checkPreviousPortrait = async () => {
+    const requestId = sessionStorage.getItem(`portrait-batch:${projectId}:${character.id}`);
+    if (!requestId) { setPendingPortrait(null); return; }
+    setBusy("check-portrait"); setPortraitStatus("");
+    try {
+      const response = await fetch(`/api/studio/${encodeURIComponent(projectId)}`, { cache: "no-store" });
+      if (!response.ok) throw new Error("Could not check the saved portrait request. Your pending request is preserved.");
+      const current = (await response.json()).state as StudioState;
+      onState?.(current);
+      const message = current.messages.find(item => item.requestId === requestId && item.portraitCharacterId === character.id);
+      setPart("references");
+      setPortraitStatus(message && portraitReadyForReview(message)
+        ? "The portrait is saved. Review it in References before approving it."
+        : message ? message.imageError || "The request is saved but publication is unconfirmed. Use Check and recover retained output; do not generate another portrait."
+        : "No matching portrait request is saved in this workspace. Submission is unconfirmed; keep this pending marker and check the server/provider logs before allowing another paid request.");
+    } catch (cause) { setPortraitStatus(cause instanceof Error ? cause.message : "Portrait status could not be checked. The pending request is preserved."); }
+    finally { setBusy(""); }
+  };
   const views = character.references ?? [];
   const dirty = name !== character.name || appearance !== character.appearance || wardrobeDefault !== (character.wardrobeDefault ?? "") || temporaryAppearance !== (character.temporaryAppearance ?? "");
   useEffect(() => {
@@ -163,6 +187,7 @@ function CharacterCard({
     portraitRequest.current ??= crypto.randomUUID();
     const requestId = portraitRequest.current;
     sessionStorage.setItem(`portrait-batch:${projectId}:${character.id}`, requestId);
+    setPendingPortrait(requestId);
     try {
       const ok = await onAction({
         action: "generatePortrait",
@@ -235,6 +260,9 @@ function CharacterCard({
       <div className="mb-5 flex flex-wrap gap-2" role="group" aria-label="Character details">
         {([ ["identity", "Identity"], ["story", "Their story"], ["references", "References"] ] as const).map(([id, label]) => <button type="button" key={id} className={`guest-pill ${part === id ? "active" : ""}`} aria-pressed={part === id} onClick={() => { setError(""); setPart(id); }}>{label}</button>)}
       </div>
+      {pendingPortrait && <button type="button" className="guest-pill mb-3" disabled={Boolean(busy)} onClick={() => void checkPreviousPortrait()}>Check previous portrait request</button>}
+      {pendingPortrait && <p className="film-help mb-3">Pending portrait request: <code>{pendingPortrait}</code></p>}
+      {portraitStatus && <p role="status" className="film-help mb-3">{portraitStatus}</p>}
       <div hidden={part !== "identity"}>
       <div className="flex flex-wrap items-start gap-3">
         <input

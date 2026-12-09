@@ -71,9 +71,20 @@ class StudioError extends Error {
 
   // The cinematic target is independent of the configured legacy clip length.
   asked = [];
-  replies = [good];
+  replies = [{
+    ...good,
+    scenes: [{
+      ...good.scenes[0],
+      shots: Array.from({length: 8}, (_, index) => ({
+        visualAction: `Ayesha examines a new clue from angle ${index + 1}.`,
+        lines: index === 0 ? [1] : [],
+        durationSeconds: 15,
+        durationRationale: "Allows a deliberate clue discovery and reaction.",
+      })),
+    }],
+  }];
   await ai.generateFilmScript({ state: { ...project, clipSeconds: 20, storyPlan:{targetSeconds:120} }, idea: "a caretaker" });
-  assert.match(asked[0], /target film runtime is approximately 120 seconds/);
+  assert.match(asked[0], /The selected film target is 120 seconds/);
   assert.match(asked[0], /legacy generation setting is about 20\.0 seconds/);
 
   asked = [];

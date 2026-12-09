@@ -13,6 +13,8 @@ import { createHash } from "node:crypto";
 import { MAX_BEATS } from "./shots";
 import { generationBlockedReason, unsupportedProductionTextProblem } from "./language";
 import type { FilmAssist, StudioState } from "@/types/studio";
+import { trainedShotCompositionProblem } from "./character-generation";
+import { generatedDurationProblem, runtimePlanSummary } from "./runtime-plan";
 
 /** Speakers that would reintroduce narration through the back door. */
 const NARRATOR = /^(narrator|voice ?over|voice|narration|announcer)$/i;
@@ -207,7 +209,7 @@ function projectContext(state: StudioState) {
       title: scene.title,
       visualAction: scene.visualAction ?? scene.description,
       beats: scene.beats,
-      requestedSeconds: scene.requestedSeconds ?? state.clipSeconds ?? 5,
+      providerRequestSeconds: scene.requestedSeconds ?? state.clipSeconds ?? 5,
       direction: scene.direction,
       characters: scene.characterIds,
       dialogues: scene.dialogues.map(({ character, text }) => ({ character, text })),
@@ -216,7 +218,7 @@ function projectContext(state: StudioState) {
 }
 
 /** Parses, and on failure re-asks once with the specific problems named. */
-async function askTyped<T extends z.ZodType>(schema: T, prompt: string): Promise<z.infer<T>> {
+async function askTyped<T extends z.ZodType>(schema: T, prompt: string, failureMessage?: string): Promise<z.infer<T>> {
   const first = schema.safeParse(await askModel(prompt));
   if (first.success) return first.data;
   const corrected = schema.safeParse(
@@ -229,7 +231,7 @@ async function askTyped<T extends z.ZodType>(schema: T, prompt: string): Promise
   if (corrected.success) return corrected.data;
   // Model output problems are upstream failures, never the user's fault.
   throw new StudioError(
-    "The assistant could not produce a usable response. Your project is unchanged; please try again.",
+    failureMessage ?? "The assistant could not produce a usable response. Your project is unchanged; please try again.",
     502,
   );
 }
@@ -302,6 +304,7 @@ export async function generateFilmScript(input: {
         : `Use ONLY the characters listed above. Do not add anyone else.`,
   ].filter(Boolean).join("\n");
   const names = new Set(cast.map((character) => character.name.trim().toLowerCase()));
+  const trainedNames = new Set(input.state.characters.filter(character => character.generation?.source === "trained").map(character => character.name.trim().toLowerCase()));
   // A wrong count is sent back through the self-correcting retry like any
   // other contract breach, rather than quietly accepted.
   // Only unambiguous speaker-labelled lines are parsed; all returned speech
@@ -312,6 +315,16 @@ export async function generateFilmScript(input: {
     return match && !NARRATOR.test(match[1].trim()) && !/^(?:scene|int|ext|title|act|cut|fade|setting|time|location)$/i.test(match[1].trim()) ? [{ character: match[1].trim().toLocaleLowerCase(), text: match[2].replace(/\s+/g, " ").trim().replace(/^["\u201c]|["\u201d]$/g, "").toLocaleLowerCase() }] : [];
   });
   const schema = filmScriptSchema
+    .superRefine((script, context) => {
+      const problem = generatedDurationProblem(script.scenes, input.state.storyPlan?.targetSeconds);
+      if (problem) context.addIssue({ code: "custom", message: problem });
+    })
+    .refine(script => script.scenes.every(scene => {
+      const involvesTrained = [...scene.characters, ...scene.dialogues.map(line => line.character)].some(name => trainedNames.has(name.trim().toLowerCase()));
+      if (involvesTrained && (!scene.shots?.length || scene.shots.some(shot => shot.visibleCharacters === undefined))) return false;
+      return (scene.shots ?? []).every(shot => !trainedShotCompositionProblem(input.state.characters,
+        input.state.characters.filter(character => shot.visibleCharacters?.some(name => name.trim().toLowerCase() === character.name.trim().toLowerCase())).map(character => character.id)));
+    }), "Scenes involving trained characters need explicit shots and visibleCharacters. A trained character must be the only visible character in its shot. Preserve conversations and all dialogue using separate singles, reaction shots and off-screen speakers; use [] for object-only shots.")
     .refine(script => !input.sourceScript || script.scenes.flatMap(scene => scene.dialogues).every(line => normalizedSource.includes(line.text.replace(/\s+/g, " ").trim().toLocaleLowerCase())), "Every spoken line must come verbatim from the supplied script.")
     .refine(script => !authoredLines.length || JSON.stringify(script.scenes.flatMap(scene => scene.dialogues).map(line => ({ character: line.character.trim().toLocaleLowerCase(), text: line.text.replace(/\s+/g, " ").trim().replace(/^["\u201c]|["\u201d]$/g, "").toLocaleLowerCase() }))) === JSON.stringify(authoredLines), "Preserve every speaker-labelled line exactly, with its speaker and order.")
     .refine((script) => !sceneCount || script.scenes.length === sceneCount, `Produce exactly ${sceneCount} scenes.`)
@@ -322,7 +335,8 @@ export async function generateFilmScript(input: {
   const prompt = `You are a story director building a short story with a writer. Respond in JSON ONLY matching: {"title":"...","premise":"...","world":"visual style and setting","characters":[{"name":"...","narrativeRole":"...","personality":"...","motivation":"...","background":"...","relationships":"...","appearance":"permanent face, hair, age and build only","wardrobeDefault":"clothing and removable accessories"}],"scenes":[{"title":"...","visualAction":"...","characters":["names"],"dialogues":[{"character":"name","text":"line"}],"shots":[{"visualAction":"...","lines":[1],"startingFrame":"initial pose, placement, environment and props","camera":"camera angle and framing","framing":"...","movement":"...","composition":"...","continuity":"...","purpose":"...","visibleCharacters":["name"],"durationSeconds":3,"durationRationale":"..."}]}]}.
 
 ${scriptRules(seconds)}
-${input.state.storyPlan?.targetSeconds ? `The customer's target film runtime is approximately ${input.state.storyPlan.targetSeconds} seconds. Allocate a content-aware duration budget across the scenes and shots, then sum all durationSeconds before returning. Aim within 10% of the target where the story permits. Review a larger gap and adjust meaningful action, dialogue pauses and pacing only when justified. Do not uniformly scale shots, add filler, omit story content, truncate dialogue or force five-second intervals. When the target is infeasible, preserve coherent pacing and explain the constraint in durationRationale. Estimates remain advisory, not measured playback.` : ""}
+${trainedNames.size ? "TRAINED CHARACTER CAPABILITY: Every scene involving a trained character needs explicit shots and visibleCharacters. A shot showing a trained character must show only that character, with no other visible people. Preserve all characters, events and dialogue through individual singles, reaction shots and off-screen dialogue; an off-screen speaker is not in visibleCharacters. Use [] for object-only shots. Never substitute an untrained model or omit story content to satisfy this constraint." : ""}
+${input.state.storyPlan?.targetSeconds ? `The selected film target is ${input.state.storyPlan.targetSeconds} seconds; this is separate from scene count and individual clip duration. Plan the narrative budget FIRST: allocate time to setup, discoveries, conflict, consequential choices and payoff, then develop the necessary cinematic coverage within each scene. Supply explicit durationSeconds for every shot and sum the whole film before returning; the contract requires a total within 10% of the selected target, without exceeding 180 seconds or the existing 24-shot film limit. Use varied, purpose-driven durations. Develop physical actions, reciprocal dialogue, reactions, inserts and environmental suspense where justified; do not simply hold portraits longer or add filler. A scene may need several shots, with no fixed count per scene. Preserve every important story event and authored line. Conflicting durations in the idea do not silently override the selected target: the writer can revise it explicitly. Estimates are not provider requests or measured footage.` : ""}
 
 Optionally include storyContext as an object of string arrays: relationships, motivations, progression, locations, props, wardrobe, continuity. For each scene include a direction object with concise location, timeOfDay, props, background, camera framing and movement, lighting, performance delivery, music, soundEffects and ambience where supported. Preserve existing creative choices. Record only context supported by the story; do not change authored dialogue.
 
@@ -337,7 +351,7 @@ ${INJECTION_GUARD}
 Current project: ${projectContext(input.state)}
 ${input.sourceScript ? `The writer supplied this existing script. The script is authoritative: preserve its characters, events, dialogue verbatim and order. Creative preferences only guide visual adaptation and must never alter the narrative or dialogue. Do not add saved characters absent from the source to its plot. Restructure it into scenes rather than replacing it:\n${input.sourceScript}` : `The writer's idea:\n${input.idea}`}`;
 
-  return askTyped(schema, prompt);
+  return askTyped(schema, prompt, input.state.storyPlan?.targetSeconds ? `The assistant could not produce a usable cinematic plan near the ${input.state.storyPlan.targetSeconds}s target. Your project is unchanged. Review the target or develop more narrative coverage before production; no footage was generated.` : undefined);
 }
 
 export type AssistField =
@@ -654,14 +668,24 @@ export function applyFilmScript(state: StudioState, script: FilmScript): string[
           character: line.character,
           text: line.text,
         }));
-        const characterIds = [...new Set([...scene.characters, ...scene.dialogues.map(line => line.character)])]
+        const sceneNames = [...new Set([...scene.characters, ...scene.dialogues.map(line => line.character)])];
+        const explicitlyOffscreenSpeaker = (name: string) => {
+          if (scene.characters.some(value => key(value) === key(name)) || rebuiltDuplicates.has(key(name)) || rebuiltByName.has(key(name))) return false;
+          const positions = scene.dialogues.flatMap((line, lineIndex) => key(line.character) === key(name) ? [lineIndex + 1] : []);
+          return positions.length > 0 && positions.every(position => {
+            const assigned = (scene.shots ?? []).filter(shot => shot.lines.includes(position));
+            return assigned.length === 1 && assigned[0].visibleCharacters !== undefined &&
+              !assigned[0].visibleCharacters.some(visible => key(visible) === key(name));
+          });
+        };
+        const characterIds = sceneNames
           .map((name) => {
             if (rebuiltDuplicates.has(key(name))) {
               unresolved.add(name.trim());
               return undefined;
             }
             const id = rebuiltByName.get(key(name));
-            if (!id) unresolved.add(name.trim());
+            if (!id && !explicitlyOffscreenSpeaker(name)) unresolved.add(name.trim());
             return id;
           })
           .filter((id): id is string => Boolean(id));
@@ -710,6 +734,8 @@ export function applyFilmScript(state: StudioState, script: FilmScript): string[
       for (const scene of planning.prepared) for (const shot of scene.plannedShots ?? [])
         shot.requirementsRevision = `v1:${createHash("sha256").update(plannedShotRequirements(state, scene, shot)).digest("hex")}`;
       if (planning.skipped.length) notices.push(`${planning.skipped.length} scene(s) need shot planning: ${planning.skipped.map(item => `${state.scenes.find(scene => scene.id === item.sceneId)?.title || "Scene"}: ${item.reason}`).join(" ")}`);
+      const runtime = runtimePlanSummary(state);
+      if (runtime.notice) notices.push(runtime.notice);
       if (unresolved.size)
         notices.push(
           `${[...unresolved].map((name) => `"${name}"`).join(", ")} could not be matched to one character, so ${unresolved.size > 1 ? "those scenes are" : "that scene is"} missing cast. Set the cast in Step 2 before generating.`,

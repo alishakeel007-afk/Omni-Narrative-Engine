@@ -1,5 +1,74 @@
 # Omni-Narrative project handover
 
+## Prior Platform production test preparation (9 December 2026)
+
+The persistent low-memory production build is `.scratch-local/platform-production-ready-build`, BUILD_ID `v_h2H-CL50APF-CXtMcGJ`. It was built with `STUDIO_LOW_MEMORY=1` (one Next build CPU and memory optimizations); the current worker bundle is `.studio-worker/worker.cjs` with runtime marker v2. `npm run test:combined` passed 109/109 offline/mock suites, TypeScript passed, and the isolated production build completed. The build remains on disk; no service was restarted.
+
+A fresh read-only database load confirmed The Platform remains at revision 5 and the prepared 24-shot/146-second proposal's base fingerprint still matches. All nine scene IDs and three trained bindings are preserved. The JSON file-import path previews and applies this prepared proposal without an AI-planning request, while explicit review and revision validation remain required. The proposal is not applied.
+
+Read-only worker checks after the build reported zero queued/waiting/running jobs and zero leased slots (three configured). The global database also contains 11 historical `needs_attention` and one `blocked` job; these are not active/pickable. The Platform workspace itself has no scene jobs. The previously running app and worker were manually stopped after owner confirmation; no replacement was started. Recheck queue state immediately before any owner-controlled restart.
+
+From the repository root in PowerShell, after manually stopping the existing local app/worker when safe, the supervised command starts both against this build:
+
+```powershell
+$env:NEXT_DIST_DIR = ".scratch-local\platform-production-ready-build"
+node .\scripts\run-studio.cjs start --port 3000
+```
+
+For separate supervision, use `node .\scripts\run-studio.cjs start --port 3000 --web-only` in the web terminal with the same `NEXT_DIST_DIR`, and `$env:NODE_ENV = "production"; npm run studio:worker` in the worker terminal. Do not start both the combined launcher and a separate worker. No paid inference, media generation, provider change, database write, deployment, automatic restart, commit or push occurred.
+
+## Missing-shot planning recovery (feature/setup-ui)
+
+The missing-shot action now uses saved, validated generated beats without an LLM call. Explicitly off-screen dialogue speakers are accepted only when a valid beat assigns their line exactly once and specifies the visible cast; trained-character solo composition remains enforced. Reversed saved dialogue/beat order remains blocked for deliberate correction rather than silently rewriting narrative actions. Existing plans are left untouched. If no missing scene can be planned, the API returns an actionable error without saving or advancing the workspace revision; successful partial plans report per-scene results and do not apply complete-film target validation to an incomplete plan. The UI opens Workspace updates after planning, and the in-flight click guard is regression-tested.
+
+Focused mocked API, trained-character, script-fidelity, duration, and browser tests pass, as do TypeScript compilation and `git diff --check`. No production workspace was changed and no paid generation was used.
+
+The separate low-memory production build is `.scratch-local/missing-shot-planning-build`, BUILD_ID `BGvMwRw30bITgeXvg0wmT`. The earlier Platform build remains at `.scratch-local/platform-production-ready-build`, BUILD_ID `v_h2H-CL50APF-CXtMcGJ`. A post-build queue check reported zero pending jobs and zero active slots (three configured); no app or worker was restarted.
+
+From the repository root in PowerShell, after manually confirming it is safe to start:
+
+```powershell
+$env:NEXT_DIST_DIR = ".scratch-local\missing-shot-planning-build"
+npm.cmd run start:local -- --port 3000
+```
+
+This supervised command starts both web and worker. Do not also launch a separate worker.
+
+## Trained endpoints connected; production build ready (9 December 2026)
+
+With owner approval, all three trained endpoint URLs are saved in private ignored
+`.env.local`; unrelated settings, tokens and independent Distilled configuration
+are preserved. The actual catalog reports Ali/Hashir/Nadeem ready. Solo trained
+cast was already in the planning prompt; shared validation now enforces it during
+script output, missing-plan creation, plan saves and narrative shot updates,
+without changing historical media or substituting Distilled. Conversations retain
+off-screen dialogue and solo reaction shots. 107 offline suites, three affected
+browser suites, TypeScript, production build and diff checks pass.
+
+Build `.scratch-local/trained-library-ready-build`, BUILD_ID
+`TfjdPX3lQft3V_7sC_rfp`, includes the latest UI, library and portrait recovery/logging
+fixes. Run `node scripts/run-studio.cjs start --port 3000` with `NEXT_DIST_DIR` set
+to that directory to start both web and worker manually. Final queue read: no
+queued/waiting/running jobs or leased slots; 11 historical needs-attention jobs
+and one blocked job remain untouched and excluded from automatic pickup. No
+restart, inference, production writes, deployment, commit or push occurred.
+Full evidence and commands: [TRAINED_LIBRARY_AVAILABILITY.md](TRAINED_LIBRARY_AVAILABILITY.md).
+
+## Trained library connection diagnosis (8 December 2026)
+
+Current `feature/setup-ui` source at `af82893` registers Ali, Hashir and Nadeem.
+Earlier statements below about an empty registry are historical. All three are
+unavailable locally because their `STUDIO_LTX_TRAINED_<NAME>_URL` settings are
+missing. The documented partner endpoints authenticate with the existing local
+credential and pass the actual adapter's exact artifact/Dev/refinement health
+contract at 481 frames. No remote correction is currently indicated. Private
+configuration remains unchanged; the owner must connect the three URLs.
+Setup now displays the safe unavailable reason, offers reload and explains that
+all three may share a story but trained video shots require a solo visible cast.
+See [TRAINED_LIBRARY_AVAILABILITY.md](TRAINED_LIBRARY_AVAILABILITY.md) for exact
+settings, live evidence, identity bindings, limitations and verification.
+No inference, deployment, data mutation, restart, commit or push was performed.
+
 ## Read-only independent Distilled verification (8 December 2026)
 
 The existing `.venv/Scripts/python.exe -m modal` authenticates to alishakeel2101; main is active and omni-ltx-distilled v1 is deployed. All five required weights match the pinned manifest sizes and ready-marker revision (66.21 GiB total). Authenticated health and the actual application adapter preflight pass for 121, 217 and 481 frames at 24 FPS. Missing/invalid bearer tokens receive 401. Health reports Distilled, native audio, image-to-video and no active character LoRA. The separate trained-character routing remains intact; its registry has no ready entries. No infrastructure blocker was found, but GPU loading, memory/runtime and generated audiovisual quality require a separately approved live test. No inference, model download, deployment, credential change or restart was performed. CLI authentication and endpoint custom bearer authentication are separate.

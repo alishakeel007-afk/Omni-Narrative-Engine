@@ -15,6 +15,7 @@ import { CharacterPanel } from "./character-panel";
 import { ReferenceImage } from "./reference-image";
 import { PlannedShotsEditor } from "./planned-shots-editor";
 import { StoryQualityReview } from "./story-quality-review";
+import { ProductionPlanReview } from "./production-plan-review";
 import type { DecisionPage } from "./decision-flow";
 import { FieldAssist, AssistedInput } from "./field-assist";
 import { sceneDecisionPages } from "./creative-decisions";
@@ -161,11 +162,12 @@ export function ScriptStep({
     setPlanning(true); setPlanningMessage("");
     try {
       const ok = await onAction({ action: "planMissingShots", sceneId, expectedRevision: state.revision });
-      setPlanningMessage(ok ? "Shot planning finished. Review any scene that still needs attention." : "Shot planning could not be saved. Check the project status and retry.");
+      setPlanningMessage(ok ? "Shot planning finished. Review the per-scene results in Workspace updates." : "Shot planning stopped. Read the error above and correct the listed scene details before retrying.");
     } finally { planningGuard.current = false; setPlanning(false); }
   };
 
   return <div className="script-refined space-y-5">
+    {state.scenes.length > 0 && <ProductionPlanReview projectId={projectId} state={state} onState={onState} />}
     <nav aria-label="Script workspace sections" className="script-section-nav">
       {([
         ["overview", "Story Overview", BookOpen],
