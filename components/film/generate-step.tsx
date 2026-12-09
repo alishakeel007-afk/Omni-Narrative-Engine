@@ -93,6 +93,7 @@ export function GenerateStep({
   const revision = useRef(state.revision);
   revision.current = Math.max(revision.current, state.revision);
   const pendingRequests = useRef(new Map<string, string>());
+  const loadedOnce = useRef(false);
   // Focus lands on the question, never on "Yes": a key press carried over
   // from the previous screen must not start paid renders.
   const offerHeading = useRef<HTMLParagraphElement>(null);
@@ -128,14 +129,19 @@ export function GenerateStep({
         setShotVideoFresh(body.shotVideoFresh ?? {});
         setQueueReady(true);
         setHasJobSnapshot(true);
+        loadedOnce.current = true;
         failures.current = 0;
         setQueueError("");
         if (body.state && body.state.revision >= revision.current) onState(body.state);
       } catch (cause) {
         if (!alive.current || version !== mutation.current) return;
         failures.current += 1;
+        const transient = !(cause instanceof Error) || cause.name === "AbortError" || cause.message === "Failed to fetch";
+        // A dropped or slow poll is retried quietly while the last good status is still on screen.
+        // Only a persistent failure interrupts the user.
+        if (transient && loadedOnce.current && failures.current < 3) return;
         setQueueReady(false);
-        setQueueError(cause instanceof Error && cause.name !== "AbortError" && cause.message !== "Failed to fetch" ? cause.message : "Could not retrieve production status. Check your connection and refresh status.");
+        setQueueError(!transient && cause instanceof Error ? cause.message : "Could not retrieve production status. Check your connection and refresh status.");
       } finally {
         clearTimeout(timeout);
         if (controller.current === requestController) controller.current = null;
