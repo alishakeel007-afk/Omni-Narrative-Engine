@@ -19,7 +19,7 @@ assert.equal(visibleCastWarnings({...base,visualAction:'Victor speaks while Adam
 const scene = {id:'s',title:'Shop',description:'Inside an antique shop',visualAction:'Inside an antique shop',direction:{location:'Inside the antique shop'},characterIds:['Adam','Victor'],dialogues:[],takes:[],beats:[{id:'b',visualAction:'Victor speaks behind the counter while Adam is off-camera',dialogueIds:[]}]};
 const state = {revision:1, characters,scenes:[scene],world:'Antique shop',visualStyle:'cinematic',premise:'A watch',storyboards:[],messages:[]};
 prepareMissingShotPlans(state,[5],undefined,true);
-const shot = scene.plannedShots[0];
+const shot = scene.plannedShots[0]; shot.startingFrame = "Victor stands behind the counter."; shot.camera = "Medium shot";
 assert.deepEqual(shot.characterIds,['Victor']);
 const savedShot = structuredClone(shot); shot.characterIds=['Adam']; shot.wardrobe={Adam:'blue coat'};
 prepareMissingShotPlans(state,[5],undefined,true); assert.deepEqual(shot.characterIds,['Adam'],'manual cast is never reinferred');

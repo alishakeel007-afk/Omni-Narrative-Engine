@@ -756,7 +756,7 @@ class StudioError extends Error {
   assert.equal(response.status, 200);
   const persistedShot = saved.scenes[0].plannedShots[0];
   assert.match(persistedShot.requirementsRevision, /^v1:/);
-  assert.equal(persistedShot.promptRecipe, "film-bible-8");
+  assert.equal(persistedShot.promptRecipe, "film-bible-9");
   response = await post({ action: "planMissingShots", expectedRevision: saved.revision });
   assert.equal(response.status, 200);
   assert.equal(saved.scenes[0].plannedShots[0].id, persistedShot.id);

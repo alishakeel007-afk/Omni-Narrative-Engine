@@ -4,6 +4,7 @@ import { plannedShotRequirements } from "./planned-shots";
 import { storyboardFrame } from "./storyboard-frame";
 import { resolveVisualBible } from "./visual-bible";
 import { spokenDialogue } from "@/types/studio";
+import { resolveShotVisualContext } from "./shot-visual-context";
 
 export const SHOT_PROMPT_RECIPE_VERSION = "shot-prompt-1";
 export type ShotPromptProvider = "cloudflare" | "qwen" | "magic-hour" | "modal-ltx";
@@ -84,6 +85,14 @@ export function buildShotPrompt(input: { state: StudioState; scene: StudioScene;
   const lines = shot.dialogueIds.map(id => spokenDialogue(scene).find(line => line.id === id));
   if (lines.some(line => !line)) throw new Error("Shot refers to missing dialogue.");
   const direction = scene.direction;
+  if (shot.promptRecipe === "film-bible-9") {
+    const context = resolveShotVisualContext(state, scene, shot);
+    const identity=(value:string)=>value.replace(/\s*Choose (?:his|her|their) story role and wardrobe independently\.?/gi,"").trim();
+    const camera=[context.camera,context.framing,context.composition].filter((value,index,all)=>value?.trim() && all.findIndex(other=>other?.trim().toLowerCase()===value.trim().toLowerCase())===index).join("; ");
+    const common = [context.location && `Location: ${context.location}`, context.timeOfDay && `Time: ${context.timeOfDay}`, context.lighting && `Lighting: ${context.lighting}`, context.weather && `Weather: ${context.weather}`, context.transition && `Planned transition: ${context.transition}`, context.props && `Relevant props: ${context.props}`, `Visible cast: ${cast.length ? cast.map(person => `${person.name}: ${identity(person.appearance)}${wardrobe[person.id] ? `; clothing: ${wardrobe[person.id]}` : ""}`).join("; ") : "environment or object only"}`, `Initial state: ${context.opening}`, `Camera: ${camera}`, `Continuity: ${context.continuity}`, state.visualStyle && `Visual style: ${state.visualStyle}`, input.correction?.identityInstruction && `Identity correction: ${input.correction.identityInstruction}`, input.correction?.wardrobeInstruction && `Wardrobe correction: ${input.correction.wardrobeInstruction}`].filter(Boolean);
+    const prompt = [...common, kind === "image" ? "Depict the initial moment with the stated pose, relevant hand-to-prop contact and framing. Identity references guide faces and hair. Compose the setting, posture, expression, lighting and camera from this shot." : `Continue the approved starting frame as a coherent shot. Action: ${context.action}. Camera movement: ${context.movement || "as directed"}. Keep physical movement and prop contact coherent. ${context.dialogue.length ? context.dialogue.map(line=>`${line.character}${context.offscreen.includes(line) ? " (off-screen)" : ""} says exactly: ${JSON.stringify(line.text)}`).join(" ") : "No speech."} Duration: ${shot.expectedSeconds} seconds.`].join("\n");
+    return {prompt, provenance:{status:"planned" as const, environmentContext:context, shotId:shot.id,savedRequirementsRevision:shot.requirementsRevision??null,recipeVersion:"film-bible-9",provider,kind,requirementsSnapshot:plannedShotRequirements(state,scene,shot),identityRevisions:cast.map(character=>({characterId:character.id,key:identityProfile(character).key})),wardrobe,referenceIds:selection.referenceIds,conditioning:kind==="video"?"single-starting-image-if-provided":"provider-reference-images"},selection};
+  }
   const legacyText = [
     state.visualStyle || state.world ? `Visual style: ${state.visualStyle || state.world}` : "",
     ...cast.map(character => `${character.name}: ${character.appearance}${wardrobe[character.id] ? `; wardrobe: ${wardrobe[character.id]}` : ""}`),

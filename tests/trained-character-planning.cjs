@@ -15,7 +15,7 @@ const state = normalizeStudioState({title:'Untitled story',premise:'Three engine
 const blankState = structuredClone(state);
 const script = {title:'Repair',premise:'Three engineers agree on a repair.',world:'An engineering laboratory',
   characters:characters.map(({name,appearance})=>({name,appearance})),
-  scenes:[{title:'Decision',visualAction:'Three engineers discuss the repair in a laboratory.',characters:characters.map(c=>c.name),
+  scenes:[{title:'Decision',direction:{location:'Engineering laboratory'},visualAction:'Three engineers discuss the repair in a laboratory.',characters:characters.map(c=>c.name),
     dialogues:[{character:'Ali',text:'Check the cable.'},{character:'Hashir',text:'The cable is secure.'}],
     shots:characters.map((c,i)=>({visualAction:`${c.name} studies the console alone in frame.`,startingFrame:`${c.name} alone beside the console.`,camera:'Medium shot',visibleCharacters:[c.name],lines:i<2?[i+1]:[],durationSeconds:5}))}]};
 (async()=>{

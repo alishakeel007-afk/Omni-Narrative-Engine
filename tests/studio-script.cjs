@@ -76,7 +76,7 @@ class StudioError extends Error {
     scenes: [{
       ...good.scenes[0],
       shots: Array.from({length: 8}, (_, index) => ({
-        visualAction: `Ayesha examines a new clue from angle ${index + 1}.`,
+        visualAction: `Ayesha examines a new clue from angle ${index + 1}.`, startingFrame: "Ayesha examines a clue in the room.", camera: "Medium shot", visibleCharacters: ["Ayesha"], visualContext:{location:"Caretaker room"},
         lines: index === 0 ? [1] : [],
         durationSeconds: 15,
         durationRationale: "Allows a deliberate clue discovery and reaction.",
@@ -140,7 +140,7 @@ class StudioError extends Error {
   };
   const withShots = (shots) => ({
     ...twoLines,
-    scenes: [{ ...twoLines.scenes[0], shots }],
+    scenes: [{ ...twoLines.scenes[0], shots: shots.map(shot => ({ startingFrame: "A doorway in a room.", camera: "Wide", visibleCharacters: [], visualContext: {location:"Caretaker room"}, ...shot })) }],
   });
 
   asked = [];

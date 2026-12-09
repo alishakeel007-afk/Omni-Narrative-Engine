@@ -7,8 +7,9 @@ import { runtimePlanSummary } from "@/lib/film/runtime-plan";
 import { z } from "zod";
 import { reserveAccountUsage } from "@/lib/admin/account-policy";
 import { randomUUID } from "node:crypto";
+import { prepareVisualRepair, proposeVisualRepair, visualRepairPreview, visualRepairSchema } from "@/lib/film/visual-context-repair";
 export const runtime="nodejs";
-const inputSchema=z.union([z.object({action:z.enum(["preview","apply"]),plan:productionPlanSchema}).strict(),z.object({action:z.literal("prepare"),expectedRevision:z.number().int().nonnegative(),targetSeconds:z.number().finite().min(1).max(180)}).strict()]);
+const inputSchema=z.union([z.object({action:z.enum(["preview","apply"]),plan:productionPlanSchema}).strict(),z.object({action:z.literal("prepare"),expectedRevision:z.number().int().nonnegative(),targetSeconds:z.number().finite().min(1).max(180)}).strict(),z.object({action:z.literal("prepare-visual"),expectedRevision:z.number().int().nonnegative()}).strict(),z.object({action:z.enum(["preview-visual","apply-visual"]),plan:visualRepairSchema}).strict()]);
 export async function POST(request: Request, context:{params:Promise<{id:string}>}) {
   try {
     const user=await requireStudioUser();
@@ -19,6 +20,23 @@ export async function POST(request: Request, context:{params:Promise<{id:string}
     let json:unknown;try{json=JSON.parse(text);}catch{throw new StudioError("Choose a valid production-plan JSON file.");}
     const input=inputSchema.safeParse(json);
     if (!input.success) throw new StudioError("The production plan has invalid or unsupported fields.");
+    if(input.data.action==="prepare-visual") {
+      if(input.data.expectedRevision!==loaded.state.revision) throw new StudioError("The workspace changed. Reload before preparing a proposal.",409);
+      if(loaded.state.pendingStoryRevision||loaded.state.activeStoryRefinement) throw new StudioError("Review the existing story revision first.",409);
+      if(!loaded.state.scenes.some(scene=>scene.plannedShots?.length)) throw new StudioError("Plan shots before preparing visual context.",409);
+      await reserveAccountUsage(user.id,"story",`visual-repair:${id}:${randomUUID()}`);
+      let plan;try{plan=await proposeVisualRepair(id,loaded.state);}catch(error){if(error instanceof StudioError)throw error;throw new StudioError("The assistant returned an invalid visual proposal. No changes were applied.",502);}
+      const latest=await loadStudio(user.id,id);let next;try{next=prepareVisualRepair(latest.state,plan);}catch(error){throw new StudioError(error instanceof Error?error.message:"Proposal could not be checked.",409);}
+      return NextResponse.json({plan,scenes:visualRepairPreview(next)});
+    }
+    if(input.data.action==="preview-visual" || input.data.action==="apply-visual") {
+      if(input.data.plan.workspaceId!==id)throw new StudioError("This proposal belongs to another story.",409);
+      let next;try{next=prepareVisualRepair(loaded.state,input.data.plan);}catch(error){throw new StudioError(error instanceof Error?error.message:"Proposal could not be checked.",409);}
+      if(input.data.action==="preview-visual")return NextResponse.json({scenes:visualRepairPreview(next)});
+      const active=await prisma.filmSceneJob.findFirst({where:{workspaceId:id,status:{in:["queued","waiting","running","needs_attention"]}},select:{id:true}});
+      if(active)throw new StudioError("Review active or uncertain provider jobs before changing shot requirements.",409);
+      return NextResponse.json({state:await saveStudio(loaded,next)});
+    }
     if (input.data.action==="prepare") {
       if(input.data.expectedRevision!==loaded.state.revision)throw new StudioError("The workspace changed. Reload before preparing a proposal.",409);
       if(loaded.state.pendingStoryRevision||loaded.state.activeStoryRefinement)throw new StudioError("Review the existing story revision first.",409);
@@ -41,6 +59,7 @@ export async function POST(request: Request, context:{params:Promise<{id:string}
       const next=prepareProductionPlan(latest.state,plan);
       return NextResponse.json({plan,summary:runtimePlanSummary(next),scenes:next.scenes.map(scene=>({id:scene.id,title:scene.title,dialogues:scene.dialogues,shots:scene.plannedShots}))});
     }
+    if (input.data.plan.version!=="production-plan-v1") throw new StudioError("Unsupported proposal type.",400);
     if (input.data.plan.workspaceId!==id) throw new StudioError("This proposal belongs to another story.",409);
     let next;
     try {next=prepareProductionPlan(loaded.state,input.data.plan);}catch(error){throw new StudioError(error instanceof Error?error.message:"The proposal is invalid.",409);}

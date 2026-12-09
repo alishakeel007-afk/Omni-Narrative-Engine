@@ -4,6 +4,7 @@ import { studioFetch } from "@/lib/auth/studio-fetch";
 import { runtimePlanSummary } from "@/lib/film/runtime-plan";
 import type { ProductionPlan } from "@/lib/film/production-plan";
 import type { StudioState } from "@/types/studio";
+import { VisualRepairReview } from "./visual-repair-review";
 
 type Preview={summary:{planned:number;target?:number};scenes:{id:string;title:string;dialogues:{id?:string;character:string;text:string}[];shots:{id:string;expectedSeconds:number;visualAction:string;startingFrame?:string;camera:string;purpose?:string;characterIds:string[];dialogueIds:string[]}[]}[]};
 export function ProductionPlanReview({projectId,state,onState}:{projectId:string;state:StudioState;onState:(state:StudioState)=>void}) {
@@ -19,6 +20,7 @@ export function ProductionPlanReview({projectId,state,onState}:{projectId:string
   return <section aria-label="Film duration review" className="rounded-xl border border-[var(--line)] p-4 space-y-3">
     <p role={summary.significant?"status":undefined}>{summary.notice || `Film plan: ${summary.planned.toFixed(1)}s${summary.target?` · requested target ${summary.target}s`:" · no target selected"}.`}</p>
     <p className="film-help">Planned narrative time is an estimate. Provider request length, measured footage and the edited timeline are separate. Scene count does not determine film duration.</p>
+    {state.scenes.some(scene=>scene.plannedShots?.length) && <VisualRepairReview projectId={projectId} state={state} onState={onState}/>}
     <button type="button" className="guest-pill" aria-expanded={open} onClick={()=>setOpen(value=>!value)}>Review or expand duration plan</button>
     {open && <div className="space-y-3"><p>Prepare a text-only proposal or load an existing production-plan JSON. Loading and reviewing a file makes no AI requests. Existing dialogue, character identities and media are preserved. New coverage may require more paid generations later, with your approval.</p>
       <label className="block">Proposed target (seconds)<input aria-label="Proposed target seconds" type="number" min={1} max={180} value={target} onChange={event=>setTarget(event.target.valueAsNumber)}/></label>

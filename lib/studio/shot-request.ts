@@ -8,6 +8,13 @@ import sharp from "sharp";
 import { resolveVideoGeneration } from "@/lib/film/character-generation";
 import { storyboardApprovalCurrent } from "./storyboard-approval";
 import { verifyStoryboardAsset } from "./storyboard-asset";
+import { resolveShotVisualContext } from "@/lib/film/shot-visual-context";
+
+function assertVisualContext(state: Parameters<typeof resolveShotVisualContext>[0], scene: Parameters<typeof resolveShotVisualContext>[1], shot: Parameters<typeof resolveShotVisualContext>[2]) {
+  if (shot.promptRecipe !== "film-bible-9") return;
+  const warnings = resolveShotVisualContext(state,scene,shot).warnings;
+  if (warnings.length) throw new Error(`Review shot direction before generation: ${warnings.join(" ")}`);
+}
 
 /** Request preparation only. The caller must load the owner-scoped workspace first. */
 export async function prepareFluxShot(input: { userId: string; workspaceId: string; sceneId: string; shotId: string; correction?: ShotPromptCorrection }) {
@@ -15,6 +22,7 @@ export async function prepareFluxShot(input: { userId: string; workspaceId: stri
   const scene = state.scenes.find(item => item.id === input.sceneId);
   const shot = scene?.plannedShots?.find(item => item.id === input.shotId);
   if (!scene || !shot) throw new Error("Shot not found in this workspace.");
+  assertVisualContext(state,scene,shot);
   const built = buildShotPrompt({ state, scene, shot, provider: "cloudflare", kind: "image", correction: input.correction });
   if (built.selection.limitations.length) throw new Error(built.selection.limitations.join(" "));
   // The active Cloudflare adapter resolves these owner-scoped IDs again at submission;
@@ -35,6 +43,7 @@ export async function prepareLtxShot(input: { userId: string; workspaceId: strin
   const scene = state.scenes.find(item => item.id === input.sceneId);
   const shot = scene?.plannedShots?.find(item => item.id === input.shotId);
   if (!scene || !shot) throw new Error("Shot not found in this workspace.");
+  assertVisualContext(state,scene,shot);
   const take = scene.takes.find(item => item.id === input.startingImageTakeId);
   if (!take || take.kind !== "image" || take.status !== "complete" || !take.stored || !take.url || take.stale) throw new Error("Starting image is unavailable or invalid.");
   // imageBytes enforces the trusted-host allowlist, response type and 18 MB limit.
@@ -59,6 +68,7 @@ export async function prepareApprovedStoryboardVideo(input: { userId: string; wo
   const shot = scene?.plannedShots?.find(item => item.id === input.shotId);
   const board = state.storyboards?.find(item => item.id === input.storyboardId && item.sceneId === input.sceneId && item.shotId === input.shotId);
   if (!scene || !shot || !board) throw new Error("Storyboard or shot not found.");
+  assertVisualContext(state,scene,shot);
   if (state.selectedStoryboards?.[JSON.stringify([scene.id, shot.id])] !== board.id || !board.approvedAt || !board.approvedFingerprint || !storyboardApprovalCurrent({ state, scene, shot, storyboard: board, approval: { storyboardId: board.id, fingerprint: board.approvedFingerprint } })) throw new Error("Select and approve a current storyboard first.");
   const duration = shotProviderDuration(shot.expectedSeconds);
   if (!duration) throw new Error(clipLengthProblem(shot.expectedSeconds) || "This duration is not supported by the provider.");

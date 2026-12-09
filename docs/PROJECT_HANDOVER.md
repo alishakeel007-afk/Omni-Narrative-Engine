@@ -1,5 +1,61 @@
 # Omni-Narrative project handover
 
+## Package A — visual planning and repair, local work in progress
+
+On `feature/visual-continuity`, automatic planning asks for structured shot-local
+visual context; generated shots with explicit plans require a location, opening,
+camera and visible-cast list. AI production-plan expansion also requires a local
+location per shot. Optional `locationId` supports explicit recurrence: a later
+shot may inherit the nearest earlier description with the same ID, while its
+current time and lighting remain independent. Explicit shot overrides take priority.
+Older locations copied from the full visual bible remain unresolved for review.
+
+The production-plan review now has a visual-only repair proposal: a paid text
+request is explicit and optional; imported JSON and preview are offline. Apply
+requires owner review, exact revision/fingerprint and no active/uncertain jobs;
+it retains dialogue, plot, cast, duration and historical media, while upgrading
+shot requirements to v9 and invalidating incompatible storyboard approvals.
+Tests use mocked models and in-memory persistence. The 15-shot manually authored
+audit fixture is `deliverables/mastermind-quality-audit/visual-repair-fixture.md`;
+its matching JSON is historical-snapshot-bound and may require re-preparation.
+The not-executed text verification proposal is `package-a-live-verification.md`
+in the same ignored directory. It uses an adapter that can fall back to another
+provider; one application request is not a hard one-inference cap.
+
+111/111 offline suites passed before the last focused planner validation change;
+the changed planner and repair/browser suites, TypeScript and diff checks passed
+afterwards. No live planning or generation has validated semantic completeness.
+Three fixture shots retain explicit warnings; deterministic fallback may still
+need review, and natural-language location/lighting conflicts cannot be fully
+verified by schema. Do not describe visual generation as quality-verified.
+No paid inference, production writes, restart, provider changes, deployment,
+commit or push. Preserve the two prior private/local file differences.
+
+## Visual continuity continuation — incomplete
+
+Shot/beat JSON now optionally carries visualContext (location, timeOfDay,
+lighting, weather, transition and essentialText), including automatic story
+and production-plan output. v9 resolves explicit shot facts before scene facts;
+the editor displays and edits them. Essential text is saved for manual editor
+overlay, not physically screen-tracked or automatically rendered. The image and
+video prompts do not rely on it for exact lettering. Composition naming an
+off-screen cast member and the observed phone-ear/screen conflict produce review
+warnings; v9 request preparation refuses unresolved warnings. Identity selection
+metadata is cleaned from v9 direction; duplicate camera strings are suppressed.
+The 15-shot read-only preview is in `deliverables/mastermind-quality-audit/v9-all-shots-review.md`.
+
+Still incomplete: historical local facts are not reliably proposed as structured
+repairs; some new model output may omit optional context and need review; visual
+conflict detection is limited rather than comprehensive. The reported extra-hands
+event has not been located or verified. Exact text is not automatically mapped
+to timeline graphics. No generated output quality claim is possible. Do not
+declare v9 production-ready. No paid inference, production mutation, restart,
+deployment, provider configuration change, commit or push was performed.
+
+## Visual continuity work in progress
+
+On `feature/visual-continuity`, an uncommitted initial v9 shot context and separate static/motion compiler have been added. Generated scene fallback no longer copies the complete creative brief into a missing location. Historical v8 prompts remain unchanged; the shot editor offers an explicit upgrade and displays unresolved context. Focused prompt, reference mapping, duration, approval, editor and admin checks and TypeScript passed. This is **not a completed visual continuity package**: automatic specific shot location/time resolution for multi-location scenes, contradiction validation, exact-text preservation/rendering integration, anatomy investigation and real visual quality remain outstanding. The audit offline comparison is `deliverables/mastermind-quality-audit/v9-offline-comparison.md`. No inference, production writes, restart, commit or push. Preserve the two pre-existing private/local file differences.
+
 ## Prior Platform production test preparation (9 December 2026)
 
 The persistent low-memory production build is `.scratch-local/platform-production-ready-build`, BUILD_ID `v_h2H-CL50APF-CXtMcGJ`. It was built with `STUDIO_LOW_MEMORY=1` (one Next build CPU and memory optimizations); the current worker bundle is `.studio-worker/worker.cjs` with runtime marker v2. `npm run test:combined` passed 109/109 offline/mock suites, TypeScript passed, and the isolated production build completed. The build remains on disk; no service was restarted.
@@ -936,3 +992,8 @@ Controlled 600ms source-response test: before 665.7-767.3ms boundary spacing / 4
 Actual media is still visually inadequate: standing portrait repetition, wrong clothing/missing actor in 1.2, wrong hands framing/unrelated arm in 3.1, alley instead of lab in 4.2, garbled final screen and missing lab/desk in 5.2. Saved bible environment repeats Cinematic realism rather than the authored lab. Setup seeding now excludes its legacy style alias from environment; opt-in/new-plan recipe v7 restores authored setting fallback while v5/v6 prompt/approval compatibility remains intact. The live story/approved references were not rewritten, cropped or regenerated; the earlier crop experiment did not prove a reliable solution. No new provider parameter/default model/Modal/LoRA change was made. Future provider visual improvement is unverified, and no numerical identity/transcript/lip-sync score is fabricated.
 
 [Full review](../deliverables/final-deadline-review/REPORT.txt) and [acceptance evidence](FINAL_ACCEPTANCE_REPORT.md#final-deadline-playback-narrative-order-and-visual-review-7-december-2026) include the ten-shot visual matrix, input associations, source/preview/export evidence and owner retest. Current plan is 37s versus 50.805003s edited, with nine required ranges unreviewed: production export stays blocked. Two local CPU-only diagnostic exports of actual preserved media measure 50.808s with audio/nine captions/no detected black gaps, one saved and one locally story-sorted. A separate 11.25s ten-range synthetic MP4 verifies split/trim/order/audio and ten captions. Nothing was published back to the workspace. All focused/affected/browser regressions, studio suites, TypeScript and diff validation pass; build evidence is local/isolated. Refresh the existing app, explicitly choose Restore Story Order and retest playback; review ranges and visual failures before any future paid rework. No paid inference, production data/Storage mutation, remote deployment, restart, commit or push occurred.
+### Package A final fallback safety and proposed live verification (9 December 2026)
+
+V9 shot preparation now requires an explicit or inherited camera direction, alongside the existing effective location and starting-frame checks. Deterministic fallback no longer invents a medium shot; incomplete plans remain editable and generation is blocked with the relevant warning. Optional weather and lighting remain optional, and historical v8 recipes and media are unchanged. Individual and batch requests use the same preparation guard; eligible batch shots can still be submitted while other shots are reported blocked. The checks catch known conflicts, not every possible semantic inconsistency.
+
+The full offline combined suite passed 111/111, focused v9/repair and browser/queue checks passed, and TypeScript and diff checks passed. These are offline/mock results, not live visual-quality evidence. No text, image or video provider request was made. Two proposed owner-authorized tests, their limitations and indicative cost are documented in `deliverables/mastermind-quality-audit/package-a-controlled-tests.md`; creating the fresh test workspace and reserving usage are database writes requiring separate authorization. Gemini 2.5 Flash with Groq Qwen fallback may issue up to two model requests for repair, and up to four for script generation with correction; no hard per-test spend limit is enforced. A fresh isolated production build is needed before live testing and has not been created. Existing processes were only inspected; no restart, deployment, production data mutation, commit or push occurred.

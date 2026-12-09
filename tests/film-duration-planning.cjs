@@ -64,7 +64,7 @@ function fixture(trained, target) {
           'The chain at the exit gate pulls taut and falls still.',
         ][localIndex - 3] + ` Section ${sceneIndex + 1}.`;
       return {
-        visualAction: action, lines, startingFrame: action, camera: localIndex < 3 ? 'Medium close-up' : 'Object insert',
+        visualAction: action, visualContext:{location:'Railway platform'}, lines, startingFrame: action, camera: localIndex < 3 ? 'Medium close-up' : 'Object insert',
         framing: 'Single subject or object-only frame', movement: localIndex < 3 ? 'Measured tracking movement' : 'Slow tilt',
         composition: 'Preserve the empty platform and established eyelines', continuity: `Beat ${number} follows the prior discovery.`,
         purpose: `Advance the investigation at story beat ${number}.`, visibleCharacters,
