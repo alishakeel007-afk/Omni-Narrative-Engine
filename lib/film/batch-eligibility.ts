@@ -2,7 +2,7 @@ import type { StudioScene, StudioState } from "@/types/studio";
 import { selectShotReferences } from "./shot-prompt";
 import { visibleCastWarnings } from "./planned-shots";
 import { clipLengthProblem, type ClipCapability } from "./duration";
-import { shotProviderDuration } from "./duration";
+import { ingredientsProviderDuration } from "./duration";
 import { planVideoConditioning, type VideoProductionMode } from "./video-production-mode";
 import { GenerationRoutingError } from "./character-generation";
 
@@ -38,7 +38,7 @@ export function sceneBatchEligibility(state: StudioState, scene: StudioScene, jo
       else if (conditioning === "storyboard" && board && (!board.assetId || !board.assetUrl)) reason = "Storyboard image is unavailable";
       else if ((state.shotVideoTakes ?? []).some(take => take.sceneId === scene.id && take.shotId === shot.id && take.status === "complete" && take.assetId && take.assetUrl && videoFresh[take.id] && ((conditioning === "storyboard" && take.conditioningMode !== "direct" && take.conditioningMode !== "ingredients") || (conditioning === "direct" && take.conditioningMode === "direct") || (conditioning === "ingredients" && take.conditioningMode === "ingredients")))) reason = "Current video already exists";
       else if (conditioning === "ingredients") {
-        const duration = shotProviderDuration(shot.expectedSeconds, capability);
+        const duration = ingredientsProviderDuration(shot.expectedSeconds, capability);
         if (shot.characterIds.length !== 1) reason = "Ingredients supports exactly one visible ordinary character";
         else {
           const character = state.characters.find(item => item.id === shot.characterIds[0]);

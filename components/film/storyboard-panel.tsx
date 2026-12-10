@@ -12,7 +12,7 @@ import type { ProductionReturn } from "@/lib/film/production-navigation";
 import { ReferenceImage } from "./reference-image";
 import { storyboardStaleReasons } from "@/lib/film/freshness-explanation";
 import { ShotVideoPreview } from "./shot-video-preview";
-import { shotProviderDuration, type ClipCapability } from "@/lib/film/duration";
+import { ingredientsClipNote, shotProviderDuration, type ClipCapability } from "@/lib/film/duration";
 import { userFacingError } from "@/lib/user-facing-error";
 import { useConfirmAction } from "@/components/ui/confirmation";
 import { GenerationRoutingError, resolveVideoGeneration } from "@/lib/film/character-generation";
@@ -22,7 +22,7 @@ function resolvedGenerationMethod(state: StudioState, shot: PlannedShot, mode: "
   try {
     const conditioning = planVideoConditioning(mode, state.characters, shot.characterIds).conditioning;
     const route = resolveVideoGeneration(state.characters, shot.characterIds);
-    if (conditioning === "ingredients") return "Lightricks Ingredients IC-LoRA (approved locked reference)";
+    if (conditioning === "ingredients") return `Lightricks Ingredients IC-LoRA (approved locked reference)${ingredientsClipNote(shot.expectedSeconds)}`;
     if (route.workflow === "dev-character") return "LTX-2.5 Dev + registered character LoRA + refinement";
     return "LTX-2.5 Distilled";
   } catch (error) {

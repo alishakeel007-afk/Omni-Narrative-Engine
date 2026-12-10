@@ -144,6 +144,21 @@ function fixture(trained, target) {
   assert.match(generatedDurationProblem([{shots:[{durationSeconds:190}]}],180), /exceeds the current 180s film export limit/);
   assert.match(runtimePlanSummary({storyPlan:{targetSeconds:180},scenes:[{plannedShots:[{expectedSeconds:190}]}]}).notice, /above the 180s film export limit/);
 
+  {
+    const rp = loadTs('lib/film/runtime-plan.ts');
+    const g180 = rp.runtimeBudgetGuidance(180, null), g120 = rp.runtimeBudgetGuidance(120, 4);
+    assert.match(g180, /target 180s, accepted range 177-180s/); assert.match(g180, /about 24 shots \(never more than 24\)/); assert.match(g180, /averaging 7\.5s/);
+    assert.doesNotMatch(g180, /soft preference/); assert.match(rp.runtimeBudgetGuidance(180, null, true), /soft preference, not a rule.*about 5 seconds/);
+    assert.match(g120, /about 17 shots.*across 4 scenes/); assert.match(g120, /more scenes, more story events and more dialogue/);
+  }
+  {
+    const dur = loadTs('lib/film/duration.ts');
+    const long = dur.ingredientsProviderDuration(8);
+    assert.equal(long.frames, 121); assert.equal(long.exceedsProviderClip, true); assert.equal(long.requiresTrimReview, false); assert.equal(long.intendedSeconds, 8);
+    assert.equal(dur.ingredientsProviderDuration(5).exceedsProviderClip, false);
+    assert.equal(dur.ingredientsProviderDuration(3).requiresTrimReview, true, 'shorter shots keep trim review');
+    assert.match(dur.ingredientsClipNote(8), /renders a 5s clip for a 8\.0s plan/); assert.equal(dur.ingredientsClipNote(5), '');
+  }
   const recovery = fixture(true, 120);
   const shortPlan = fixture(true, 30).script;
   replies = [shortPlan, recovery.script]; prompts = [];

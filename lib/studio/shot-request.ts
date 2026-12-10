@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { clipFrames, clipLengthProblem, shotProviderDuration } from "@/lib/film/duration";
+import { clipFrames, clipLengthProblem, ingredientsProviderDuration, shotProviderDuration } from "@/lib/film/duration";
 import { buildShotPrompt, type ShotPromptCorrection } from "@/lib/film/shot-prompt";
 import { identityProfile } from "./identity";
 import { loadStudio, referenceData } from "./store";
@@ -106,7 +106,7 @@ export async function prepareIngredientsShotVideo(input: { userId: string; works
   if (shot.characterIds.length !== 1) throw new Error("Reference-conditioned video currently supports exactly one visible character per shot.");
   const character = state.characters.find(item => item.id === shot.characterIds[0]);
   if (!character || character.generation?.source === "trained" || !character.locked || !character.referenceId) throw new Error("Select and lock an approved reference for this character before generating video.");
-  const duration = shotProviderDuration(shot.expectedSeconds);
+  const duration = ingredientsProviderDuration(shot.expectedSeconds);
   if (!duration || duration.frames !== 121 || (duration.requiresTrimReview && input.providerSeconds !== duration.providerSeconds) || (input.providerSeconds !== undefined && input.providerSeconds !== duration.providerSeconds)) throw new Error("Reference-conditioned video currently requires a reviewed 121-frame, 24 FPS shot duration.");
   const adapterSha256 = getEnvValue(["STUDIO_LTX_INGREDIENTS_ADAPTER_SHA256"]);
   const generationProfile = resolveIngredientsProfile(input.generationProfile);

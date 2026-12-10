@@ -157,6 +157,27 @@ export function clipLengthProblem(seconds: number | undefined, capability = clip
   return choice.available ? null : choice.reason ?? null;
 }
 
+/**
+ * Ingredients can only render its validated 121-frame, 24 FPS clip (about 5 seconds). A shot planned
+ * longer is still allowed: it generates that clip, and `exceedsProviderClip` lets the interface and the
+ * take say so plainly instead of blocking the plan or pretending the clip is longer.
+ * Shorter shots keep the existing explicit trim-review rule.
+ */
+export function ingredientsProviderDuration(intended: number, capability = clipCapability()) {
+  if (!Number.isFinite(intended) || intended <= 0) return null;
+  const clip = capability.choices.find(choice => choice.available && choice.frames === VALIDATED_MAX_FRAMES);
+  if (!clip) return null;
+  if (intended + 0.01 >= clip.seconds) return { intendedSeconds: intended, providerSeconds: clip.seconds, frames: clip.frames, fps: FILM_FPS, requiresTrimReview: false, exceedsProviderClip: intended > clip.actualSeconds + 0.01 };
+  const shorter = shotProviderDuration(intended, capability);
+  return shorter ? { ...shorter, exceedsProviderClip: false } : null;
+}
+
+/** Said plainly wherever the method is shown: the Ingredients clip is about 5 seconds whatever the plan says. */
+export function ingredientsClipNote(plannedSeconds: number) {
+  const clip = ingredientsProviderDuration(plannedSeconds);
+  return clip?.exceedsProviderClip ? ` - renders a ${clip.providerSeconds}s clip for a ${plannedSeconds.toFixed(1)}s plan` : "";
+}
+
 /** Resolve only configured provider choices. A shorter intended shot needs explicit review. */
 export function shotProviderDuration(intended: number, capability = clipCapability()) {
   if (!Number.isFinite(intended) || intended <= 0) return null;

@@ -5,7 +5,7 @@ import { sceneBatchEligibility, type BatchKind } from "@/lib/film/batch-eligibil
 import { shotPlanWarnings } from "@/lib/film/planned-shots";
 import { buildShotPrompt } from "@/lib/film/shot-prompt";
 import { runtimePlanSummary } from "@/lib/film/runtime-plan";
-import { shotProviderDuration, type ClipCapability } from "@/lib/film/duration";
+import { ingredientsClipNote, shotProviderDuration, type ClipCapability } from "@/lib/film/duration";
 import { qualityCategory } from "@/lib/film/quality-report";
 import { userFacingError } from "@/lib/user-facing-error";
 import { planVideoConditioning } from "@/lib/film/video-production-mode";
@@ -14,7 +14,7 @@ import { GenerationRoutingError, resolveVideoGeneration } from "@/lib/film/chara
 function batchGenerationMethod(state: StudioState, shot: PlannedShot, mode: "reference" | "direct" | "hybrid" | "storyboard") {
   try {
     const conditioning = planVideoConditioning(mode, state.characters, shot.characterIds).conditioning;
-    if (conditioning === "ingredients") return "Ingredients IC-LoRA";
+    if (conditioning === "ingredients") return `Ingredients IC-LoRA${ingredientsClipNote(shot.expectedSeconds)}`;
     if (resolveVideoGeneration(state.characters, shot.characterIds).workflow === "dev-character") return "LTX-2.5 Dev + LoRA";
     return "LTX-2.5 Distilled";
   } catch (error) {
