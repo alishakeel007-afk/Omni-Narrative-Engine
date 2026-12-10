@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import type { Route } from "next";
 import { useRouter } from "next/navigation";
@@ -10,6 +10,9 @@ import { ErrorNotice } from "@/components/ui/error-notice";
 import { CharacterTrainingPanel } from "@/components/film/character-training-panel";
 import { studioFetch } from "@/lib/auth/studio-fetch";
 import type { CatalogCharacter } from "@/lib/studio/trained-character-catalog";
+
+/** A built-in trained character, or one the signed-in user trained (which carries no registry fields). */
+type LibraryItem = Omit<CatalogCharacter, "artifactId" | "artifactVersion" | "refinement"> & { owned?: boolean; deployed?: boolean };
 import type { StudioProject, StudioState } from "@/types/studio";
 
 export default function CharacterStudioScreen() {
@@ -18,15 +21,16 @@ export default function CharacterStudioScreen() {
 
 export function CharacterStudioContent() {
   const router = useRouter();
-  const [items, setItems] = useState<CatalogCharacter[] | null>(null);
+  const [items, setItems] = useState<LibraryItem[] | null>(null);
   const [projects, setProjects] = useState<StudioProject[]>([]);
   const [projectsFailed, setProjectsFailed] = useState(false);
-  const [selected, setSelected] = useState<CatalogCharacter | null>(null);
+  const [selected, setSelected] = useState<LibraryItem | null>(null);
   const [name, setName] = useState("");
   const [role, setRole] = useState("");
   const [target, setTarget] = useState("");
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
+  const refreshLibrary = useCallback(() => setAttempt(value => value + 1), []);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
   const createdProject = useRef<string | null>(null);
@@ -99,10 +103,10 @@ export function CharacterStudioContent() {
     <section aria-labelledby="cs-library-title"><div className="cs-section-heading"><h2 id="cs-library-title">Choose a character</h2></div>
       {items === null ? <p role="status" className="cs-empty"><Loader2 className="animate-spin" aria-hidden /> Loading characters…</p> : items.length === 0 ? <p role="status" className="cs-empty">No trained characters are available right now.</p> : <div className="cs-grid">{items.map(item => <article className={`cs-card ${selected?.id === item.id ? "is-selected" : ""}`} key={item.id}>
         <img src={item.previewUrl} alt={`${item.name} portrait`} />
-        <div className="cs-card-body"><span className={`cs-status ${item.availability === "ready" ? "ready" : ""}`}>{item.availability === "ready" ? "Available" : "Unavailable"}</span><h3>{item.name}</h3><p>{item.description}</p><button type="button" aria-pressed={selected?.id === item.id} disabled={busy || item.availability !== "ready"} className="cs-primary" onClick={() => { setSelected(item); setName(item.name); setRole(""); setError(""); }}>{selected?.id === item.id ? <><Check size={16} aria-hidden /> Selected</> : <>Choose {item.name} <ArrowUpRight size={16} aria-hidden /></>}</button></div>
+        <div className="cs-card-body"><span className={`cs-status ${item.availability === "ready" ? "ready" : ""}`}>{item.owned ? (item.availability === "ready" ? "Your character" : "Your character · not usable in stories yet") : item.availability === "ready" ? "Available" : "Unavailable"}</span><h3>{item.name}</h3><p>{item.availability !== "ready" && item.owned ? item.statusMessage : item.description}</p><button type="button" aria-pressed={selected?.id === item.id} disabled={busy || item.availability !== "ready"} className="cs-primary" onClick={() => { setSelected(item); setName(item.name); setRole(""); setError(""); }}>{selected?.id === item.id ? <><Check size={16} aria-hidden /> Selected</> : <>Choose {item.name} <ArrowUpRight size={16} aria-hidden /></>}</button></div>
       </article>)}</div>}
     </section>
     {selected && <section className="cs-selection" aria-labelledby="cs-selection-title"><h2 id="cs-selection-title">Add {selected.name}</h2><form onSubmit={event => { event.preventDefault(); void add(); }}><div className="cs-form-grid"><label>Story name<input required maxLength={100} value={name} disabled={busy} onChange={event => setName(event.target.value)} /></label><label>Role <small>Optional</small><input maxLength={1000} placeholder="For example, a night-shift engineer" value={role} disabled={busy} onChange={event => setRole(event.target.value)} /></label><label>Story<select value={target} disabled={busy} onChange={event => setTarget(event.target.value)}><option value="">Create a new story</option>{projects.map(project => <option key={project.id} value={project.id}>{project.title}</option>)}</select></label></div>{projectsFailed && <p role="status">Your story list is unavailable. Reload the page before choosing an existing story.</p>}<button className="cs-primary" type="submit" disabled={busy || !name.trim()}>{busy ? <><Loader2 className="animate-spin" size={16} aria-hidden /> Adding character…</> : target ? "Add and open story" : "Create story"}</button></form></section>}
-    <CharacterTrainingPanel />
+    <CharacterTrainingPanel onLibraryChange={refreshLibrary} />
   </main>;
 }

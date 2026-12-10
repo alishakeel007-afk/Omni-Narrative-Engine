@@ -90,7 +90,7 @@ function stageIndex(job: TrainingJob) {
 }
 
 /** Private character training. Lives in Character Studio, independent of any story. */
-export function CharacterTrainingPanel() {
+export function CharacterTrainingPanel({ onLibraryChange }: { onLibraryChange?: () => void } = {}) {
   const confirmAction = useConfirmAction();
   const base = "/api/studio/character-training";
   const [jobs, setJobs] = useState<TrainingJob[]>([]);
@@ -176,10 +176,12 @@ export function CharacterTrainingPanel() {
       if (!mounted.current) return;
       setJobs(current => current.map(item => item.id === next.id ? next : item));
       setError("");
+      // A finished run adds the character to the library; ask the page to reload it.
+      if (next.status === "completed") onLibraryChange?.();
     } catch (cause) {
       if (mounted.current) setError(cause instanceof Error ? cause.message : "Training progress could not be loaded.");
     }
-  }, [base]);
+  }, [base, onLibraryChange]);
 
   const activeJobId = job && ACTIVE.includes(job.status) ? job.id : "";
   useEffect(() => {
@@ -440,6 +442,12 @@ export function CharacterTrainingPanel() {
                 Progress is saved: you can close the app and come back.
               </p>
               {job.error ? <p role="alert" className="mt-1 text-xs text-red-700">{job.error}</p> : null}
+              {job.status === "completed" ? (
+                <p role="status" className="mt-2 text-xs">
+                  {job.characterName} was added to your library above. Using a trained character in a story needs its video endpoint to be deployed for it.{" "}
+                  <a className="underline" href="#cs-library-title">Go to the library</a>
+                </p>
+              ) : null}
               {job.workerRecordMissing && ACTIVE.includes(job.status) ? (
                 <div role="alert" className="mt-2 rounded-lg border border-amber-700 p-2 text-xs">
                   <p>The training worker has no record of this run, so it is not progressing. This can happen when the worker was moved or redeployed.</p>

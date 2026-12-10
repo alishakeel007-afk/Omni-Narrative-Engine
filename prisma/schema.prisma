@@ -163,6 +163,28 @@ model FilmCharacterTrainingImage {
   @@index([sourceImageId])
 }
 
+// A character a user trained themselves. Created from a completed training job; the adapter stays
+// private to the owner. endpointUrl/artifactSha256 are set only once an inference app is deployed
+// for this adapter and verified, so a row without them is trained but not yet usable in a story.
+model FilmTrainedCharacter {
+  id String @id @default(uuid())
+  userId String
+  trainingJobId String @unique
+  name String
+  triggerToken String @unique
+  runId String
+  checkpointStep Int?
+  portraitImageId String?
+  endpointUrl String?
+  artifactId String?
+  artifactSha256 String?
+  deployedAt DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, createdAt])
+}
+
 // Administrative policies retain ownership history after an Auth account is removed.
 model FilmAccountPolicy {
   userId String @id
