@@ -1,5 +1,6 @@
 "use client";
 
+import { setUserTrainedCharactersFromServer } from "@/lib/film/character-generation";
 import { studioFetch as fetch } from "@/lib/auth/studio-fetch";
 import { ErrorNotice } from "@/components/ui/error-notice";
 import { ActionErrorToast } from "@/components/ui/action-error-toast";
@@ -60,6 +61,8 @@ export default function FilmStudioScreen() {
         const body = await response.json();
         if (!active) return;
         if (!response.ok) throw new Error(body.error || "This project could not be opened.");
+        // Register the user's own trained characters before the state renders, so shot planning resolves them.
+        if (typeof body.trainedOwnerId === "string" && Array.isArray(body.trainedCharacters)) setUserTrainedCharactersFromServer(body.trainedOwnerId, body.trainedCharacters);
         setState(body.state);
         setCapability(body.capability);
       } catch (cause) {

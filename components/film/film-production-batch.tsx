@@ -9,13 +9,19 @@ import { shotProviderDuration, type ClipCapability } from "@/lib/film/duration";
 import { qualityCategory } from "@/lib/film/quality-report";
 import { userFacingError } from "@/lib/user-facing-error";
 import { planVideoConditioning } from "@/lib/film/video-production-mode";
-import { resolveVideoGeneration } from "@/lib/film/character-generation";
+import { GenerationRoutingError, resolveVideoGeneration } from "@/lib/film/character-generation";
 
 function batchGenerationMethod(state: StudioState, shot: PlannedShot, mode: "reference" | "direct" | "hybrid" | "storyboard") {
-  const conditioning = planVideoConditioning(mode, state.characters, shot.characterIds).conditioning;
-  if (conditioning === "ingredients") return "Ingredients IC-LoRA";
-  if (resolveVideoGeneration(state.characters, shot.characterIds).workflow === "dev-character") return "LTX-2.5 Dev + LoRA";
-  return "LTX-2.5 Distilled";
+  try {
+    const conditioning = planVideoConditioning(mode, state.characters, shot.characterIds).conditioning;
+    if (conditioning === "ingredients") return "Ingredients IC-LoRA";
+    if (resolveVideoGeneration(state.characters, shot.characterIds).workflow === "dev-character") return "LTX-2.5 Dev + LoRA";
+    return "LTX-2.5 Distilled";
+  } catch (error) {
+    // A trained character that is not currently deployed must not break the whole page.
+    if (error instanceof GenerationRoutingError) return "Unavailable: a trained character in this shot is not ready";
+    throw error;
+  }
 }
 
 type ProductionView = "storyboards" | "videos" | "review" | "activity";

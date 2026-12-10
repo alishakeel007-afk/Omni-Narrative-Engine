@@ -54,5 +54,18 @@ const chars = [{ id: "c1", name: "Imran", generation: { source: "trained", chara
   failQuery = false; rows = [];
   await registry.refreshUserTrainedRegistry("other", { force: true });
   assert.ok(gen.userTrainedCharacter(`u-${REC}`));
+  // The browser receives the user's characters without their endpoint address and resolves them the same way.
+  rows = [{ id: REC, userId: "owner", name: "Imran", endpointUrl: "https://acct--omni-character-u-1111.us-east.modal.run", artifactId: "omni-x-r32", artifactSha256: SHA }];
+  await registry.refreshUserTrainedRegistry("owner", { force: true });
+  const shared = gen.publicUserTrainedCharacters("owner");
+  assert.equal(shared.length, 1);
+  assert.equal("endpointUrl" in shared[0], false);
+  assert.deepEqual(gen.publicUserTrainedCharacters("someone-else"), []);
+  const browser = loadTs("lib/film/character-generation.ts");
+  assert.throws(() => browser.resolveVideoGeneration(chars, ["c1"]), /unavailable/, "an empty browser registry cannot resolve it");
+  browser.setUserTrainedCharactersFromServer("owner", JSON.parse(JSON.stringify(shared)));
+  assert.equal(browser.resolveVideoGeneration(chars, ["c1"]).endpointKey, `u-${REC}`);
+  browser.setUserTrainedCharactersFromServer("owner", [{ ...shared[0], ownerId: "attacker" }]);
+  assert.equal(browser.publicUserTrainedCharacters("attacker").length, 0, "entries for another owner are ignored");
   console.log("user-trained routing tests passed");
 })().catch(error => { console.error(error); process.exit(1); });

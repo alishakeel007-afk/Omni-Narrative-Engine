@@ -53,6 +53,18 @@ export function setUserTrainedCharacters(ownerId: string, entries: readonly Trai
   for (const entry of entries) if (entry.ownerId === ownerId) userTrainedRegistry.set(entry.id, entry);
 }
 
+/** What the browser may know about a user's characters: never the endpoint address. */
+export type PublicTrainedCharacter = Omit<TrainedCharacter, "endpointUrl">;
+
+export function publicUserTrainedCharacters(ownerId: string): PublicTrainedCharacter[] {
+  return [...userTrainedRegistry.values()].filter(entry => entry.ownerId === ownerId).map(({ endpointUrl: _endpoint, ...entry }) => { void _endpoint; return entry; });
+}
+
+/** Browser side: lets planning and labels resolve the signed-in user's own characters like the server does. */
+export function setUserTrainedCharactersFromServer(ownerId: string, entries: readonly PublicTrainedCharacter[]) {
+  setUserTrainedCharacters(ownerId, entries.filter(entry => entry.ownerId === ownerId));
+}
+
 export function userTrainedCharacter(id: string): TrainedCharacter | undefined {
   return userTrainedRegistry.get(id);
 }

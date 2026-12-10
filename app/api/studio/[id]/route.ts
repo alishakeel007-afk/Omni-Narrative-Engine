@@ -1,4 +1,4 @@
-import { assertTrainedCharacterOwner, registeredCharacter, sameCharacterGeneration } from "@/lib/film/character-generation";
+import { assertTrainedCharacterOwner, publicUserTrainedCharacters, registeredCharacter, sameCharacterGeneration } from "@/lib/film/character-generation";
 import { ensureTrainedReferences } from "@/lib/studio/trained-character-reference";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -402,8 +402,13 @@ function portraitRecoveryRequest(request: StudioImageRequest): StudioImageReques
 export async function GET(_req: Request, context: Context) {
   try {
     const user = await requireStudioUser();
+    const loaded = await loadStudio(user.id, (await context.params).id);
     return NextResponse.json({
-      state: (await loadStudio(user.id, (await context.params).id)).state,
+      state: loaded.state,
+      // The page plans and labels shots in the browser, which needs this user's own trained
+      // characters too (never their endpoint addresses).
+      trainedCharacters: publicUserTrainedCharacters(user.id),
+      trainedOwnerId: user.id,
       // The browser cannot read the deployment's limits itself, and guessing
       // them is how a UI offers a length the worker will refuse.
       capability: clipCapability(),

@@ -15,15 +15,21 @@ import { ShotVideoPreview } from "./shot-video-preview";
 import { shotProviderDuration, type ClipCapability } from "@/lib/film/duration";
 import { userFacingError } from "@/lib/user-facing-error";
 import { useConfirmAction } from "@/components/ui/confirmation";
-import { resolveVideoGeneration } from "@/lib/film/character-generation";
+import { GenerationRoutingError, resolveVideoGeneration } from "@/lib/film/character-generation";
 import { planVideoConditioning } from "@/lib/film/video-production-mode";
 
 function resolvedGenerationMethod(state: StudioState, shot: PlannedShot, mode: "reference" | "direct" | "hybrid" | "storyboard") {
-  const conditioning = planVideoConditioning(mode, state.characters, shot.characterIds).conditioning;
-  const route = resolveVideoGeneration(state.characters, shot.characterIds);
-  if (conditioning === "ingredients") return "Lightricks Ingredients IC-LoRA (approved locked reference)";
-  if (route.workflow === "dev-character") return "LTX-2.5 Dev + registered character LoRA + refinement";
-  return "LTX-2.5 Distilled";
+  try {
+    const conditioning = planVideoConditioning(mode, state.characters, shot.characterIds).conditioning;
+    const route = resolveVideoGeneration(state.characters, shot.characterIds);
+    if (conditioning === "ingredients") return "Lightricks Ingredients IC-LoRA (approved locked reference)";
+    if (route.workflow === "dev-character") return "LTX-2.5 Dev + registered character LoRA + refinement";
+    return "LTX-2.5 Distilled";
+  } catch (error) {
+    // A trained character that is not currently deployed must not break the whole page.
+    if (error instanceof GenerationRoutingError) return "Unavailable: a trained character in this shot is not ready";
+    throw error;
+  }
 }
 
 function currentApproval(board: ShotStoryboard | undefined, fresh: Record<string, boolean>) {
