@@ -223,5 +223,19 @@ class CharacterTrainingConfigTests(unittest.TestCase):
                 self.assertEqual(crop.size, (768, 768))
 
 
+class TrainingProgressParsingTests(unittest.TestCase):
+    def test_reads_every_known_trainer_progress_format(self):
+        from training_config import parse_training_progress as parse
+
+        self.assertEqual(parse("step: 12/1000 loss=0.1"), (12, 1000))
+        self.assertEqual(parse("Steps=40"), (40, 0))
+        self.assertEqual(parse("Training:  3%| 30/1000 [00:10<05:00]"), (30, 1000))
+        # Real lines from the pinned LTX trainer. They were ignored before, which froze the UI at 15%.
+        self.assertEqual(parse("INFO     Checkpoint for step 500 saved in  checkpoint_manager.py:195"), (500, 0))
+        self.assertEqual(parse("INFO     Validation samples for step 600 saved in samples  runner.py:357"), (600, 0))
+        self.assertIsNone(parse("         checkpoints/step_00500"))
+        self.assertIsNone(parse("INFO     Starting training..."))
+
+
 if __name__ == "__main__":
     unittest.main()

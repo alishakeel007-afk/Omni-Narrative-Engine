@@ -15,6 +15,7 @@ import time
 import uuid
 import base64
 import binascii
+import hashlib
 import hmac
 import urllib.request
 from pathlib import Path
@@ -42,6 +43,7 @@ from training_config import (
     CharacterLoRASettings,
     dump_training_config,
     manifest_json,
+    parse_training_progress,
     resolution_buckets,
     validate_run_id,
     validate_trigger,
@@ -161,15 +163,9 @@ def _run_logged(
             print(line, end="", flush=True)
             log.write(line)
             if progress_callback:
-                match = re.search(
-                    r"\bstep(?:s)?\s*[=:]\s*(\d+)(?:\s*/\s*(\d+))?|\|\s*(\d+)\s*/\s*(\d+)\s*\[",
-                    line,
-                    re.IGNORECASE,
-                )
-                if match:
-                    current = int(match.group(1) or match.group(3))
-                    total = int(match.group(2) or match.group(4) or 0)
-                    progress_callback(current, total)
+                parsed = parse_training_progress(line)
+                if parsed:
+                    progress_callback(*parsed)
         return_code = process.wait()
     if return_code:
         raise RuntimeError(f"Command exited with status {return_code}: {' '.join(command)}")
@@ -688,6 +684,33 @@ def delete_private_training_job(run_id: str, owner_hash: str) -> dict:
         shutil.rmtree(private_root)
     runs.commit()
     return {"deleted": True, "status": "deleted"}
+
+
+@app.function(image=control_image, volumes={"/runs": runs.with_mount_options(read_only=True)}, timeout=900)
+def private_adapter_info(run_id: str, owner_hash: str) -> dict:
+    """Owner-checked fingerprint of a finished private adapter, used to deploy its inference app."""
+    run_id = validate_run_id(run_id)
+    if not re.fullmatch(r"[a-f0-9]{32,64}", owner_hash):
+        raise ValueError("Invalid owner hash")
+    runs.reload()
+    private_root = Path("/runs/private") / owner_hash / run_id
+    weights = private_root / "weights.safetensors"
+    metadata_path = private_root / "metadata.json"
+    if not weights.is_file() or not metadata_path.is_file():
+        raise ValueError("No finished private adapter exists for this run")
+    metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+    if not hmac.compare_digest(str(metadata.get("owner_hash", "")), owner_hash):
+        raise ValueError("Private adapter not found")
+    with weights.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    return {
+        "run_id": run_id,
+        "sha256": digest,
+        "size_bytes": weights.stat().st_size,
+        "checkpoint_step": metadata.get("checkpoint_step"),
+        "trigger_word": metadata.get("trigger_word"),
+        "path": f"/character-runs/private/{owner_hash}/{run_id}/weights.safetensors",
+    }
 
 
 @app.function(image=control_image, volumes={"/runs": runs.with_mount_options(read_only=True)}, timeout=120)

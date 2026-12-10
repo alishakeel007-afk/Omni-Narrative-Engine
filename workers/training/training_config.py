@@ -275,3 +275,25 @@ def config_manifest(settings: CharacterLoRASettings, yaml_text: str) -> dict[str
 
 def manifest_json(settings: CharacterLoRASettings, yaml_text: str) -> str:
     return json.dumps(config_manifest(settings, yaml_text), indent=2, sort_keys=True)
+
+
+_PROGRESS_LINE = re.compile(
+    # "step: 12/1000", "steps=12"
+    r"(?<![A-Za-z])steps?\s*[=:]\s*(\d+)(?:\s*/\s*(\d+))?"
+    # tqdm "| 12/1000 ["
+    r"|\|\s*(\d+)\s*/\s*(\d+)\s*\["
+    # The pinned LTX trainer logs "Validation samples for step 500 saved" and
+    # "Checkpoint for step 500 saved" at each checkpoint interval, with no per-step counter.
+    r"|(?<![A-Za-z])(?:validation samples|checkpoint) for step\s+(\d+)(?![0-9])",
+    re.IGNORECASE,
+)
+
+
+def parse_training_progress(line: str) -> tuple[int, int] | None:
+    """Return (current_step, total_steps or 0) when a trainer log line reports progress."""
+    match = _PROGRESS_LINE.search(line)
+    if not match:
+        return None
+    current = match.group(1) or match.group(3) or match.group(5)
+    total = match.group(2) or match.group(4) or 0
+    return int(current), int(total)
