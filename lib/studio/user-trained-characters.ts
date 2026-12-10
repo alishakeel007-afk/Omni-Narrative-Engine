@@ -75,7 +75,7 @@ export async function registerCompletedTrainingJobs(userId: string): Promise<voi
 export function userTrainedStatus(record: { endpointUrl: string | null; artifactSha256: string | null }): Pick<UserTrainedCharacterItem, "availability" | "statusMessage" | "deployed"> {
   const deployed = Boolean(record.endpointUrl && record.artifactSha256);
   return deployed
-    ? { deployed, availability: "unavailable", statusMessage: "Trained and deployed. Story-video support for your own characters is being connected." }
+    ? { deployed, availability: "unavailable", statusMessage: "Trained and deployed. Its endpoint has not been verified yet." }
     : { deployed, availability: "unavailable", statusMessage: "Trained. Its story-video endpoint has not been deployed yet, so it cannot be used in a story." };
 }
 

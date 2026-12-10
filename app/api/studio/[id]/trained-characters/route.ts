@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { requireStudioUser } from "@/lib/studio/auth";
 import { loadStudio, saveStudio, StudioError } from "@/lib/studio/store";
-import { registeredCharacter } from "@/lib/film/character-generation";
-import { trainedCharacterCatalog } from "@/lib/studio/trained-character-catalog";
+import { assertTrainedCharacterOwner, registeredCharacter } from "@/lib/film/character-generation";
+import { trainedCharacterCatalog, userTrainedCatalog } from "@/lib/studio/trained-character-catalog";
 import { ensureTrainedReferences } from "@/lib/studio/trained-character-reference";
 import { prisma } from "@/lib/prisma";
 import { MAX_STORY_CHARACTERS } from "@/types/studio";
@@ -14,7 +14,11 @@ export async function GET(_request: Request, context: { params: Promise<{ id: st
   try {
     const user = await requireStudioUser();
     await loadStudio(user.id, (await context.params).id);
-    return NextResponse.json({ characters: await trainedCharacterCatalog() }, { headers: { "Cache-Control": "no-store" } });
+    const [builtIn, own] = await Promise.all([trainedCharacterCatalog(), userTrainedCatalog(user.id).catch((error: unknown) => {
+      console.error("[trained-characters] own characters unavailable", error instanceof Error ? error.name : "unknown");
+      return [];
+    })]);
+    return NextResponse.json({ characters: [...own, ...builtIn] }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return NextResponse.json({ error: error instanceof StudioError ? error.message : "The trained character library could not be loaded." }, { status: error instanceof StudioError ? error.status : 500 });
   }
@@ -30,7 +34,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     const input = parsed.data;
     const loaded = await loadStudio(user.id, (await context.params).id);
     let item;
-    try { item = registeredCharacter(input.characterId); }
+    try { item = registeredCharacter(input.characterId); assertTrainedCharacterOwner(item, user.id); }
     catch { throw new StudioError("This trained character is unavailable. Reload the library.", 409); }
     const existing = loaded.state.characters.find(character => character.generation?.source === "trained" && character.generation.characterId === item.id);
     if (existing) {

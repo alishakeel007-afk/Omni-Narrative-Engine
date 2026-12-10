@@ -5,6 +5,7 @@ import { registeredCharacter } from "@/lib/film/character-generation";
 import type { StudioState } from "@/types/studio";
 import { prisma } from "@/lib/prisma";
 import { StudioError } from "./store";
+import { readUserTrainedPortrait } from "./user-trained-characters";
 
 export async function readTrainedPortrait(id: string) {
   let item;
@@ -23,6 +24,16 @@ export async function ensureTrainedReferences(workspaceId: string, state: Studio
   for (const character of state.characters) {
     if (character.generation?.source !== "trained" || character.referenceId || character.references?.length) continue;
     const entry = registeredCharacter(character.generation.characterId);
+    if (entry.ownerId) {
+      // A user-trained character's reference is that user's own first training photo.
+      const portrait = await readUserTrainedPortrait(entry.ownerId, entry.id);
+      const id = randomUUID();
+      await prisma.filmReference.create({ data: { id, workspaceId, content: JSON.stringify({ mimeType: portrait.contentType, data: portrait.bytes.toString("base64") }) } });
+      created.push(id);
+      character.referenceId = id;
+      character.references = [{ id, label: `${entry.name} · trained identity` }];
+      continue;
+    }
     if (!entry.referenceSha256) continue; // Historical external registrations may supply their own photos.
     const bytes = await readTrainedPortrait(entry.id);
     const id = randomUUID();

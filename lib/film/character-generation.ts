@@ -14,6 +14,9 @@ export type TrainedCharacter = {
   endpointKey: string;
   /** Content hash of the curated reference shipped with the application. */
   referenceSha256?: string;
+  /** Set only for a character a user trained: its owner and its registered inference endpoint. */
+  ownerId?: string;
+  endpointUrl?: string;
 };
 
 // Verified against immutable Modal artifacts on 7 December 2026. Endpoint health
@@ -40,8 +43,27 @@ export type VideoGenerationRoute = {
   refinement?: "dev-character-distilled-lora-x2";
 };
 
+// Characters users trained themselves. The server fills this from the database for the signed-in
+// user (see lib/studio/user-trained-registry.ts); it is empty in the browser and in tests unless set.
+const userTrainedRegistry = new Map<string, TrainedCharacter>();
+
+/** Replaces one user's registered characters. Other users' entries are untouched. */
+export function setUserTrainedCharacters(ownerId: string, entries: readonly TrainedCharacter[]) {
+  for (const [id, entry] of userTrainedRegistry) if (entry.ownerId === ownerId) userTrainedRegistry.delete(id);
+  for (const entry of entries) if (entry.ownerId === ownerId) userTrainedRegistry.set(entry.id, entry);
+}
+
+export function userTrainedCharacter(id: string): TrainedCharacter | undefined {
+  return userTrainedRegistry.get(id);
+}
+
+/** A user-trained character may only be used in its owner's stories. */
+export function assertTrainedCharacterOwner(item: Pick<TrainedCharacter, "ownerId">, userId: string) {
+  if (item.ownerId && item.ownerId !== userId) throw new GenerationRoutingError("This trained character is unavailable. Choose an available character or keep the ordinary cast.");
+}
+
 export function registeredCharacter(id: string, registry = trainedCharacters): TrainedCharacter {
-  const item = registry.find(item => item.id === id);
+  const item = registry.find(item => item.id === id) ?? (registry === trainedCharacters ? userTrainedRegistry.get(id) : undefined);
   if (!item || item.availability !== "ready") throw new GenerationRoutingError("This trained character is unavailable. Choose an available character or keep the ordinary cast.");
   return item;
 }

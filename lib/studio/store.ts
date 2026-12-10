@@ -7,6 +7,7 @@ import { shotVideoCurrent } from "./shot-video-state";
 import { databaseErrorDetails } from "./database-error";
 import { accountControlsEnabled, assertProjectAllowance } from "@/lib/admin/account-policy";
 import { StudioError } from "./errors";
+import { refreshUserTrainedRegistry } from "./user-trained-registry";
 export { StudioError } from "./errors";
 
 function refreshFreshness(state: StudioState) {
@@ -28,6 +29,8 @@ export async function loadStudio(userId: string, projectId: string) {
     where: { id: projectId, userId },
   });
   if (!project) throw new StudioError("Project not found.", 404);
+  // Video routing resolves trained characters synchronously; make this user's own ones available first.
+  await refreshUserTrainedRegistry(userId);
   // Normalizing on load keeps every caller on one shape, so a v1 project opens
   // without each route having to know about the older layout.
   return { project, state: refreshFreshness(normalizeStudioState(project.state)) };

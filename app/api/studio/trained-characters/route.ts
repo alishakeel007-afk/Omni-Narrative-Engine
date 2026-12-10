@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
 import { requireStudioUser } from "@/lib/studio/auth";
 import { StudioError } from "@/lib/studio/store";
-import { trainedCharacterCatalog } from "@/lib/studio/trained-character-catalog";
-import { listUserTrainedCharacters } from "@/lib/studio/user-trained-characters";
+import { trainedCharacterCatalog, userTrainedCatalog } from "@/lib/studio/trained-character-catalog";
 export const runtime = "nodejs";
 export async function GET() {
   try {
     const user = await requireStudioUser();
     // The built-in characters are always listed; the user's own never block them if unavailable.
-    const [builtIn, own] = await Promise.all([trainedCharacterCatalog(), listUserTrainedCharacters(user.id).catch((error: unknown) => {
+    const [builtIn, own] = await Promise.all([trainedCharacterCatalog(), userTrainedCatalog(user.id).catch((error: unknown) => {
       // Never hides the built-in library; the cause is logged without user data.
       console.error("[trained-characters] own characters unavailable", error instanceof Error ? error.name : "unknown");
       return [];

@@ -6,7 +6,7 @@ import { StudioError } from "./store";
 import { assertGeneratedMediaStorage, uploadToSupabaseStorage } from "@/lib/supabase-storage";
 import { fitMp4ToStorage, probeMp4Duration } from "./video-storage";
 import type { StudioIdentity, StudioTake } from "@/types/studio";
-import { resolveVideoGeneration, sameVideoGeneration, type VideoGenerationRoute } from "@/lib/film/character-generation";
+import { resolveVideoGeneration, sameVideoGeneration, userTrainedCharacter, type VideoGenerationRoute } from "@/lib/film/character-generation";
 
 export function nativeVideoEnabled() {
   return getEnvValue(["STUDIO_VIDEO_BACKEND"]) === "modal-ltx";
@@ -14,7 +14,10 @@ export function nativeVideoEnabled() {
 export async function ltxRequest(path: string, body?: object, route?: VideoGenerationRoute, method?: "DELETE", signal?: AbortSignal) {
   if (route && !/^[a-z][a-z0-9-]{0,63}$/.test(route.endpointKey)) throw new StudioError("Invalid registered video endpoint.");
   const prefix = route?.workflow === "dev-character" ? `STUDIO_LTX_TRAINED_${route.endpointKey.replace(/-/g, "_").toUpperCase()}` : "STUDIO_LTX_DISTILLED";
-  const endpoint = route ? getEnvValue(route.workflow === "distilled" ? [`${prefix}_URL`, "STUDIO_LTX_URL"] : [`${prefix}_URL`]) : getEnvValue(["STUDIO_LTX_URL"]);
+  // A user-trained character's endpoint is registered in the database when it is deployed; the
+  // built-in ones are configured in the environment. Both use the same server-side bearer token.
+  const userEndpoint = route?.workflow === "dev-character" ? userTrainedCharacter(route.endpointKey)?.endpointUrl : undefined;
+  const endpoint = userEndpoint ?? (route ? getEnvValue(route.workflow === "distilled" ? [`${prefix}_URL`, "STUDIO_LTX_URL"] : [`${prefix}_URL`]) : getEnvValue(["STUDIO_LTX_URL"]));
   const token = route ? getEnvValue([`${prefix}_TOKEN`, "STUDIO_LTX_TOKEN"]) : getEnvValue(["STUDIO_LTX_TOKEN"]);
   if (!endpoint || !token)
     throw new StudioError(

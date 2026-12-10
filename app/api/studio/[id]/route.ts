@@ -1,4 +1,4 @@
-import { registeredCharacter, sameCharacterGeneration } from "@/lib/film/character-generation";
+import { assertTrainedCharacterOwner, registeredCharacter, sameCharacterGeneration } from "@/lib/film/character-generation";
 import { ensureTrainedReferences } from "@/lib/studio/trained-character-reference";
 import { NextResponse } from "next/server";
 import { z } from "zod";
@@ -1545,7 +1545,7 @@ export async function POST(req: Request, context: Context) {
         const existing = new Map(state.characters.map(character => [character.id, character]));
         const updates = patch.setupCharacters.map(character => {
           const previous = existing.get(character.id);
-          const library = character.trainedCharacterId ? (() => { try { return registeredCharacter(character.trainedCharacterId); } catch (error) { throw new StudioError(error instanceof Error ? error.message : "This trained character is unavailable.", 409); } })() : undefined;
+          const library = character.trainedCharacterId ? (() => { try { const entry = registeredCharacter(character.trainedCharacterId); assertTrainedCharacterOwner(entry, user.id); return entry; } catch (error) { throw new StudioError(error instanceof Error ? error.message : "This trained character is unavailable.", 409); } })() : undefined;
           const generation = library ? { source: "trained" as const, characterId: library.id, artifactId: library.artifactId, artifactVersion: library.artifactVersion } : previous?.generation ?? { source: "custom" as const };
           if (previous && library && !sameCharacterGeneration(previous.generation, generation) && (previous.locked || characterReferences(previous).length || characterUsed(previous))) throw new StudioError("This character is in use. Add the trained character separately instead of changing its model association.", 409);
           if (previous && (!previous.setupDefined || previous.locked || characterReferences(previous).length || characterUsed(previous))) {
