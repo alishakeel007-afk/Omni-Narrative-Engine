@@ -11,6 +11,7 @@ import re
 import subprocess
 import threading
 import time
+from fractions import Fraction
 from functools import lru_cache
 from uuid import UUID, uuid4
 from typing import Literal
@@ -266,7 +267,26 @@ def probe(path: str, require_audio: bool = False) -> dict:
     audio = next((s for s in result["streams"] if s["codec_type"] == "audio"), None)
     if not video or (require_audio and not audio):
         raise ValueError("The render did not contain the required video/audio streams.")
-    return {"duration": float(result["format"]["duration"]), "has_audio": bool(audio), "width": video["width"], "height": video["height"], "bytes": Path(path).stat().st_size}
+    frame_rate = 0.0
+    for candidate in (video.get("avg_frame_rate"), video.get("r_frame_rate")):
+        if not candidate:
+            continue
+        try:
+            frame_rate = float(Fraction(candidate))
+        except (ValueError, ZeroDivisionError):
+            continue
+        if frame_rate > 0:
+            break
+    frame_count = video.get("nb_frames")
+    return {
+        "duration": float(result["format"]["duration"]),
+        "has_audio": bool(audio),
+        "width": video["width"],
+        "height": video["height"],
+        "frames": int(frame_count) if isinstance(frame_count, str) and frame_count.isdigit() else frame_count if isinstance(frame_count, int) else None,
+        "fps": frame_rate,
+        "bytes": Path(path).stat().st_size,
+    }
 
 
 def prepare_scripted_speech(items: list[dict], request_id: str, seconds: float, artifacts=None):

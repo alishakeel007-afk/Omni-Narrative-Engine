@@ -45,6 +45,43 @@ export type StudioDialogue = {
   audioDuration?: number;
   audioError?: string;
 };
+export type IngredientsGenerationProfile = "legacy-768x448" | "native-1280x704";
+export type IngredientsGenerationStage = {
+  index: number;
+  resolutionDivisor: number;
+  width: number;
+  height: number;
+  applyIngredients: boolean;
+  steps: number;
+  sigmas: number[];
+  transformerTiling: boolean;
+};
+export type IngredientsGenerationConfiguration = {
+  profile: IngredientsGenerationProfile;
+  pipelineVersion: string;
+  upstreamRevision: string;
+  baseModel: string;
+  baseRevision: string;
+  transformer: "distilled";
+  adapterModel: string;
+  adapterRevision: string;
+  adapterSha256: string;
+  adapterStrength: number;
+  conditioningAttentionStrength: number;
+  outputWidth: number;
+  outputHeight: number;
+  referenceInputWidth: number;
+  referenceInputHeight: number;
+  referenceConditioningWidth: number;
+  referenceConditioningHeight: number;
+  referenceDownscaleFactor: number;
+  referenceResizeMode: string;
+  frames: number;
+  fps: number;
+  nativeAudio: boolean;
+  vaeDecodeTiling: string;
+  stages: IngredientsGenerationStage[];
+};
 export type StudioTake = {
   usage?: import("@/lib/studio/modal-usage").ModalExecutionUsage;
   speechCaptions?: StudioTextOverlay[];
@@ -74,7 +111,13 @@ export type StudioTake = {
   error?: string;
   prompt: string;
   continuityKey?: string;
-  provider?: "magic-hour" | "qwen" | "modal-ltx" | "cloudflare";
+  provider?: "magic-hour" | "qwen" | "modal-ltx" | "modal-ingredients" | "cloudflare";
+  ingredientsGeneration?: {
+    profile: IngredientsGenerationProfile;
+    pipelineVersion?: string;
+    requestedConfiguration?: IngredientsGenerationConfiguration;
+    actualConfiguration?: IngredientsGenerationConfiguration;
+  };
   nativeAudio?: boolean;
   /**
    * MEASURED output length in seconds, read back from the finished file. Never
@@ -451,10 +494,13 @@ export type ShotCorrectionProvenance = { originalTakeId: string; evaluationId: s
 /** Independent shot media; never a legacy scene take or an implicit timeline edit. */
 export type ShotVideoTake = {
   generationRoute?: import("@/lib/film/character-generation").VideoGenerationRoute;
-  id: string; sceneId: string; shotId: string; storyboardId: string; assetId: string; assetUrl: string;
-  status: "complete"; fingerprint: string; prompt: string; startingImageAssetId: string;
+  id: string; sceneId: string; shotId: string; storyboardId?: string; assetId: string; assetUrl: string;
+  conditioningMode?: "direct" | "storyboard" | "ingredients";
+  ingredients?: { characterId: string; referenceId: string; identityRevision: string; referenceSha256: string; sheetSha256: string; sheetFingerprint: string; adapterSha256: string; adapterRevision: string; width: number; height: number; version: string; baseModel?: string; baseRevision?: string; transformer?: string; requirementsVersion?: string; generationProfile?: IngredientsGenerationProfile; generationConfiguration?: IngredientsGenerationConfiguration; referenceDescriptionOverride?: string; seed?: number };
+  ingredientsGeneration?: NonNullable<StudioTake["ingredientsGeneration"]>;
+  status: "complete"; fingerprint: string; prompt: string; startingImageAssetId?: string;
   identityRevisions: { characterId: string; key: string }[]; wardrobe: Record<string, string>;
-  recipeVersion: string; provider: "modal-ltx"; duration?: number; durationSource?: "ffprobe" | "provider"; intendedSeconds?: number; providerSeconds?: number; requestedFrames?: number; requestedFps?: number; requiresTrimReview?: boolean; createdAt: string; stale?: boolean;
+  recipeVersion: string; provider: "modal-ltx" | "modal-ingredients"; duration?: number; durationSource?: "ffprobe" | "provider"; intendedSeconds?: number; providerSeconds?: number; requestedFrames?: number; requestedFps?: number; requiresTrimReview?: boolean; createdAt: string; stale?: boolean;
   expectedIdentities?: StudioIdentity[];
   correction?: ShotCorrectionProvenance;
   /** Derived on workspace load; not a persisted source of truth. */

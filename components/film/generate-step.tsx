@@ -79,6 +79,8 @@ export function GenerateStep({
 }: Props) {
   const confirmAction = useConfirmAction();
   const [jobs, setJobs] = useState<SceneJob[]>([]);
+  const [directVideoMode, setDirectVideoMode] = useState(false);
+  const [generationMode, setGenerationMode] = useState<"reference" | "direct" | "hybrid" | "storyboard">("storyboard");
   const [storyboardFresh, setStoryboardFresh] = useState<Record<string, boolean>>({});
   const [shotVideoFresh, setShotVideoFresh] = useState<Record<string, boolean>>({});
   const [queueReady, setQueueReady] = useState(false);
@@ -126,6 +128,8 @@ export function GenerateStep({
         }
         if (!alive.current || version !== mutation.current) return;
         setJobs(body.jobs ?? []);
+        setDirectVideoMode(body.directVideoMode === true);
+        if (body.generationMode === "reference" || body.generationMode === "direct" || body.generationMode === "hybrid" || body.generationMode === "storyboard") setGenerationMode(body.generationMode);
         onJobs?.(body.jobs ?? []);
         setStoryboardFresh(body.storyboardFresh ?? {});
         setShotVideoFresh(body.shotVideoFresh ?? {});
@@ -336,7 +340,7 @@ export function GenerateStep({
           ? "Shots ready for the timeline"
           : approvedBoards > 0
             ? approvedBoards === shots.length ? "Storyboards complete — ready for videos" : "Some storyboards approved"
-            : "Ready for storyboards";
+            : directVideoMode ? "Ready for direct video" : "Ready for storyboards";
   const appendShots = async (sceneId?: string, shotId?: string, available = false, continueToEdit = false) => {
     if (busy) return; setBusy("shot-timeline"); setError("");
     try {
@@ -367,8 +371,8 @@ export function GenerateStep({
       </section>
       <div className="production-stats">
         <div><strong>{shots.length}</strong><span>Planned shots</span></div>
-        <div><strong>{queueReady || hasJobSnapshot ? readyBoards : "—"}</strong><span>Storyboards ready{!queueReady && hasJobSnapshot ? " (last known)" : ""}</span></div>
-        <div><strong>{queueReady || hasJobSnapshot ? approvedBoards : "—"}</strong><span>Approved storyboards{!queueReady && hasJobSnapshot ? " (last known)" : ""}</span></div>
+        {!directVideoMode && <div><strong>{queueReady || hasJobSnapshot ? readyBoards : "—"}</strong><span>Storyboards ready{!queueReady && hasJobSnapshot ? " (last known)" : ""}</span></div>}
+        {!directVideoMode && <div><strong>{queueReady || hasJobSnapshot ? approvedBoards : "—"}</strong><span>Approved storyboards{!queueReady && hasJobSnapshot ? " (last known)" : ""}</span></div>}
         <div><strong>{queueReady || hasJobSnapshot ? readyVideos : "—"}</strong><span>Video takes ready{!queueReady && hasJobSnapshot ? " (last known)" : ""}</span></div>
         <div><strong>{plannedDuration ? `${plannedDuration.toFixed(1)}s` : "—"}</strong><span>{unplanned ? "Partial planned duration" : "Estimated planned duration"}</span></div>
         <div><strong>{queueReady || hasJobSnapshot ? attentionCount : "—"}</strong><span>Shot jobs needing attention{!queueReady && hasJobSnapshot ? " (last known)" : ""}</span></div>
@@ -390,7 +394,7 @@ export function GenerateStep({
       </section>}
       {!queueReady && <p className="film-help">Workspace contains {(state.storyboards ?? []).filter(board => board.status === "complete" && board.assetId && board.assetUrl).length} saved storyboard versions. Current approval and job status require a successful refresh.</p>}
       {unplanned > 0 && shots.length > 0 && <p className="production-partial-note">{unplanned} {unplanned === 1 ? "scene has" : "scenes have"} no saved shot plan. The duration is partial, but eligible shots can still be produced.</p>}
-      <StoryboardPanel capability={capability} projectId={projectId} state={state} jobs={jobs} fresh={storyboardFresh} videoFresh={shotVideoFresh} ready={queueReady} onState={onState} refresh={refreshAfterMutation} onPlanShots={onPlanShots ?? (() => onGoToStep("script"))} initialSceneId={initialSceneId} returnContext={returnContext} onContextConsumed={onContextConsumed} onReviewCharacters={onReviewCharacters} onAppendShot={(sceneId, shotId) => void appendShots(sceneId, shotId)} onAppendScene={sceneId => void appendShots(sceneId)} assemblyBusy={Boolean(busy)} />
+      <StoryboardPanel key={directVideoMode ? "direct" : "storyboard"} directVideoMode={directVideoMode} generationMode={generationMode} capability={capability} projectId={projectId} state={state} jobs={jobs} fresh={storyboardFresh} videoFresh={shotVideoFresh} ready={queueReady} onState={onState} refresh={refreshAfterMutation} onPlanShots={onPlanShots ?? (() => onGoToStep("script"))} initialSceneId={initialSceneId} returnContext={returnContext} onContextConsumed={onContextConsumed} onReviewCharacters={onReviewCharacters} onAppendShot={(sceneId, shotId) => void appendShots(sceneId, shotId)} onAppendScene={sceneId => void appendShots(sceneId)} assemblyBusy={Boolean(busy)} />
       {shots.length > 0 && <section className="production-assembly"><div><h2>{!queueReady ? "Video readiness unavailable" : currentSelected.length ? "Add selected videos to the timeline" : "Choose videos for the timeline"}</h2>{!queueReady ? <p>Refresh live status to check selected takes before assembly.</p> : <><p>{currentSelected.length} current selected {currentSelected.length === 1 ? "take" : "takes"} · {shots.length - currentSelected.length} shots without a current selection · {included} already on the timeline{currentSelected.length && durationKnown ? ` · ${selectedDuration.toFixed(1)}s selected footage` : ""}.</p><p>{currentSelected.length === 0 ? "Select a current video take to assemble." : currentSelected.length <= included ? "All current selected shots are already on the timeline." : "Add available shots now; existing timeline edits are preserved and missing shots can be added later."}</p></>}</div><div className="flex flex-wrap gap-2"><button type="button" className="guest-pill" disabled={!queueReady || Boolean(busy) || currentSelected.length <= included} onClick={() => void appendShots(undefined, undefined, true, true)}>Assemble Film &amp; Continue</button>{state.clips?.length ? <button type="button" className="decision-next" onClick={() => onGoToStep("edit")}>Open Editor</button> : null}</div></section>}
       {historical && <details className="rounded-xl border border-[var(--line)] p-4">
         <summary className="cursor-pointer font-semibold">Earlier scene videos</summary>

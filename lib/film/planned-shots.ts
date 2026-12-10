@@ -87,6 +87,19 @@ export function plannedShotRequirements(state: StudioState, scene: StudioScene, 
   return JSON.stringify(canonical({ version: 1, shot: instructions, scene: { id: scene.id, visualAction: scene.visualAction ?? scene.description, direction: scene.direction, dialogue: scene.dialogues.filter(line => line.id && shot.dialogueIds.includes(line.id)).map(({ id, character, text }) => ({ id, character, text })) }, story: { premise: state.premise, world: state.world, visualStyle: state.visualStyle }, characters: state.characters.filter(character => shot.characterIds.includes(character.id)).map(({ id, appearance, referenceId, references, locked, generation }) => ({ id, appearance, referenceId, references, locked, ...(generation?.source === "trained" ? { generation } : {}) })), ...(shot.promptRecipe === "film-bible-9" ? {visualContext: resolveShotVisualContext(state,scene,shot),wardrobeDefaults:state.characters.filter(c=>shot.characterIds.includes(c.id)).map(c=>({id:c.id,wardrobe:c.wardrobeDefault})), priorWardrobe:state.scenes.map(s=>({id:s.id,wardrobe:s.direction?.wardrobe,shots:s.plannedShots?.map(p=>({id:p.id,wardrobe:p.wardrobe,resets:p.wardrobeResetIds}))}))} : {}) }));
 }
 
+/** Ingredients records resolved direction; raw scene-wide notes may concern other shots. */
+export function ingredientsShotRequirements(state: StudioState, scene: StudioScene, shot: PlannedShot): string {
+  const requirements = JSON.parse(plannedShotRequirements(state, scene, shot));
+  // Resolved visual context and the outer prompt provenance already contain
+  // the effective direction and wardrobe. Raw film and other-shot history can
+  // change without changing either, so exclude those derived dependencies.
+  if (requirements.scene) { delete requirements.scene.visualAction; delete requirements.scene.direction; }
+  if (requirements.story) { delete requirements.story.premise; delete requirements.story.world; }
+  delete requirements.priorWardrobe;
+  delete requirements.wardrobeDefaults;
+  return JSON.stringify(requirements);
+}
+
 export function plannedShotProblem(scene: StudioScene, shots: PlannedShot[], _allowedSeconds: readonly number[], characters: StudioCharacter[] = []): string | null {
   if (!shots.length || shots.length > 8) return "A plan needs between one and eight shots.";
   if (new Set(shots.map(shot => shot.id)).size !== shots.length) return "Shot IDs must be unique.";
