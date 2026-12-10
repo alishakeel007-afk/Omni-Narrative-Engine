@@ -14,9 +14,10 @@ import { clipProblem } from "@/lib/film/shots";
 import { clipSeconds } from "@/lib/film/duration";
 import { nativeVideoEnabled, assertLtxGenerationHealth } from "./ltx";
 import { resolveVideoGeneration } from "@/lib/film/character-generation";
-import { prepareApprovedStoryboardVideo, prepareFluxShot } from "./shot-request";
+import { planVideoConditioning, videoProductionMode } from "@/lib/film/video-production-mode";
+import { prepareApprovedStoryboardVideo, prepareDirectShotVideo, prepareIngredientsShotVideo, prepareFluxShot } from "./shot-request";
 import { storyboardRequirements } from "./storyboard-approval";
-import { plannedShotRequirements } from "@/lib/film/planned-shots";
+import { ingredientsShotRequirements, plannedShotRequirements } from "@/lib/film/planned-shots";
 import { correctionSuggestions } from "@/lib/film/quality-report";
 import { shotVideoCurrent } from "./shot-video-state";
 import { hasRetainedStoryboard } from "./storyboard-spool";
@@ -47,13 +48,13 @@ export type JobInput = {
    */
   plan?: boolean;
   storyboard?: { shotId: string; expectedRevision: number };
-  shotVideo?: { shotId: string; storyboardId: string; expectedRevision: number; providerSeconds?: number; editInstruction?: string };
+  shotVideo?: { shotId: string; storyboardId?: string; conditioningMode?: "direct" | "storyboard" | "ingredients"; expectedRevision: number; providerSeconds?: number; editInstruction?: string; referenceDescriptionOverride?: string; seed?: number };
   correction?: { takeId: string; evaluationId: string; characterId: string };
 };
 export type JobSnapshot = {
   instructions?: string;
   correction?: ShotCorrectionProvenance;
-  shotVideo?: { takeId: string; shotId: string; storyboardId: string; fingerprint: string; request: Awaited<ReturnType<typeof prepareApprovedStoryboardVideo>>["request"]; provenance: Awaited<ReturnType<typeof prepareApprovedStoryboardVideo>>["provenance"] };
+  shotVideo?: { takeId: string; shotId: string; storyboardId?: string; conditioningMode?: "direct" | "storyboard" | "ingredients"; fingerprint: string; request: Awaited<ReturnType<typeof prepareApprovedStoryboardVideo>>["request"] | Awaited<ReturnType<typeof prepareDirectShotVideo>>["request"] | Awaited<ReturnType<typeof prepareIngredientsShotVideo>>["request"]; provenance: Awaited<ReturnType<typeof prepareApprovedStoryboardVideo>>["provenance"] | Awaited<ReturnType<typeof prepareDirectShotVideo>>["provenance"] | Awaited<ReturnType<typeof prepareIngredientsShotVideo>>["provenance"] };
   storyboard?: { versionId: string; shotId: string; fingerprint: string; request: Awaited<ReturnType<typeof prepareFluxShot>>["request"]; provenance: Awaited<ReturnType<typeof prepareFluxShot>>["provenance"] };
   state: StudioState;
   requirements: string;
@@ -181,7 +182,7 @@ export async function enqueueSceneJob(
     const target = (existing.snapshot as unknown as JobSnapshot).storyboard;
     const videoTarget = (existing.snapshot as unknown as JobSnapshot).shotVideo;
     const oldCorrection = (existing.snapshot as unknown as JobSnapshot).correction;
-    if (existing.userId !== userId || existing.text !== input.text || (target?.shotId ?? null) !== (input.storyboard?.shotId ?? null) || (videoTarget?.shotId ?? null) !== (input.shotVideo?.shotId ?? null) || (videoTarget?.storyboardId ?? null) !== (input.shotVideo?.storyboardId ?? null) || (input.shotVideo?.providerSeconds !== undefined && videoTarget?.request?.seconds !== input.shotVideo.providerSeconds) || ((videoTarget?.provenance as { editInstruction?: string } | undefined)?.editInstruction ?? null) !== (input.shotVideo?.editInstruction?.trim() ?? null) || (oldCorrection?.originalTakeId ?? null) !== (input.correction?.takeId ?? null) || (oldCorrection?.evaluationId ?? null) !== (input.correction?.evaluationId ?? null) || (oldCorrection?.characterId ?? null) !== (input.correction?.characterId ?? null) || ((input.storyboard || input.shotVideo) && existing.sceneId !== input.sceneId))
+    if (existing.userId !== userId || existing.text !== input.text || (target?.shotId ?? null) !== (input.storyboard?.shotId ?? null) || (videoTarget?.shotId ?? null) !== (input.shotVideo?.shotId ?? null) || (videoTarget?.storyboardId ?? null) !== (input.shotVideo?.storyboardId ?? null) || (["direct", "ingredients"].includes(videoTarget?.conditioningMode ?? "")) !== (input.shotVideo?.conditioningMode === "direct") || (input.shotVideo?.providerSeconds !== undefined && videoTarget?.request?.seconds !== input.shotVideo.providerSeconds) || ((videoTarget?.provenance as { editInstruction?: string } | undefined)?.editInstruction ?? null) !== (input.shotVideo?.editInstruction?.trim() ?? null) || (oldCorrection?.originalTakeId ?? null) !== (input.correction?.takeId ?? null) || (oldCorrection?.evaluationId ?? null) !== (input.correction?.evaluationId ?? null) || (oldCorrection?.characterId ?? null) !== (input.correction?.characterId ?? null) || ((input.storyboard || input.shotVideo) && existing.sceneId !== input.sceneId))
       throw new StudioError(
         "This submission key belongs to another request.",
         409,
@@ -230,13 +231,27 @@ export async function enqueueSceneJob(
     if (input.storyboard || input.kind !== "video" || !input.sceneId || input.sceneId !== scene.id || input.threadId || input.parentJobId || input.parentTakeId) throw new StudioError("A shot video requires its scene and approved storyboard.");
     if (input.shotVideo.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before generating a shot video.", 409);
     try {
-      const prepared = await prepareApprovedStoryboardVideo({ userId, workspaceId, sceneId: scene.id, shotId: input.shotVideo.shotId, storyboardId: input.shotVideo.storyboardId, expectedRevision: input.shotVideo.expectedRevision, providerSeconds: input.shotVideo.providerSeconds, correction, editInstruction: input.shotVideo.editInstruction });
+      const directMode = input.shotVideo.conditioningMode === "direct";
       const shot = scene.plannedShots?.find(item => item.id === input.shotVideo!.shotId);
-      if (!shot || prepared.provenance.requirementsSnapshot !== plannedShotRequirements(loaded.state, scene, shot)) throw new StudioError("The shot changed while preparing the request.", 409);
-      shotVideo = { takeId: input.requestId, shotId: shot.id, storyboardId: input.shotVideo.storyboardId, fingerprint: prepared.fingerprint, request: prepared.request, provenance: prepared.provenance };
+      if (!shot) throw new StudioError("Shot not found.", 404);
+      const mode = videoProductionMode(process.env.STUDIO_VIDEO_GENERATION_MODE, process.env.STUDIO_DIRECT_VIDEO_MODE);
+      const planned = planVideoConditioning(mode, loaded.state.characters, shot.characterIds);
+      if (input.shotVideo.conditioningMode === "storyboard" && planned.conditioning !== "storyboard") throw new StudioError("The requested video conditioning does not match the current production mode. Refresh and review the shot.", 409);
+      if (input.shotVideo.conditioningMode === "ingredients" && planned.conditioning !== "ingredients") throw new StudioError("The requested Ingredients conditioning does not match the current shot routing. Refresh and review the shot.", 409);
+      if ((planned.conditioning !== "storyboard") !== directMode) throw new StudioError("The requested video conditioning does not match the current production mode. Refresh and review the shot.", 409);
+      if (directMode && input.shotVideo.storyboardId) throw new StudioError("Direct video cannot use a storyboard.");
+      if (!directMode && !input.shotVideo.storyboardId) throw new StudioError("Select and approve a storyboard first.");
+      if (planned.conditioning !== "ingredients" && input.shotVideo.referenceDescriptionOverride !== undefined) throw new StudioError("A reference-description override is only valid for an Ingredients-conditioned shot.", 400);
+      if (planned.conditioning !== "ingredients" && input.shotVideo.seed !== undefined) throw new StudioError("A generation seed override is only valid for an Ingredients-conditioned shot.", 400);
+      const common = { userId, workspaceId, sceneId: scene.id, shotId: input.shotVideo.shotId, expectedRevision: input.shotVideo.expectedRevision, providerSeconds: input.shotVideo.providerSeconds, correction, editInstruction: input.shotVideo.editInstruction, referenceDescriptionOverride: input.shotVideo.referenceDescriptionOverride, seed: input.shotVideo.seed };
+      const prepared = planned.conditioning === "ingredients" ? await prepareIngredientsShotVideo(common) : directMode ? await prepareDirectShotVideo(common) : await prepareApprovedStoryboardVideo({ ...common, storyboardId: input.shotVideo.storyboardId! });
+      if (!shot || prepared.provenance.requirementsSnapshot !== (planned.conditioning === "ingredients" ? ingredientsShotRequirements(loaded.state, scene, shot) : plannedShotRequirements(loaded.state, scene, shot))) throw new StudioError("The shot changed while preparing the request.", 409);
+      shotVideo = { takeId: input.requestId, shotId: shot.id, ...(directMode ? { conditioningMode: planned.conditioning === "ingredients" ? "ingredients" as const : "direct" as const } : { storyboardId: input.shotVideo.storyboardId }), fingerprint: prepared.fingerprint, request: prepared.request, provenance: prepared.provenance };
     } catch (error) { if (error instanceof StudioError) throw error; throw new StudioError(error instanceof Error ? error.message : "Shot video could not be prepared.", 400); }
   }
   if (input.storyboard) {
+    const mode = videoProductionMode(process.env.STUDIO_VIDEO_GENERATION_MODE, process.env.STUDIO_DIRECT_VIDEO_MODE);
+    if (mode === "direct" || mode === "reference") throw new StudioError("Storyboard generation is disabled in this production mode.", 409);
     if (input.kind !== "image" || !input.sceneId || input.sceneId !== scene.id) throw new StudioError("A storyboard needs its scene and image target.");
     if (input.storyboard.expectedRevision !== loaded.state.revision) throw new StudioError("This project changed. Reload before generating a storyboard.", 409);
     const shot = scene.plannedShots?.find(item => item.id === input.storyboard!.shotId);
@@ -318,7 +333,7 @@ export async function enqueueSceneJob(
     const problem = sceneReferenceProblem(loaded.state, scene);
     if (problem) throw new StudioError(problem);
   }
-  if (kind === "video" && nativeVideoEnabled()) {
+  if (kind === "video" && nativeVideoEnabled() && shotVideo?.conditioningMode !== "ingredients") {
     const visibleIds = shotVideo ? scene.plannedShots!.find(shot => shot.id === shotVideo.shotId)!.characterIds : scene.characterIds;
     await assertLtxGenerationHealth(resolveVideoGeneration(loaded.state.characters, visibleIds), clipFrames(shotVideo?.request.seconds ?? scene.requestedSeconds ?? loaded.state.clipSeconds));
   }
@@ -349,7 +364,7 @@ export async function enqueueSceneJob(
         if (replay) {
           const old = replay.snapshot as unknown as JobSnapshot | null;
           if ((old?.instructions ?? "") !== (input.instructions ?? "") || (old?.plan === false) !== (input.plan === false)) throw new StudioError("This submission key belongs to another request.", 409);
-          if (replay.userId !== userId || replay.text !== input.text || replay.sceneId !== scene.id || (old?.storyboard?.shotId ?? null) !== (storyboard?.shotId ?? null) || (old?.shotVideo?.shotId ?? null) !== (shotVideo?.shotId ?? null) || (old?.shotVideo?.storyboardId ?? null) !== (shotVideo?.storyboardId ?? null) || (old?.shotVideo?.request?.seconds ?? null) !== (shotVideo?.request?.seconds ?? null) || (old?.correction?.originalTakeId ?? null) !== (input.correction?.takeId ?? null) || (old?.correction?.evaluationId ?? null) !== (input.correction?.evaluationId ?? null) || (old?.correction?.characterId ?? null) !== (input.correction?.characterId ?? null)) throw new StudioError("This submission key belongs to another request.", 409);
+          if (replay.userId !== userId || replay.text !== input.text || replay.sceneId !== scene.id || (old?.storyboard?.shotId ?? null) !== (storyboard?.shotId ?? null) || (old?.shotVideo?.shotId ?? null) !== (shotVideo?.shotId ?? null) || (old?.shotVideo?.storyboardId ?? null) !== (shotVideo?.storyboardId ?? null) || (old?.shotVideo?.conditioningMode ?? "storyboard") !== (shotVideo?.conditioningMode ?? "storyboard") || (old?.shotVideo?.request?.seconds ?? null) !== (shotVideo?.request?.seconds ?? null) || (old?.correction?.originalTakeId ?? null) !== (input.correction?.takeId ?? null) || (old?.correction?.evaluationId ?? null) !== (input.correction?.evaluationId ?? null) || (old?.correction?.characterId ?? null) !== (input.correction?.characterId ?? null)) throw new StudioError("This submission key belongs to another request.", 409);
           return replay;
         }
         const active = await tx.filmSceneJob.findMany({ where: { workspaceId, sceneId: scene.id, status: { in: activeJobs } }, select: { snapshot: true } });
@@ -497,7 +512,7 @@ export async function enqueueSceneJob(
           workspaceId_requestId: { workspaceId, requestId: input.requestId },
         },
       });
-      if (replay?.userId === userId && replay.text === input.text && ((replay.snapshot as unknown as JobSnapshot).storyboard?.shotId ?? null) === (input.storyboard?.shotId ?? null) && ((replay.snapshot as unknown as JobSnapshot).shotVideo?.shotId ?? null) === (input.shotVideo?.shotId ?? null) && ((replay.snapshot as unknown as JobSnapshot).shotVideo?.storyboardId ?? null) === (input.shotVideo?.storyboardId ?? null) && ((replay.snapshot as unknown as JobSnapshot).shotVideo?.request?.seconds ?? null) === (shotVideo?.request?.seconds ?? null) && ((replay.snapshot as unknown as JobSnapshot).correction?.originalTakeId ?? null) === (input.correction?.takeId ?? null) && ((replay.snapshot as unknown as JobSnapshot).correction?.evaluationId ?? null) === (input.correction?.evaluationId ?? null) && ((replay.snapshot as unknown as JobSnapshot).correction?.characterId ?? null) === (input.correction?.characterId ?? null) && (!(input.storyboard || input.shotVideo) || replay.sceneId === input.sceneId))
+      if (replay?.userId === userId && replay.text === input.text && ((replay.snapshot as unknown as JobSnapshot).storyboard?.shotId ?? null) === (input.storyboard?.shotId ?? null) && ((replay.snapshot as unknown as JobSnapshot).shotVideo?.shotId ?? null) === (input.shotVideo?.shotId ?? null) && ((replay.snapshot as unknown as JobSnapshot).shotVideo?.storyboardId ?? null) === (input.shotVideo?.storyboardId ?? null) && (["direct", "ingredients"].includes((replay.snapshot as unknown as JobSnapshot).shotVideo?.conditioningMode ?? "") === (input.shotVideo?.conditioningMode === "direct")) && ((replay.snapshot as unknown as JobSnapshot).shotVideo?.request?.seconds ?? null) === (shotVideo?.request?.seconds ?? null) && ((replay.snapshot as unknown as JobSnapshot).correction?.originalTakeId ?? null) === (input.correction?.takeId ?? null) && ((replay.snapshot as unknown as JobSnapshot).correction?.evaluationId ?? null) === (input.correction?.evaluationId ?? null) && ((replay.snapshot as unknown as JobSnapshot).correction?.characterId ?? null) === (input.correction?.characterId ?? null) && (!(input.storyboard || input.shotVideo) || replay.sceneId === input.sceneId))
         return replay;
     }
     throw error;

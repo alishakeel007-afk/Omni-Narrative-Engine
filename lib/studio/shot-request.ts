@@ -11,8 +11,12 @@ import { verifyStoryboardAsset } from "./storyboard-asset";
 import { resolveShotVisualContext } from "@/lib/film/shot-visual-context";
 import { trainedShotCompositionProblem } from "@/lib/film/character-generation";
 import { estimateSpokenSeconds, speechBudgetSeconds } from "@/lib/film/dialogue";
+import { prepareIngredientsReferenceSheet } from "./ingredients-reference-sheet";
+import { getEnvValue } from "@/lib/env";
+import { assertIngredientsHealth, getIngredientsProfileDimensions, resolveIngredientsProfile } from "./ingredients-provider";
+import { ingredientsShotRequirements } from "@/lib/film/planned-shots";
 
-function assertVisualContext(state: Parameters<typeof resolveShotVisualContext>[0], scene: Parameters<typeof resolveShotVisualContext>[1], shot: Parameters<typeof resolveShotVisualContext>[2]) {
+export function assertVisualContext(state: Parameters<typeof resolveShotVisualContext>[0], scene: Parameters<typeof resolveShotVisualContext>[1], shot: Parameters<typeof resolveShotVisualContext>[2]) {
   if (shot.promptRecipe !== "film-bible-9") return;
   const warnings = resolveShotVisualContext(state,scene,shot).warnings;
   if (shot.castReview) warnings.push("Confirm the visible cast in the shot editor before production.");
@@ -66,6 +70,107 @@ export async function prepareLtxShot(input: { userId: string; workspaceId: strin
   const request = { generationRoute, prompt: built.prompt, imageUrl: take.url, identity, continuityKey: built.provenance.requirementsSnapshot, seconds: shot.expectedSeconds };
   const provenance = { ...built.provenance, generationRoute, prompt: built.prompt, conditioningAssetIds: [take.id], requestedFrames: clipFrames(shot.expectedSeconds) };
   return { request, provenance, fingerprint: createHash("sha256").update(JSON.stringify(provenance)).digest("hex") };
+}
+
+/** Prepare an image-free shot request without changing or consuming storyboard approvals. */
+export async function prepareDirectShotVideo(input: { userId: string; workspaceId: string; sceneId: string; shotId: string; expectedRevision: number; providerSeconds?: number; correction?: ShotPromptCorrection; editInstruction?: string }) {
+  const { state } = await loadStudio(input.userId, input.workspaceId);
+  if (state.revision !== input.expectedRevision) throw new Error("Workspace changed; reload before generating.");
+  const scene = state.scenes.find(item => item.id === input.sceneId);
+  const shot = scene?.plannedShots?.find(item => item.id === input.shotId);
+  if (!scene || !shot) throw new Error("Shot not found in this workspace.");
+  assertVisualContext(state, scene, shot);
+  const duration = shotProviderDuration(shot.expectedSeconds);
+  if (!duration) throw new Error(clipLengthProblem(shot.expectedSeconds) || "This duration is not supported by the provider.");
+  if (duration.requiresTrimReview && input.providerSeconds !== duration.providerSeconds) throw new Error(`This ${shot.expectedSeconds}s shot requires explicit confirmation of a ${duration.providerSeconds}s provider request and later trim review.`);
+  if (input.providerSeconds !== undefined && input.providerSeconds !== duration.providerSeconds) throw new Error("The confirmed provider duration has changed. Review the request again.");
+  const built = buildShotPrompt({ state, scene, shot, provider: "modal-ltx", kind: "video", conditioningMode: "direct" });
+  const corrected = input.correction ? buildShotPrompt({ state, scene, shot, provider: "modal-ltx", kind: "video", conditioningMode: "direct", correction: input.correction }) : built;
+  const generationRoute = resolveVideoGeneration(state.characters, shot.characterIds);
+  const identity = state.characters.filter(character => shot.characterIds.includes(character.id)).map(identityProfile);
+  const editInstruction = input.editInstruction?.trim();
+  const finalPrompt = editInstruction ? `${corrected.prompt}\nRequested revision (change only this; keep the cast, dialogue, duration and everything else unchanged): ${editInstruction}` : corrected.prompt;
+  const request = { generationRoute, prompt: finalPrompt, identity, continuityKey: built.provenance.requirementsSnapshot, seconds: duration.providerSeconds, intendedSeconds: shot.expectedSeconds, requestedFrames: duration.frames, fps: duration.fps, requiresTrimReview: duration.requiresTrimReview };
+  const provenance = { ...built.provenance, generationRoute, prompt: built.prompt, conditioningAssetIds: [] as string[], requestedFrames: duration.frames };
+  return { request, provenance: { ...provenance, prompt: finalPrompt, ...(editInstruction ? { editInstruction } : {}) }, fingerprint: createHash("sha256").update(JSON.stringify(provenance)).digest("hex") };
+}
+
+/** Resolve the approved owner-scoped reference once; no provider image is generated. */
+export async function prepareIngredientsShotVideo(input: { userId: string; workspaceId: string; sceneId: string; shotId: string; expectedRevision: number; providerSeconds?: number; correction?: ShotPromptCorrection; editInstruction?: string; referenceDescriptionOverride?: string; generationProfile?: string; seed?: number }) {
+  const { state } = await loadStudio(input.userId, input.workspaceId);
+  if (state.revision !== input.expectedRevision) throw new Error("Workspace changed; reload before generating.");
+  const scene = state.scenes.find(item => item.id === input.sceneId);
+  const shot = scene?.plannedShots?.find(item => item.id === input.shotId);
+  if (!scene || !shot) throw new Error("Shot not found in this workspace.");
+  assertVisualContext(state, scene, shot);
+  if (shot.characterIds.length !== 1) throw new Error("Reference-conditioned video currently supports exactly one visible character per shot.");
+  const character = state.characters.find(item => item.id === shot.characterIds[0]);
+  if (!character || character.generation?.source === "trained" || !character.locked || !character.referenceId) throw new Error("Select and lock an approved reference for this character before generating video.");
+  const duration = shotProviderDuration(shot.expectedSeconds);
+  if (!duration || duration.frames !== 121 || (duration.requiresTrimReview && input.providerSeconds !== duration.providerSeconds) || (input.providerSeconds !== undefined && input.providerSeconds !== duration.providerSeconds)) throw new Error("Reference-conditioned video currently requires a reviewed 121-frame, 24 FPS shot duration.");
+  const adapterSha256 = getEnvValue(["STUDIO_LTX_INGREDIENTS_ADAPTER_SHA256"]);
+  const generationProfile = resolveIngredientsProfile(input.generationProfile);
+  const endpoint = await assertIngredientsHealth(adapterSha256, generationProfile);
+  const reference = await referenceData(input.workspaceId, character.referenceId);
+  if (!reference.data || !/^image\/(png|jpeg|webp)$/.test(reference.mimeType)) throw new Error("The approved character reference is unavailable or invalid.");
+  const sheet = await prepareIngredientsReferenceSheet({ character, referenceId: character.referenceId, data: Buffer.from(reference.data, "base64") });
+  const referenceDescriptionOverride = input.referenceDescriptionOverride?.trim();
+  if (input.referenceDescriptionOverride !== undefined && (!referenceDescriptionOverride || referenceDescriptionOverride.length > 4000)) throw new Error("The per-request reference description must contain 1 to 4000 characters.");
+  if (input.seed !== undefined && (!Number.isInteger(input.seed) || input.seed < 0 || input.seed > 0xffffffff)) throw new Error("The Ingredients seed must be an unsigned 32-bit integer.");
+  const promptState = referenceDescriptionOverride
+    ? { ...state, characters: state.characters.map(item => item.id === character.id ? { ...item, appearance: referenceDescriptionOverride } : item) }
+    : state;
+  const base = buildShotPrompt({ state: promptState, scene, shot, provider: "modal-ltx", kind: "video", conditioningMode: "direct" });
+  const corrected = input.correction ? buildShotPrompt({ state: promptState, scene, shot, provider: "modal-ltx", kind: "video", conditioningMode: "direct", correction: input.correction }) : base;
+  const edit = input.editInstruction?.trim();
+  const prompt = edit ? `${corrected.prompt}\nRequested revision (change only this; keep the cast, dialogue, duration and everything else unchanged): ${edit}` : corrected.prompt;
+  const generationRoute = resolveVideoGeneration(state.characters, shot.characterIds);
+  const identity = [identityProfile(character)];
+  const requirementsSnapshot = ingredientsShotRequirements(state, scene, shot);
+  const size = getIngredientsProfileDimensions(generationProfile);
+  const request = {
+    generationRoute,
+    prompt,
+    identity,
+    continuityKey: requirementsSnapshot,
+    seconds: duration.providerSeconds,
+    intendedSeconds: shot.expectedSeconds,
+    requestedFrames: 121,
+    fps: 24,
+    width: size.width,
+    height: size.height,
+    generationProfile,
+    referenceDescription: `Portrait of ${character.name}: ${referenceDescriptionOverride ?? character.appearance}`,
+    ...(endpoint.configuration ? { generationConfiguration: endpoint.configuration } : {}),
+    ...(input.seed !== undefined ? { seed: input.seed } : {}),
+    requiresTrimReview: duration.requiresTrimReview,
+  };
+  const provenance = {
+    ...base.provenance,
+    identityRevisions: base.provenance.identityRevisions.map(revision => revision.characterId === character.id ? { ...revision, key: identityProfile(character).key } : revision),
+    savedRequirementsRevision: null,
+    requirementsSnapshot,
+    generationRoute,
+    prompt: base.prompt,
+    conditioning: "ingredients-reference",
+    conditioningAssetIds: [character.referenceId],
+    requestedFrames: 121,
+    ingredients: {
+      ...sheet.requirements,
+      sheetFingerprint: sheet.fingerprint,
+      adapterSha256,
+      adapterRevision: "e7ab724d46630b9f8b974c7ed807826ab040f4e6",
+      baseModel: "Lightricks/LTX-2.5",
+      baseRevision: "49b093a39c19169a8a81721dcc541e07e945232f",
+      transformer: "distilled",
+      requirementsVersion: "ingredients-v2",
+      generationProfile,
+      ...(endpoint.configuration ? { generationConfiguration: endpoint.configuration } : {}),
+      ...(referenceDescriptionOverride ? { referenceDescriptionOverride } : {}),
+      ...(input.seed !== undefined ? { seed: input.seed } : {}),
+    },
+  };
+  return { request, provenance: { ...provenance, prompt, ...(edit ? { editInstruction: edit } : {}) }, fingerprint: createHash("sha256").update(JSON.stringify(provenance)).digest("hex") };
 }
 
 /** Prepare a future shot job only from an explicitly selected, current storyboard. */

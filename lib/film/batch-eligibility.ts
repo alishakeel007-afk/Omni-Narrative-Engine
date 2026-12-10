@@ -2,9 +2,11 @@ import type { StudioScene, StudioState } from "@/types/studio";
 import { selectShotReferences } from "./shot-prompt";
 import { visibleCastWarnings } from "./planned-shots";
 import { clipLengthProblem, type ClipCapability } from "./duration";
+import { shotProviderDuration } from "./duration";
+import { planVideoConditioning, type VideoProductionMode } from "./video-production-mode";
 
 export type BatchKind = "storyboard" | "video";
-export function sceneBatchEligibility(state: StudioState, scene: StudioScene, jobs: { sceneId: string; status: string; storyboardShotId?: string | null; shotVideoShotId?: string | null }[], fresh: Record<string, boolean>, videoFresh: Record<string, boolean>, kind: BatchKind, capability?: ClipCapability) {
+export function sceneBatchEligibility(state: StudioState, scene: StudioScene, jobs: { sceneId: string; status: string; storyboardShotId?: string | null; shotVideoShotId?: string | null }[], fresh: Record<string, boolean>, videoFresh: Record<string, boolean>, kind: BatchKind, capability?: ClipCapability, directMode = false, productionMode?: VideoProductionMode) {
   return (scene.plannedShots ?? []).map(shot => {
     const related = jobs.filter(job => job.sceneId === scene.id && (kind === "storyboard" ? job.storyboardShotId === shot.id : job.shotVideoShotId === shot.id));
     const latest = related.at(-1);
@@ -18,11 +20,23 @@ export function sceneBatchEligibility(state: StudioState, scene: StudioScene, jo
       else if (selectShotReferences(shot.characterIds.flatMap(id => state.characters.find(c => c.id === id) ?? []), 4, shot.referenceIds).limitations.length) reason = "Character references are incomplete";
     } else {
       const board = (state.storyboards ?? []).find(item => item.id === state.selectedStoryboards?.[JSON.stringify([scene.id, shot.id])] && item.sceneId === scene.id && item.shotId === shot.id);
+      const conditioning: "storyboard" | "direct" | "ingredients" = productionMode ? planVideoConditioning(productionMode, state.characters, shot.characterIds).conditioning : (directMode ? "direct" : "storyboard");
       if (clipLengthProblem(shot.expectedSeconds, capability)) reason = "Review this duration and request video from its shot inspector";
-      else if (!board?.approvedAt) reason = "Storyboard is not approved";
-      else if (!board.approvedFingerprint || board.approvedFingerprint !== board.fingerprint || !fresh[board.id]) reason = "Storyboard approval is stale";
-      else if (!board.assetId || !board.assetUrl) reason = "Storyboard image is unavailable";
-      else if ((state.shotVideoTakes ?? []).some(take => take.sceneId === scene.id && take.shotId === shot.id && take.status === "complete" && take.assetId && take.assetUrl && videoFresh[take.id])) reason = "Current video already exists";
+      else if (conditioning !== "storyboard" && shot.promptRecipe !== "film-bible-9") reason = "Review and update this shot to the current visual plan first";
+      else if (conditioning === "storyboard" && !board?.approvedAt) reason = "Storyboard is not approved";
+      else if (conditioning === "storyboard" && board && (!board.approvedFingerprint || board.approvedFingerprint !== board.fingerprint || !fresh[board.id])) reason = "Storyboard approval is stale";
+      else if (conditioning === "storyboard" && board && (!board.assetId || !board.assetUrl)) reason = "Storyboard image is unavailable";
+      else if ((state.shotVideoTakes ?? []).some(take => take.sceneId === scene.id && take.shotId === shot.id && take.status === "complete" && take.assetId && take.assetUrl && videoFresh[take.id] && ((conditioning === "storyboard" && take.conditioningMode !== "direct" && take.conditioningMode !== "ingredients") || (conditioning === "direct" && take.conditioningMode === "direct") || (conditioning === "ingredients" && take.conditioningMode === "ingredients")))) reason = "Current video already exists";
+      else if (conditioning === "ingredients") {
+        const duration = shotProviderDuration(shot.expectedSeconds, capability);
+        if (shot.characterIds.length !== 1) reason = "Ingredients supports exactly one visible ordinary character";
+        else {
+          const character = state.characters.find(item => item.id === shot.characterIds[0]);
+          if (!character || character.generation?.source === "trained") reason = "Ingredients applies only to ordinary or AI-generated characters";
+          else if (!character.locked || !character.referenceId) reason = "Approve and lock a character reference before Ingredients generation";
+          else if (!duration || duration.frames !== 121 || duration.fps !== 24) reason = "Ingredients requires a 121-frame, 24 FPS shot";
+        }
+      }
     }
     return { shotId: shot.id, reason };
   });

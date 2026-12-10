@@ -1,0 +1,25 @@
+﻿const assert=require('node:assert/strict');
+const {loadTs}=require('../scripts/test-studio.cjs');
+const {trainedCharacters}=loadTs('lib/film/character-generation.ts');
+const {shotVideoCurrent,selectedShotVideosInOrder}=loadTs('lib/studio/shot-video-state.ts');
+const reg=trainedCharacters[0];
+const person={id:'a',name:'Ali',appearance:'Dark hair',locked:false,generation:{source:'trained',characterId:reg.id,artifactId:reg.artifactId,artifactVersion:reg.artifactVersion}};
+const shot={id:'p',sceneId:'s',promptRecipe:'film-bible-9',startingFrame:'Ali sits at a table.',visualAction:'Ali lifts the cup.',camera:'Medium shot',characterIds:['a'],dialogueIds:[],wardrobe:{},referenceIds:[],expectedSeconds:5};
+const scene={id:'s',title:'Room',description:'Ali sits at a table',visualAction:'Ali lifts the cup',characterIds:['a'],dialogues:[],direction:{location:'Small room',timeOfDay:'night',lighting:'warm lamplight'},takes:[],plannedShots:[shot]};
+const state={revision:3,title:'Film',premise:'Arrival',world:'Room',characters:[person],scenes:[scene]};
+const {prepareDirectShotVideo}=loadTs('lib/studio/shot-request.ts',{'./store':{loadStudio:async()=>({state})}});
+(async()=>{
+ const input={userId:'u',workspaceId:'w',sceneId:'s',shotId:'p',expectedRevision:3};
+ const result=await prepareDirectShotVideo(input);
+ assert(!('imageUrl' in result.request)); assert.equal(result.request.generationRoute.workflow,'dev-character'); assert.equal(result.request.generationRoute.characters[0].artifactVersion,reg.artifactVersion);
+ assert.equal(result.provenance.conditioning,'text-only'); assert.deepEqual(result.provenance.conditioningAssetIds,[]); assert.equal(result.request.requestedFrames,121);
+ const take={id:'v',sceneId:'s',shotId:'p',conditioningMode:'direct',fingerprint:result.fingerprint,generationRoute:result.request.generationRoute,requestedFrames:121};
+ state.shotVideoTakes=[take];state.selectedShotVideos={'["s","p"]':'v'};
+ assert(shotVideoCurrent(state,take));assert.equal(selectedShotVideosInOrder(state)[0].id,'v');
+ shot.camera='Close';assert(!shotVideoCurrent(state,take));shot.camera='Medium shot';
+ person.generation.artifactVersion='wrong';assert(!shotVideoCurrent(state,take)); await assert.rejects(()=>prepareDirectShotVideo(input),/registration changed/);
+ person.generation={source:'ai'};const ordinary=await prepareDirectShotVideo(input);assert.equal(ordinary.request.generationRoute.workflow,'distilled');assert(!('imageUrl' in ordinary.request));
+ shot.startingFrame='';await assert.rejects(()=>prepareDirectShotVideo(input),/Review shot direction/);shot.startingFrame='Ali sits at a table.';
+ shot.promptRecipe='film-bible-8';await assert.rejects(()=>prepareDirectShotVideo(input),/reviewed v9/);
+ console.log('PASS: image-free request, immutable trained routing, direct take freshness and selection.');
+})().catch(e=>{console.error(e);process.exitCode=1});

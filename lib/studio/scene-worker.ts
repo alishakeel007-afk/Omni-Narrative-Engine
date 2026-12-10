@@ -6,14 +6,16 @@ import { archiveTake, magicHour, startMedia } from "./media";
 import { pollQwenImage } from "./qwen";
 import { pollLtxVideo, mediaSource, startLtxVideo } from "./ltx";
 import { reviewTake } from "./continuity";
-import { loadStudio, saveStudio, StudioError } from "./store";
+import { loadStudio, saveStudio, referenceData, StudioError } from "./store";
+import { prepareIngredientsReferenceSheet } from "./ingredients-reference-sheet";
+import { submitIngredientsVideo, pollAndArchiveIngredientsVideo } from "./ingredients-provider";
 import { startCloudflareImage, archiveRetainedCloudflareImage } from "./cloudflare";
 import { hasRetainedStoryboard, markStoryboardPublished, cleanupPublishedStoryboards, assertStoryboardSpoolCapacity } from "./storyboard-spool";
 import { storyboardApprovalCurrent, storyboardRequirements } from "./storyboard-approval";
 import { verifyStoryboardAsset } from "./storyboard-asset";
 import { assertGeneratedMediaStorage } from "@/lib/supabase-storage";
 import { buildShotPrompt } from "@/lib/film/shot-prompt";
-import { plannedShotRequirements } from "@/lib/film/planned-shots";
+import { ingredientsShotRequirements, plannedShotRequirements } from "@/lib/film/planned-shots";
 import { shotVideoCurrent as takeIsCurrent } from "./shot-video-state";
 import { correctionSuggestions } from "@/lib/film/quality-report";
 import type { StudioScene, StudioState } from "@/types/studio";
@@ -26,6 +28,7 @@ import { assertAccountActive } from "@/lib/admin/account-policy";
 import { createWorkerPoller, singleFlight } from "./worker-polling";
 import { resolveVideoGeneration, sameVideoGeneration } from "@/lib/film/character-generation";
 import { createDatabaseRecovery } from "./database-recovery";
+import { assertVisualContext } from "./shot-request";
 
 const LEASE_MS = 300000;
 const terminal = [
@@ -37,10 +40,37 @@ const terminal = [
   "blocked",
 ];
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+type ShotVideoRequest = NonNullable<JobSnapshot["shotVideo"]>["request"];
+type IngredientsShotRequest = Extract<ShotVideoRequest, { referenceDescription: string }>;
+function isIngredientsShotRequest(request: ShotVideoRequest): request is IngredientsShotRequest {
+  return "referenceDescription" in request && typeof request.referenceDescription === "string";
+}
 function shotVideoCurrent(state: StudioState, scene: StudioScene, target: NonNullable<JobSnapshot["shotVideo"]>, correction?: JobSnapshot["correction"]) {
   const shot = scene.plannedShots?.find(item => item.id === target.shotId);
+  if (target.conditioningMode === "direct" || target.conditioningMode === "ingredients") {
+    if (!shot || target.storyboardId || ("imageUrl" in target.request && target.request.imageUrl)) return false;
+    if (target.conditioningMode === "ingredients" && "ingredients" in target.provenance) {
+      const requestSeed = isIngredientsShotRequest(target.request) ? target.request.seed : undefined;
+      if (requestSeed !== target.provenance.ingredients.seed) return false;
+    }
+    try { assertVisualContext(state, scene, shot); } catch { return false; }
+    const route = resolveVideoGeneration(state.characters, shot.characterIds);
+    if (!target.request.generationRoute || !sameVideoGeneration(route, target.request.generationRoute)) return false;
+    const ingredientsProvenance = target.conditioningMode === "ingredients" && "ingredients" in target.provenance
+      ? target.provenance.ingredients
+      : undefined;
+    const identityOverride = ingredientsProvenance?.referenceDescriptionOverride ? ingredientsProvenance : undefined;
+    const promptState = identityOverride
+      ? { ...state, characters: state.characters.map(character => character.id === identityOverride.characterId ? { ...character, appearance: identityOverride.referenceDescriptionOverride! } : character) }
+      : state;
+    const built = buildShotPrompt({ state: promptState, scene, shot, provider: "modal-ltx", kind: "video", conditioningMode: "direct", correction });
+    const edit = "editInstruction" in target.provenance ? target.provenance.editInstruction : undefined;
+    const prompt = edit ? `${built.prompt}\nRequested revision (change only this; keep the cast, dialogue, duration and everything else unchanged): ${edit}` : built.prompt;
+    const requirements = target.conditioningMode === "ingredients" && "ingredients" in target.provenance && target.provenance.ingredients.requirementsVersion === "ingredients-v2" ? ingredientsShotRequirements(state, scene, shot) : plannedShotRequirements(state, scene, shot);
+    return requirements === target.provenance.requirementsSnapshot && prompt === target.request.prompt;
+  }
   const board = state.storyboards?.find(item => item.id === target.storyboardId && item.sceneId === scene.id && item.shotId === target.shotId);
-  if (!shot || !board || !board.approvedAt || !board.approvedFingerprint || board.assetUrl !== target.request.imageUrl || state.selectedStoryboards?.[JSON.stringify([scene.id, shot.id])] !== board.id) return false;
+  if (!shot || !board || !board.approvedAt || !board.approvedFingerprint || !("imageUrl" in target.request) || board.assetUrl !== target.request.imageUrl || state.selectedStoryboards?.[JSON.stringify([scene.id, shot.id])] !== board.id) return false;
   const route = resolveVideoGeneration(state.characters, shot.characterIds);
   if (target.request.generationRoute && !sameVideoGeneration(route, target.request.generationRoute)) return false;
   if (!target.request.generationRoute && route.workflow !== "distilled") return false;
@@ -319,12 +349,60 @@ export async function runSceneJob(
       if (snapshot.shotVideo) {
         const target = snapshot.shotVideo;
         if (!shotVideoCurrent(current.state, currentScene, target, snapshot.correction)) { await update({ status: "stale", error: "Storyboard approval or shot requirements changed before generation." }); return; }
-        const board = current.state.storyboards!.find(item => item.id === target.storyboardId)!;
-        await verifyStoryboardAsset(job.workspaceId, board);
+        if (target.conditioningMode === "ingredients") {
+          if (!("ingredients" in target.provenance)) throw new StudioError("Reference conditioning provenance is missing.");
+          const ingredientsRequest = isIngredientsShotRequest(target.request) ? target.request : undefined;
+          const saved = target.provenance.ingredients;
+          const character = current.state.characters.find(item => item.id === saved.characterId);
+          if (!character || character.referenceId !== saved.referenceId || !character.locked) throw new StudioError("The approved character reference changed.", 409);
+          const reference = await referenceData(job.workspaceId, saved.referenceId);
+          if (!reference.data) throw new StudioError("The approved character reference is unavailable.", 409);
+          const sheet = await prepareIngredientsReferenceSheet({ character, referenceId: saved.referenceId, data: Buffer.from(reference.data, "base64") });
+          if (sheet.fingerprint !== saved.sheetFingerprint) throw new StudioError("The approved reference changed before submission.", 409);
+          await assertGeneratedMediaStorage("video");
+          await update({ phase: "submitting" });
+          const generated = await submitIngredientsVideo({
+            requestId: job.requestId,
+            referenceSheet: sheet.sheet,
+            referenceSha256: saved.sheetSha256,
+            referenceDescription: ingredientsRequest?.referenceDescription ?? `Portrait of ${character.name}: ${character.appearance}`,
+            cinematicAction: target.request.prompt,
+            adapterSha256: saved.adapterSha256,
+            profile: ingredientsRequest?.generationProfile ?? saved.generationProfile ?? "legacy-768x448",
+            expectedConfiguration: ingredientsRequest?.generationConfiguration ?? saved.generationConfiguration,
+            seed: ingredientsRequest?.seed ?? saved.seed,
+          });
+          await update({ providerTake: json({
+            id: target.takeId,
+            providerId: generated.providerId,
+            provider: "modal-ingredients",
+            kind: "video",
+            status: "queued",
+            prompt: target.request.prompt,
+            identity: target.request.identity,
+            generationRoute: target.request.generationRoute,
+            nativeAudio: true,
+            requestedFrames: 121,
+            requestedSeconds: target.request.seconds,
+            ingredientsGeneration: {
+              profile: generated.profile,
+              ...(generated.generationConfiguration ? {
+                pipelineVersion: generated.generationConfiguration.pipelineVersion,
+                requestedConfiguration: generated.generationConfiguration,
+              } : {}),
+            },
+            createdAt: new Date().toISOString(),
+          }), phase: "poll" });
+        } else {
+        if (target.conditioningMode !== "direct") {
+          const board = current.state.storyboards!.find(item => item.id === target.storyboardId)!;
+          await verifyStoryboardAsset(job.workspaceId, board);
+        }
         await assertGeneratedMediaStorage("video");
         await update({ phase: "submitting" });
         const generated = await startLtxVideo({ ...target.request, requestId: job.requestId });
         await update({ providerTake: json(generated), phase: "poll" });
+        }
       } else if (snapshot.storyboard) {
         const target = snapshot.storyboard;
         const shot = currentScene.plannedShots?.find(item => item.id === target.shotId);
@@ -483,6 +561,10 @@ export async function runSceneJob(
     while (take.status !== "complete") {
       await owns();
       if (take.provider === "qwen") await pollQwenImage(job.workspaceId, take);
+      else if (take.provider === "modal-ingredients") {
+        try { await pollAndArchiveIngredientsVideo(job.workspaceId, job.sceneId, take); }
+        catch (error) { await update({ providerTake: json(take) }); throw error; }
+      }
       else if (take.provider === "modal-ltx") {
         // Preserve measured compute even if archiving a finished video fails.
         try { await pollLtxVideo(job.workspaceId, job.sceneId, take); }
@@ -540,7 +622,36 @@ export async function runSceneJob(
         const state = structuredClone(current.state);
         state.shotVideoTakes ??= [];
         const hadEarlierVideo = state.shotVideoTakes.some(item => item.sceneId === job.sceneId && item.shotId === target.shotId && item.status === "complete" && item.id !== target.takeId);
-        if (!state.shotVideoTakes.some(item => item.id === target.takeId)) state.shotVideoTakes.push({ id: target.takeId, sceneId: job.sceneId, shotId: target.shotId, storyboardId: target.storyboardId, assetId: take.id, assetUrl: take.url!, status: "complete", fingerprint: target.fingerprint, generationRoute: take.generationRoute, prompt: take.prompt, startingImageAssetId: target.provenance.conditioningAssetIds[0], identityRevisions: target.provenance.identityRevisions, wardrobe: target.provenance.wardrobe, expectedIdentities: target.request.identity, correction: snapshot.correction, recipeVersion: target.provenance.recipeVersion, provider: "modal-ltx", duration: take.duration, durationSource: take.durationSource, intendedSeconds: target.request.intendedSeconds, providerSeconds: target.request.seconds, requestedFrames: target.request.requestedFrames, requestedFps: target.request.fps, requiresTrimReview: Boolean(target.request.requiresTrimReview || (target.request.intendedSeconds !== undefined && take.duration !== undefined && take.duration > target.request.intendedSeconds + 0.25)), createdAt: take.createdAt, stale: take.stale });
+        if (!state.shotVideoTakes.some(item => item.id === target.takeId)) state.shotVideoTakes.push({
+          id: target.takeId,
+          sceneId: job.sceneId,
+          shotId: target.shotId,
+          storyboardId: target.storyboardId,
+          ...(target.conditioningMode === "direct" ? { conditioningMode: "direct" as const } : target.conditioningMode === "ingredients" && "ingredients" in target.provenance ? { conditioningMode: "ingredients" as const, ingredients: target.provenance.ingredients } : {}),
+          ...(take.ingredientsGeneration ? { ingredientsGeneration: take.ingredientsGeneration } : {}),
+          assetId: take.id,
+          assetUrl: take.url!,
+          status: "complete",
+          fingerprint: target.fingerprint,
+          generationRoute: take.generationRoute,
+          prompt: take.prompt,
+          startingImageAssetId: target.conditioningMode === "ingredients" ? undefined : target.provenance.conditioningAssetIds[0],
+          identityRevisions: target.provenance.identityRevisions,
+          wardrobe: target.provenance.wardrobe,
+          expectedIdentities: target.request.identity,
+          correction: snapshot.correction,
+          recipeVersion: target.provenance.recipeVersion,
+          provider: target.conditioningMode === "ingredients" ? "modal-ingredients" : "modal-ltx",
+          duration: take.duration,
+          durationSource: take.durationSource,
+          intendedSeconds: target.request.intendedSeconds,
+          providerSeconds: target.request.seconds,
+          requestedFrames: target.request.requestedFrames,
+          requestedFps: target.request.fps,
+          requiresTrimReview: Boolean(target.request.requiresTrimReview || (target.request.intendedSeconds !== undefined && take.duration !== undefined && take.duration > target.request.intendedSeconds + 0.25)),
+          createdAt: take.createdAt,
+          stale: take.stale,
+        });
         const key = JSON.stringify([job.sceneId, target.shotId]);
         if (!take.stale && !hadEarlierVideo && !state.selectedShotVideos?.[key]) state.selectedShotVideos = { ...state.selectedShotVideos, [key]: target.takeId };
         try { await saveStudio(current, state); break; } catch (error) { if (!(error instanceof StudioError && error.status === 409)) throw error; }

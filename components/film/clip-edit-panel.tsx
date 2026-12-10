@@ -34,6 +34,7 @@ export function ClipEditPanel({ projectId, state, clip, capability, onClose, onS
   const [newTakeId, setNewTakeId] = useState<string | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
   const [fresh, setFresh] = useState<Record<string, boolean>>({});
+  const [directVideoMode, setDirectVideoMode] = useState(false);
   const [applying, setApplying] = useState(false);
   const [applied, setApplied] = useState(false);
   const [latest, setLatest] = useState(state);
@@ -43,7 +44,7 @@ export function ClipEditPanel({ projectId, state, clip, capability, onClose, onS
   const board = shot ? latest.storyboards?.find(item => item.id === latest.selectedStoryboards?.[JSON.stringify([clip.sceneId, shot.id])]) : undefined;
   const duration = shot ? shotProviderDuration(shot.expectedSeconds, capability) : null;
   const newTake = newTakeId ? latest.shotVideoTakes?.find(item => item.id === newTakeId) : undefined;
-  const ready = Boolean(shot && board && approvalCurrent(board, fresh) && duration);
+  const ready = Boolean(shot && (directVideoMode || (board && approvalCurrent(board, fresh))) && duration);
 
   useEffect(() => { dialog.current?.showModal(); }, []);
   useEffect(() => { setLatest(state); }, [state]);
@@ -53,6 +54,7 @@ export function ClipEditPanel({ projectId, state, clip, capability, onClose, onS
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Status could not be loaded.");
     setFresh(data.storyboardFresh ?? {});
+    setDirectVideoMode(data.directVideoMode === true);
     setLatest(data.state);
     return data as { jobs: SceneJob[]; state: StudioState };
   }, [projectId]);
@@ -84,7 +86,7 @@ export function ClipEditPanel({ projectId, state, clip, capability, onClose, onS
   };
 
   const submit = async () => {
-    if (inFlight.current || !shot || !board || !duration || text.trim().length < 3) return;
+    if (inFlight.current || !shot || (!directVideoMode && !board) || !duration || text.trim().length < 3) return;
     inFlight.current = true; setError(""); setApplied(false); setPhase("preparing"); setEdit(null);
     try {
       const { edit: organized } = await json(`/api/studio/${encodeURIComponent(projectId)}/edit-prompt`, { sceneId: clip.sceneId, shotId: shot.id, request: text.trim() }) as { edit: Edit };
@@ -92,7 +94,7 @@ export function ClipEditPanel({ projectId, state, clip, capability, onClose, onS
       const requestId = crypto.randomUUID();
       const { job } = await json(`/api/studio/${encodeURIComponent(projectId)}/jobs`, {
         action: "submit", requestId, kind: "video", sceneId: clip.sceneId, text: shot.visualAction, plan: false,
-        shotVideo: { shotId: shot.id, storyboardId: board.id, expectedRevision: latest.revision, providerSeconds: duration.providerSeconds, editInstruction: organized.prompt },
+        shotVideo: { shotId: shot.id, ...(directVideoMode ? { conditioningMode: "direct" } : { storyboardId: board!.id }), expectedRevision: latest.revision, providerSeconds: duration.providerSeconds, editInstruction: organized.prompt },
       }) as { job: SceneJob };
       setNewTakeId(requestId); setJobId(job.id); setPhase("generating");
     } catch (cause) {

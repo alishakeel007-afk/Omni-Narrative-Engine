@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import type { SceneJob, StudioState } from "@/types/studio";
+import type { PlannedShot, SceneJob, StudioState } from "@/types/studio";
 import { sceneBatchEligibility, type BatchKind } from "@/lib/film/batch-eligibility";
 import { shotPlanWarnings } from "@/lib/film/planned-shots";
 import { buildShotPrompt } from "@/lib/film/shot-prompt";
@@ -8,9 +8,18 @@ import { runtimePlanSummary } from "@/lib/film/runtime-plan";
 import { shotProviderDuration, type ClipCapability } from "@/lib/film/duration";
 import { qualityCategory } from "@/lib/film/quality-report";
 import { userFacingError } from "@/lib/user-facing-error";
+import { planVideoConditioning } from "@/lib/film/video-production-mode";
+import { resolveVideoGeneration } from "@/lib/film/character-generation";
+
+function batchGenerationMethod(state: StudioState, shot: PlannedShot, mode: "reference" | "direct" | "hybrid" | "storyboard") {
+  const conditioning = planVideoConditioning(mode, state.characters, shot.characterIds).conditioning;
+  if (conditioning === "ingredients") return "Ingredients IC-LoRA";
+  if (resolveVideoGeneration(state.characters, shot.characterIds).workflow === "dev-character") return "LTX-2.5 Dev + LoRA";
+  return "LTX-2.5 Distilled";
+}
 
 type ProductionView = "storyboards" | "videos" | "review" | "activity";
-type Props = { capability?: ClipCapability; view?: ProductionView; onActivity?: () => void; sceneIds?: string[]; onSceneIdsChange?: (ids: string[]) => void; projectId: string; state: StudioState; jobs: SceneJob[]; fresh: Record<string, boolean>; videoFresh: Record<string, boolean>; ready: boolean; onState: (state: StudioState) => void; refresh: () => Promise<void>; inspect: (sceneId: string, shotId: string, panel: "storyboard" | "video" | "review") => void };
+type Props = { directVideoMode?: boolean; generationMode?: "reference" | "direct" | "hybrid" | "storyboard"; capability?: ClipCapability; view?: ProductionView; onActivity?: () => void; sceneIds?: string[]; onSceneIdsChange?: (ids: string[]) => void; projectId: string; state: StudioState; jobs: SceneJob[]; fresh: Record<string, boolean>; videoFresh: Record<string, boolean>; ready: boolean; onState: (state: StudioState) => void; refresh: () => Promise<void>; inspect: (sceneId: string, shotId: string, panel: "storyboard" | "video" | "review") => void };
 type Operation = "storyboard" | "video" | "approve" | "regenerate";
 const keyFor = (sceneId: string, shotId: string) => JSON.stringify([sceneId, shotId]);
 export function BatchDialog({ label, close, children }: { label: string; close: () => void; children: React.ReactNode }) {
@@ -20,7 +29,7 @@ export function BatchDialog({ label, close, children }: { label: string; close: 
 }
 
 /** Film-wide review uses the existing owner-scoped actions and scene queue. */
-export function FilmProductionBatch({ capability, view, onActivity, sceneIds: controlledSceneIds, onSceneIdsChange, projectId, state, jobs, fresh, videoFresh, ready, onState, refresh, inspect }: Props) {
+export function FilmProductionBatch({ directVideoMode = false, generationMode = "storyboard", capability, view, onActivity, sceneIds: controlledSceneIds, onSceneIdsChange, projectId, state, jobs, fresh, videoFresh, ready, onState, refresh, inspect }: Props) {
   const [localSceneIds, setLocalSceneIds] = useState<string[]>([]);
   const sceneIds = controlledSceneIds ?? localSceneIds;
   const setSceneIds = onSceneIdsChange ?? setLocalSceneIds;
@@ -50,7 +59,7 @@ export function FilmProductionBatch({ capability, view, onActivity, sceneIds: co
     const takes = (state.shotVideoTakes ?? []).filter(item => item.sceneId === scene.id && item.shotId === shot.id && item.status === "complete");
     const evaluations = (state.shotEvaluations ?? []).filter(item => item.takeId === take?.id);
     const boardReason = sceneBatchEligibility(state, scene, jobs, fresh, videoFresh, "storyboard").find(item => item.shotId === shot.id)?.reason ?? "";
-    const videoReason = sceneBatchEligibility(state, scene, jobs, fresh, videoFresh, "video", capability).find(item => item.shotId === shot.id)?.reason ?? "";
+    const videoReason = sceneBatchEligibility(state, scene, jobs, fresh, videoFresh, "video", capability, directVideoMode, generationMode).find(item => item.shotId === shot.id)?.reason ?? "";
     const approvalCurrent = Boolean(board?.approvedAt && board.approvedFingerprint === board.fingerprint && fresh[board.id]);
     const status = !board ? "missing" : !fresh[board.id] ? "stale" : approvalCurrent ? "approved" : "review";
     const blockedRegeneration = jobs.some(job => job.sceneId === scene.id && job.storyboardShotId === shot.id && ["queued", "waiting", "running", "needs_attention"].includes(job.status));
@@ -76,7 +85,7 @@ export function FilmProductionBatch({ capability, view, onActivity, sceneIds: co
     return historical ? [] : [job];
   });
   const visible = scoped.filter(row => filter === "all" || (filter === "generating" ? currentIssues(row).some(job => ["queued", "waiting", "running"].includes(job.status)) : filter === "attention" ? currentIssues(row).some(job => ["failed", "blocked", "needs_attention"].includes(job.status)) : row.status === filter));
-  const videoRows = scoped.filter(row => row.approvalCurrent || row.takes.length || shotJobs(row).some(job => job.shotVideoShotId === row.shot.id && ["queued", "waiting", "running", "failed", "blocked", "needs_attention"].includes(job.status)));
+  const videoRows = scoped.filter(row => directVideoMode || row.approvalCurrent || row.takes.length || shotJobs(row).some(job => job.shotVideoShotId === row.shot.id && ["queued", "waiting", "running", "failed", "blocked", "needs_attention"].includes(job.status)));
   const reviewRows = scoped.filter(row => row.takes.length > 0);
   const scopedJobs = jobs.filter(job => job.kind !== "chat" && (!sceneIds.length || sceneIds.includes(job.sceneId)));
   const latestJob = (job: SceneJob) => !scopedJobs.some(other => other.id !== job.id && other.sceneId === job.sceneId && (other.storyboardShotId ?? null) === (job.storyboardShotId ?? null) && (other.shotVideoShotId ?? null) === (job.shotVideoShotId ?? null) && other.kind === job.kind && Date.parse(other.createdAt) > Date.parse(job.createdAt));
@@ -119,10 +128,10 @@ export function FilmProductionBatch({ capability, view, onActivity, sceneIds: co
           const scene = source.scenes.find(item => item.id === sceneId);
           const shot = scene?.plannedShots?.find(item => item.id === shotId);
           if (!scene || !shot) return null;
-          const built = buildShotPrompt({ state: source, scene, shot, provider: dialog === "video" ? "modal-ltx" : "cloudflare", kind: dialog === "video" ? "video" : "image" });
+          const built = buildShotPrompt({ state: source, scene, shot, provider: dialog === "video" ? "modal-ltx" : "cloudflare", kind: dialog === "video" ? "video" : "image", ...(directVideoMode && dialog === "video" ? { conditioningMode: "direct" as const } : {}) });
           const boardId = source.selectedStoryboards?.[keyFor(sceneId, shotId)];
           const board = dialog === "video" ? source.storyboards?.find(item => item.id === boardId) : undefined;
-          return JSON.stringify([built.prompt, built.provenance, dialog === "video" ? [boardId, board?.fingerprint, board?.approvedFingerprint, board?.approvedAt] : null]);
+          return JSON.stringify([built.prompt, built.provenance, dialog === "video" && !directVideoMode ? [boardId, board?.fingerprint, board?.approvedFingerprint, board?.approvedAt] : null]);
         };
         const baseline = new Map(targets.map(row => [row.key, signature(state, row.scene.id, row.shot.id)]));
         for (const [sceneIndex, scene] of selectedScenes.entries()) {
@@ -184,8 +193,8 @@ export function FilmProductionBatch({ capability, view, onActivity, sceneIds: co
             const boardId = state.selectedStoryboards?.[row.key];
             const duration = job.shotVideoShotId ? shotProviderDuration(row.shot.expectedSeconds, capability) : null;
             if (job.shotVideoShotId && !duration) throw new Error("This shot duration is unavailable. Review its plan before starting a new request.");
-            if (job.shotVideoShotId && (!boardId || !row.approvalCurrent)) throw new Error("A current approved storyboard is required for video generation.");
-            await request(`/api/studio/${projectId}/jobs`, { action: "submit", requestId, sceneId: row.scene.id, text: row.shot.visualAction, kind: job.storyboardShotId ? "image" : "video", plan: false, ...(job.storyboardShotId ? { storyboard: { shotId: row.shot.id, expectedRevision: state.revision } } : { shotVideo: { shotId: row.shot.id, storyboardId: boardId, expectedRevision: state.revision, providerSeconds: duration!.providerSeconds } }) });
+            if (job.shotVideoShotId && !directVideoMode && (!boardId || !row.approvalCurrent)) throw new Error("A current approved storyboard is required for video generation.");
+            await request(`/api/studio/${projectId}/jobs`, { action: "submit", requestId, sceneId: row.scene.id, text: row.shot.visualAction, kind: job.storyboardShotId ? "image" : "video", plan: false, ...(job.storyboardShotId ? { storyboard: { shotId: row.shot.id, expectedRevision: state.revision } } : { shotVideo: { shotId: row.shot.id, ...(directVideoMode ? { conditioningMode: "direct" } : { storyboardId: boardId }), expectedRevision: state.revision, providerSeconds: duration!.providerSeconds } }) });
             sessionStorage.removeItem(storageKey);
           }
           completed++;
@@ -228,11 +237,12 @@ export function FilmProductionBatch({ capability, view, onActivity, sceneIds: co
           return <section key={group.label}><h3>{group.label} <span>{matches.length}</span></h3>{group.label === "Completed" ? <details><summary>Show completed jobs</summary>{matches.map(renderJob)}</details> : <>{current.map(renderJob)}{historical.length > 0 && <details><summary>Earlier {group.label.toLowerCase()} jobs ({historical.length})</summary>{historical.map(renderJob)}</details>}</>}</section>;
         })}{!scopedJobs.length && <p>{ready ? "No production jobs yet." : "Job history is unavailable. Existing media remains in your workspace."}</p>}</div> : view === "review" ? <div className="production-review"><h2>Consistency Review</h2><p className="film-help">Assessments are advisory and never start a correction automatically.</p>{reviewRows.length === 0 ? <div className="production-cinematic-empty">{illustration}<h3>No videos to review yet</h3><p>Generate a video to review character and wardrobe consistency.</p></div> : <><div className="production-activity-counts"><div><strong>{reviewRows.filter(row => row.evaluation?.status === "complete").length}</strong><span>Evaluated</span></div><div><strong>{reviewRows.filter(row => !row.evaluation || row.evaluation.status === "processing").length}</strong><span>Pending</span></div><div><strong>{reviewRows.filter(row => ["mismatch", "review", "unavailable"].includes(qualityCategory(row.evaluation)) || (row.take && !videoFresh[row.take.id])).length}</strong><span>Need review</span></div></div><div className="production-review-list">{reviewRows.map(row => <article key={row.key}><div><strong>{row.scene.title} - Shot {row.index + 1}</strong><p className="film-help">{row.take ? `Assessment: ${row.evaluation?.status ?? "not evaluated"}${!videoFresh[row.take.id] ? " - take is stale" : ""}` : "Select a take to assess"}</p>{row.evaluation?.results?.map(result => <p key={result.characterId} className="film-help">{state.characters.find(character => character.id === result.characterId)?.name ?? "Character"}: face {result.face.status}; clothing {result.clothing.status}</p>)}{row.evaluation?.evidence?.length ? <div className="production-review-evidence">{row.evaluation.evidence.slice(0, 3).map(frame => <img key={frame.id} loading="lazy" src={`/api/studio/${encodeURIComponent(projectId)}/media?evaluationId=${encodeURIComponent(row.evaluation!.id)}&frameId=${encodeURIComponent(frame.id)}`} alt={`Evaluation frame at ${(frame.timeMs / 1000).toFixed(1)} seconds`} />)}</div> : <p className="film-help">Evidence unavailable or not yet collected.</p>}</div><button type="button" className="film-text-button" onClick={() => inspect(row.scene.id, row.shot.id, "review")}>Review evidence</button></article>)}</div></>}</div> : <>
         {mode === "videos" && !videoRows.length ? <div className="production-cinematic-empty">{illustration}<h2>Your film starts here</h2><p>Approved storyboards are ready to become video takes. Generated videos and active requests will appear here.</p>{videoEligible.length > 0 && <button type="button" className="decision-next" disabled={!ready || busy} onClick={() => { setSelected([]); setDialog("video"); }}>Generate eligible videos ({videoEligible.length})</button>}</div> : scenes.filter(scene => (mode === "videos" ? videoRows : visible).some(row => row.scene.id === scene.id)).map(scene => <section key={scene.id}><h3 className="film-batch-scene-heading">Scene {state.scenes.indexOf(scene) + 1} - {scene.title}</h3><div className="film-batch-gallery">{(mode === "videos" ? videoRows : visible).filter(row => row.scene.id === scene.id).map(row => { const latest = shotJobs(row).filter(job => mode === "storyboards" ? job.storyboardShotId : job.shotVideoShotId).at(-1); const mediaAt = mode === "storyboards" ? row.board?.createdAt : row.take?.createdAt; const olderFailure = mediaAt && latest?.createdAt && Date.parse(latest.createdAt) < Date.parse(mediaAt); const active = latest && ["queued", "waiting", "running", "needs_attention", "failed", "blocked"].includes(latest.status) && !olderFailure ? latest : undefined; return <article key={row.key}>
-          {mode === "storyboards" ? row.board?.assetId && row.board.assetUrl ? <button type="button" className="film-batch-image" onClick={() => setPreview({id:row.board!.id,title:`${row.scene.title}, shot ${row.index + 1}`})}><img loading="lazy" src={`/api/studio/${encodeURIComponent(projectId)}/media?storyboardId=${encodeURIComponent(row.board.id)}`} alt={`Open storyboard for ${row.scene.title}, shot ${row.index + 1}`} /></button> : <div className="film-batch-placeholder">{illustration}<span>No storyboard yet</span></div> : row.take?.assetUrl ? <video controls preload="none" src={`/api/studio/${encodeURIComponent(projectId)}/media?shotVideoId=${encodeURIComponent(row.take.id)}`} /> : row.board?.assetUrl ? <div className="production-starting-frame"><img loading="lazy" src={`/api/studio/${encodeURIComponent(projectId)}/media?storyboardId=${encodeURIComponent(row.board.id)}`} alt="Storyboard starting frame" /><span>Storyboard starting frame</span></div> : <div className="film-batch-placeholder">{illustration}<span>Video pending</span></div>}
+          {mode === "storyboards" ? row.board?.assetId && row.board.assetUrl ? <button type="button" className="film-batch-image" onClick={() => setPreview({id:row.board!.id,title:`${row.scene.title}, shot ${row.index + 1}`})}><img loading="lazy" src={`/api/studio/${encodeURIComponent(projectId)}/media?storyboardId=${encodeURIComponent(row.board.id)}`} alt={`Open storyboard for ${row.scene.title}, shot ${row.index + 1}`} /></button> : <div className="film-batch-placeholder">{illustration}<span>No storyboard yet</span></div> : row.take?.assetUrl ? <video controls preload="none" src={`/api/studio/${encodeURIComponent(projectId)}/media?shotVideoId=${encodeURIComponent(row.take.id)}`} /> : !directVideoMode && row.board?.assetUrl ? <div className="production-starting-frame"><img loading="lazy" src={`/api/studio/${encodeURIComponent(projectId)}/media?storyboardId=${encodeURIComponent(row.board.id)}`} alt="Storyboard starting frame" /><span>Storyboard starting frame</span></div> : <div className="film-batch-placeholder">{illustration}<span>Video pending</span></div>}
           <label><input type="checkbox" checked={selected.includes(row.key)} onChange={() => toggle(row.key, selected, setSelected)} /> Shot {row.index + 1} - {row.shot.expectedSeconds}s planned</label>
           <p className="production-card-action">{row.shot.visualAction}</p>
+          {mode === "videos" && <p className="film-help">Method: {batchGenerationMethod(state, row.shot, generationMode)}</p>}
           <p className="production-card-status">{!ready ? "Status unavailable" : <>{active ? `${active.status.replace("_", " ")} - ` : ""}{mode === "storyboards" ? row.status : row.take ? `${videoFresh[row.take.id] ? "Current" : "Stale"} selected take${row.take.duration ? ` - ${row.take.duration}s actual` : ""}` : row.takes.length ? `${row.takes.length} take(s) available` : row.videoReason || "Ready to generate"}</>}</p>
-          {mode === "videos" && row.takes.length > 0 && <label>Video take<select aria-label={`Film review video take for ${row.scene.title} shot ${row.index + 1}`} value={state.selectedShotVideos?.[row.key] ?? ""} disabled={busy} onChange={event => void selectMedia(row, event.target.value, "video")}><option value="">Choose a take</option>{row.takes.map((take, index) => <option key={take.id} value={take.id} disabled={!videoFresh[take.id]}>Take {index + 1}{videoFresh[take.id] ? "" : " - stale"}</option>)}</select></label>}
+          {mode === "videos" && row.takes.length > 0 && <label>Video take<select aria-label={`Film review video take for ${row.scene.title} shot ${row.index + 1}`} value={state.selectedShotVideos?.[row.key] ?? ""} disabled={busy} onChange={event => void selectMedia(row, event.target.value, "video")}><option value="">Choose a take</option>{row.takes.map((take, index) => <option key={take.id} value={take.id} disabled={!videoFresh[take.id]}>Take {index + 1} {take.conditioningMode === "direct" ? " (direct)" : ""}{videoFresh[take.id] ? "" : " - stale"}</option>)}</select></label>}
           <button type="button" className="film-text-button" onClick={() => inspect(row.scene.id, row.shot.id, mode === "videos" ? "video" : "storyboard")}>Open shot controls</button></article>; })}</div></section>)}
         {mode === "storyboards" && !visible.length && <p className="film-help">No shots match this filter.</p>}
         <details className="film-help"><summary>Skipped shots and reasons</summary>{scoped.map(row => <p key={row.key}>{row.scene.title} - shot {row.index + 1}: {mode === "storyboards" ? row.boardReason || "eligible" : row.videoReason || "eligible"}.</p>)}</details></>}
