@@ -7,6 +7,7 @@ import { requireStudioUser } from "@/lib/studio/auth";
 import { describeCharacterTrainingImage } from "@/lib/studio/ai";
 import { CHARACTER_TRAINING_BUCKET, findOwnedCharacterTrainingJob, parseTrainingRequestJson, logTrainingFailure } from "@/lib/studio/character-training";
 import { readPrivateStorageObject } from "@/lib/supabase-storage";
+import { applyTriggerWordToCaption } from "@/lib/studio/character-training-caption";
 import { StudioError } from "@/lib/studio/errors";
 
 export const runtime = "nodejs";
@@ -39,13 +40,13 @@ export async function POST(request: Request, context: Context) {
       await prisma.filmCharacterTrainingImage.update({
         where: { id: image.id },
         data: {
-          caption: description.caption,
+          caption: applyTriggerWordToCaption(description.caption, job.triggerToken),
           captionStatus: "ready",
           captionError: null,
           angle: description.angle === "uncertain" ? image.angle : description.angle,
         },
       });
-      return NextResponse.json({ caption: description.caption, angle: description.angle }, { headers: { "Cache-Control": "no-store" } });
+      return NextResponse.json({ caption: applyTriggerWordToCaption(description.caption, job.triggerToken), angle: description.angle }, { headers: { "Cache-Control": "no-store" } });
     } catch (error) {
       await prisma.filmCharacterTrainingImage.updateMany({
         where: { id: image.id, captionStatus: "processing" },

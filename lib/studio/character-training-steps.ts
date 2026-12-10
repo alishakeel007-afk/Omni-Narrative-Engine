@@ -11,6 +11,7 @@ import {
   type OwnedCharacterTrainingJob,
 } from "@/lib/studio/character-training";
 import { generatePrivateCharacterView } from "@/lib/studio/cloudflare";
+import { applyTriggerWordToCaption } from "@/lib/studio/character-training-caption";
 import { StudioError } from "@/lib/studio/errors";
 import {
   assertPrivateStorageBucket,
@@ -304,7 +305,7 @@ export async function createAngleCandidate(params: {
         width: metadata.width,
         height: metadata.height,
         sha256: createHash("sha256").update(generatedJpeg).digest("hex"),
-        caption: caption?.caption ?? null,
+        caption: caption ? applyTriggerWordToCaption(caption.caption, job.triggerToken) : null,
         angle,
         captionStatus: caption ? "ready" : "failed",
         captionError,
