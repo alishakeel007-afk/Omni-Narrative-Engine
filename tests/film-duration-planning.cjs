@@ -151,9 +151,16 @@ function fixture(trained, target) {
   assert.equal(prompts.length, 2, 'An off-target complete response gets the existing single correction attempt.');
   assert.match(prompts[1], /does not meet the 120s target/);
   assert.equal(generatedDurationProblem(corrected.scenes, 120), null);
-  replies = [shortPlan, shortPlan]; prompts = [];
+  replies = [shortPlan, shortPlan, shortPlan, recovery.script]; prompts = [];
+  const lateFix = await ai.generateFilmScript({state:recovery.state,idea:recovery.state.roughIdea});
+  assert.equal(prompts.length, 4, 'Planning retries up to three number-specific corrections.');
+  assert.match(prompts[3], /shots totalling .*but the target is 120s \(allowed 117-123s\)/);
+  assert.equal(generatedDurationProblem(lateFix.scenes, 120), null);
+  assert.equal(generatedDurationProblem([{shots:[{durationSeconds:60},{durationSeconds:56.5}]}],120) === null, false, '3.5s off is rejected');
+  assert.equal(generatedDurationProblem([{shots:[{durationSeconds:60},{durationSeconds:57.5}]}],120), null, '2.5s off is accepted');
+  replies = [shortPlan, shortPlan, shortPlan, shortPlan]; prompts = [];
   const shortDraft = await ai.generateFilmScript({state:recovery.state,idea:recovery.state.roughIdea});
-  assert.equal(prompts.length, 2, 'Correction stays bounded');
+  assert.equal(prompts.length, 4, 'Correction stays bounded');
   const notices = ai.applyFilmScript(recovery.state, shortDraft);
   assert(notices.some(message => /duration review/i.test(message)));
   assert(recovery.state.scenes.some(scene => scene.plannedShots?.length), 'Usable timed shots are preserved as a draft');

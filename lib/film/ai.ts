@@ -14,7 +14,8 @@ import { MAX_BEATS } from "./shots";
 import { generationBlockedReason, unsupportedProductionTextProblem } from "./language";
 import type { FilmAssist, StudioState } from "@/types/studio";
 import { trainedShotCompositionProblem } from "./character-generation";
-import { generatedDurationProblem, runtimePlanSummary } from "./runtime-plan";
+import { generatedDurationProblem, runtimePlanSummary, runtimeTolerance } from "./runtime-plan";
+import { MAX_FILM_CLIPS } from "./limits";
 
 /** Speakers that would reintroduce narration through the back door. */
 const NARRATOR = /^(narrator|voice ?over|voice|narration|announcer)$/i;
@@ -219,24 +220,48 @@ function projectContext(state: StudioState) {
 }
 
 /** Parses, and on failure re-asks once with the specific problems named. */
-async function askTyped<T extends z.ZodType>(schema: T, prompt: string, failureMessage?: string, draftSchema?: z.ZodType<z.infer<T>>): Promise<z.infer<T>> {
+/** Concrete numbers for the model: vague "too short" feedback leaves it repeating the same shot list. */
+function runtimeCorrectionHint(reply: unknown, target: number): string {
+  const scenes = reply && typeof reply === "object" && "scenes" in reply && Array.isArray((reply as { scenes: unknown }).scenes) ? (reply as { scenes: unknown[] }).scenes : [];
+  const durations = scenes.flatMap(scene => scene && typeof scene === "object" && Array.isArray((scene as { shots?: unknown }).shots) ? (scene as { shots: unknown[] }).shots : [])
+    .map(shot => shot && typeof shot === "object" ? (shot as { durationSeconds?: unknown }).durationSeconds : undefined);
+  if (!durations.length || !durations.every(value => typeof value === "number" && Number.isFinite(value))) return "";
+  const total = (durations as number[]).reduce((sum, value) => sum + value, 0);
+  const tolerance = runtimeTolerance(target);
+  if (Math.abs(total - target) <= tolerance) return "";
+  const gap = target - total, average = total / durations.length;
+  const advice = gap > 0
+    ? `Add about ${Math.max(1, Math.round(gap / Math.max(average, 3)))} more meaningful shots (new action, reactions, inserts, reciprocal dialogue) and/or lengthen shots whose action or speech genuinely needs it, without exceeding ${MAX_FILM_CLIPS} shots.`
+    : `Remove redundant coverage or shorten over-long shots by about ${Math.abs(gap).toFixed(0)} seconds in total.`;
+  return ` Your draft has ${durations.length} shots totalling ${total.toFixed(1)}s, but the target is ${target}s (allowed ${(target - tolerance).toFixed(0)}-${(target + tolerance).toFixed(0)}s). ${advice} Recount the durationSeconds sum before replying.`;
+}
+
+async function askTyped<T extends z.ZodType>(schema: T, prompt: string, failureMessage?: string, draftSchema?: z.ZodType<z.infer<T>>, targetSeconds?: number): Promise<z.infer<T>> {
   const firstReply = await askModel(prompt);
   const first = schema.safeParse(firstReply);
   if (first.success) return first.data;
   if (failureMessage) console.warn("[story-planning] initial validation failed", JSON.stringify({ issueCount: first.error.issues.length, codes: first.error.issues.map(issue => issue.code) }));
   let correctedReply: unknown;
+  let corrected: ReturnType<typeof schema.safeParse> = first;
+  let previousReply: unknown = firstReply;
+  // A planned film must land close to its target, so planning gets extra, number-specific corrections.
+  const rounds = failureMessage && targetSeconds ? 3 : 1;
+  for (let round = 0; round < rounds; round++) {
+    if (round > 0 && !(targetSeconds && runtimeCorrectionHint(previousReply, targetSeconds))) break;
   try { correctedReply = await askModel(
       `${prompt}\n\nYour previous response was rejected for: ${JSON.stringify(
-        first.error.issues.map(({ path, message }) => ({ path, message })),
-      )}. Return the complete corrected response. ${failureMessage ? "Keep all fields required by the planning constraints, including timed shots, their locations, starting frames, cameras and visible cast. Omit only fields that are genuinely optional." : "Omit optional fields you cannot supply."}`,
+        corrected.error!.issues.map(({ path, message }) => ({ path, message })),
+      )}.${targetSeconds ? runtimeCorrectionHint(previousReply, targetSeconds) : ""} Return the complete corrected response. ${failureMessage ? "Keep all fields required by the planning constraints, including timed shots, their locations, starting frames, cameras and visible cast. Omit only fields that are genuinely optional." : "Omit optional fields you cannot supply."}`,
   ); } catch (error) {
     const initialDraft = draftSchema?.safeParse(firstReply);
     if (!initialDraft?.success) throw error;
     console.warn("[story-planning] correction request failed; retaining structurally valid draft", JSON.stringify({ issueCount: first.error.issues.length }));
     return initialDraft.data;
   }
-  const corrected = schema.safeParse(correctedReply);
+  corrected = schema.safeParse(correctedReply);
   if (corrected.success) return corrected.data;
+  previousReply = correctedReply;
+  }
   if (failureMessage) {
     const diagnostic = (reply: unknown, issues: typeof first.error.issues) => {
       const scenes = reply && typeof reply === "object" && "scenes" in reply && Array.isArray(reply.scenes) ? reply.scenes : null;
@@ -246,7 +271,7 @@ async function askTyped<T extends z.ZodType>(schema: T, prompt: string, failureM
       const known = new Set(["scenes", "shots", "visualContext", "location", "startingFrame", "camera", "visibleCharacters", "durationSeconds", "characters", "dialogues", "lines"]);
       return { sceneCount: scenes.length, shotCount: shots.length, durationSeconds: durations.length && durations.every(value => typeof value === "number" && Number.isFinite(value)) ? durations.reduce((sum, value) => sum + value, 0) : null, issues: issues.map(({ path, code, message }) => ({ path: path.map(part => typeof part === "number" || known.has(String(part)) ? part : "other"), code, category: message.startsWith("Provide a specific current location") ? "shot_visual_context" : /(?:film|cinematic coverage|timed shots|shots for the current film exporter)/i.test(message) ? "duration_or_shot_limit" : "other_validation" })) };
     };
-    console.warn("[story-planning] validation failed", JSON.stringify({ first: diagnostic(firstReply, first.error.issues), corrected: diagnostic(correctedReply, corrected.error.issues) }));
+    console.warn("[story-planning] validation failed", JSON.stringify({ first: diagnostic(firstReply, first.error.issues), corrected: diagnostic(correctedReply, corrected.error!.issues) }));
   }
   if (draftSchema) {
     const draft = draftSchema.safeParse(correctedReply);
@@ -381,7 +406,7 @@ ${INJECTION_GUARD}
 Current project: ${projectContext(input.state)}
 ${input.sourceScript ? `The writer supplied this existing script. The script is authoritative: preserve its characters, events, dialogue verbatim and order. Creative preferences only guide visual adaptation and must never alter the narrative or dialogue. Do not add saved characters absent from the source to its plot. Restructure it into scenes rather than replacing it:\n${input.sourceScript}` : `The writer's idea:\n${input.idea}`}`;
 
-  return askTyped(schema, prompt, input.state.storyPlan?.targetSeconds ? `The assistant could not produce a valid story and shot plan for the ${input.state.storyPlan.targetSeconds}s target. Your project is unchanged and no footage was generated. Check the server validation details before trying again.` : undefined, draftSchema);
+  return askTyped(schema, prompt, input.state.storyPlan?.targetSeconds ? `The assistant could not produce a valid story and shot plan for the ${input.state.storyPlan.targetSeconds}s target. Your project is unchanged and no footage was generated. Check the server validation details before trying again.` : undefined, draftSchema, input.state.storyPlan?.targetSeconds ?? undefined);
 }
 
 export type AssistField =
