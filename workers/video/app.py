@@ -7,8 +7,10 @@ from pathlib import Path
 import os
 import modal
 from workers.video.deployment_config import deployment_config
+from workers.video.scaling import gpu_scaling
 
 config = deployment_config()
+scaling = gpu_scaling()
 APP_NAME = config.app_name
 UPSTREAM = "be6d6d0a69d11a0a399c462ed92606692e5f8697"
 MODEL_REVISION = "49b093a39c19169a8a81721dcc541e07e945232f"
@@ -67,13 +69,13 @@ def prepare_models(download: bool = False, audio: bool = False):
 @app.cls(image=gpu_image, gpu=os.getenv("LTX_GPU", "A100-80GB"),
          memory=int(os.getenv("LTX_GPU_MEMORY_MB", "98304")),
          timeout=int(os.getenv("LTX_GPU_TIMEOUT", "1200")), startup_timeout=900,
-         min_containers=0, max_containers=1, scaledown_window=30,
+         **scaling.decorator_options(),
          volumes={"/models": models, "/artifacts": artifacts}, secrets=[] if config.distilled_only else [hf_secret])
 class VideoWorker:
     @modal.enter()
     def load(self):
         from workers.video.compute_lifecycle import ComputeLifecycle
-        self.billing = ComputeLifecycle(jobs, idle_window=30)
+        self.billing = ComputeLifecycle(jobs, idle_window=scaling.scaledown_window)
         from ltx_inference import Engine
         if not Path("/models/ltx25/ready").exists():
             raise RuntimeError("Run prepare_models with download=True before generation.")

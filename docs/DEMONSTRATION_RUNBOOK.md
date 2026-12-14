@@ -92,3 +92,12 @@ These tests synthesize media locally and do not deploy Modal, download model wei
 - **Missing storyboard/video jobs:** check the app and scene-worker terminal, database connectivity, selected image/video backend, and the remote LTX endpoint/token. Do not deploy or reconfigure Modal during the demonstration without approval.
 - **Missing frames/export:** verify FFmpeg and ffprobe from the application process's `PATH`, writable temp space, valid owned media, and the appropriate storage configuration.
 - **Stale storyboard or selected take:** requirements can change freshness. Re-review and explicitly approve a current storyboard or select a current take; do not bypass the stale check.
+
+## Parallel generation and warm containers
+
+Generation path: web app → `FilmSceneJob` queue → local scene worker (`npm run dev` / `npm run studio:worker`) → Modal API → GPU containers. Jobs show as saved/queued while the worker is not running; `npm run dev:web` starts no worker, so nothing reaches Modal.
+
+- The worker runs `STUDIO_RENDER_SLOTS` render lanes (default 3) and creates any missing slot rows itself. Restart the worker after changing it.
+- Redeploy each Modal app once so the GPU class can scale to `LTX_MAX_CONTAINERS` (default 3) containers: `python -m modal deploy -m workers.video.app` (and `character_app` / `ingredients_app` for those routes).
+- Before a demonstration, warm the pool, e.g. for two hours: `.venv-modal\Scripts\python.exe scripts/modal-warm-pool.py up --containers 3 --hours 2`. It releases the pool when the time ends or on Ctrl+C. Without `--hours` run `... down` afterwards. Warm containers bill GPU time while idle. Warm each deployed app separately with `--app`.
+- Verified by mocks and unit tests only; live Modal scaling has not been exercised.

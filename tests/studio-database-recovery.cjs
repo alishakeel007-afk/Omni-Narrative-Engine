@@ -73,6 +73,7 @@ const { databaseFailure, createDatabaseRecovery, isDatabaseUnavailable, DATABASE
   class Clock extends Date { static now() { return clock; } }
   const worker = loadTs("lib/studio/scene-worker.ts", {
     "@/lib/prisma": { prisma: {
+      filmSceneSlot: { createMany: async () => ({ count: 0 }) },
       filmSceneJob: { findFirst: async () => {
         attempts.push(clock);
         if (attempts.length <= 3) throw nested("ENOTFOUND");

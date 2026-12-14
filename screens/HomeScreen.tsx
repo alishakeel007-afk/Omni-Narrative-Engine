@@ -108,7 +108,7 @@ export default function HomeScreen() {
                   number: "03",
                   name: "Generate Video",
                   title: "Create each shot.",
-                  copy: "Review storyboards, approve the ones you want, then generate and compare video takes scene by scene.",
+                  copy: "Generate and compare video takes shot by shot, then choose the ones you want.",
                   icon: Clapperboard,
                 },
                 {

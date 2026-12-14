@@ -24,7 +24,7 @@ export const FILM_STEPS: FilmStepMeta[] = [
     id: "generate",
     title: "Production Studio",
     description:
-      "Generate and review independent shot storyboards and video takes, then assemble selected shots.",
+      "Generate and review video takes for each shot, then assemble the selected shots.",
   },
   {
     id: "edit",

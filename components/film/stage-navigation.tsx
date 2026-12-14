@@ -7,7 +7,7 @@ import type { FilmStep, SceneJob, StudioState } from "@/types/studio";
 const sidebarStages = {
   setup: { title: "Create", detail: "Your story idea & style", icon: Lightbulb },
   script: { title: "Story & Cast", detail: "Review story and characters", icon: UsersRound },
-  generate: { title: "Produce", detail: "Storyboards & videos", icon: Clapperboard },
+  generate: { title: "Produce", detail: "Shot videos", icon: Clapperboard },
   edit: { title: "Edit & Export", detail: "Trim, polish & download", icon: Film },
 };
 

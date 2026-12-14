@@ -3,6 +3,7 @@ from pathlib import Path
 import os
 import modal
 
+from workers.video.scaling import gpu_scaling
 from workers.video.ingredients_contract import (
     ADAPTER_FILE,
     LEGACY_PROFILE,
@@ -13,6 +14,7 @@ from workers.video.ingredients_contract import (
     UPSTREAM_REVISION,
 )
 
+scaling = gpu_scaling()
 APP_NAME = os.getenv("LTX_INGREDIENTS_APP_NAME", "omni-ltx-ingredients-hq")
 DEPLOYMENT_PROFILE = os.getenv("LTX_INGREDIENTS_PROFILE", NATIVE_PROFILE)
 if DEPLOYMENT_PROFILE not in (LEGACY_PROFILE, NATIVE_PROFILE):
@@ -61,7 +63,7 @@ def prepare_adapter():
     return {"present": True, "size": ADAPTER_SIZE_BYTES, "revision": MODEL_REVISION}
 
 
-@app.cls(image=gpu, gpu="A100-80GB", memory=98304, timeout=1200, startup_timeout=900, min_containers=0, max_containers=1, scaledown_window=30, volumes={"/models": models, "/artifacts": artifacts}, secrets=[api_secret])
+@app.cls(image=gpu, gpu="A100-80GB", memory=98304, timeout=1200, startup_timeout=900, **scaling.decorator_options(), volumes={"/models": models, "/artifacts": artifacts}, secrets=[api_secret])
 class IngredientsWorker:
     @modal.enter()
     def load(self):

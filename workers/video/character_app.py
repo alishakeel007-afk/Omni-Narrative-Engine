@@ -6,7 +6,9 @@ Importing/deploying does not invoke generation or download model weights.
 from pathlib import Path
 import os
 import modal
+from workers.video.scaling import gpu_scaling
 
+scaling = gpu_scaling()
 APP_NAME = os.getenv("LTX_CHARACTER_APP_NAME", "omni-ltx-character")
 UPSTREAM = "c3a7efb18256cba2d76cc32f5b47811d7c9ad642"
 MODEL_REVISION = "49b093a39c19169a8a81721dcc541e07e945232f"
@@ -113,7 +115,7 @@ def prepare_models(download: bool = False, audio: bool = False):
          cpu=float(os.getenv("LTX_GPU_CPU", "4")),
          memory=int(os.getenv("LTX_GPU_MEMORY_MB", "98304")),
          timeout=int(os.getenv("LTX_GPU_TIMEOUT", "1800")), startup_timeout=900,
-         min_containers=0, max_containers=1, scaledown_window=30,
+         **scaling.decorator_options(),
          volumes={"/models": models, "/artifacts": artifacts,
                   "/character-runs": character_runs.with_mount_options(read_only=True)},
          secrets=[hf_secret])
@@ -121,7 +123,7 @@ class VideoWorker:
     @modal.enter()
     def load(self):
         from workers.video.compute_lifecycle import ComputeLifecycle
-        self.billing = ComputeLifecycle(jobs, idle_window=30)
+        self.billing = ComputeLifecycle(jobs, idle_window=scaling.scaledown_window)
         if not Path("/models/ltx25/ready").exists():
             raise RuntimeError("Run prepare_models with download=True before generation.")
         character_runs.reload()

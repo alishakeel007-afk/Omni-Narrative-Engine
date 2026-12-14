@@ -4,6 +4,9 @@ const routing = loadTs('lib/film/character-generation.ts');
 let env = {}, calls = [], failure;
 const {trainedCharacterCatalog} = loadTs('lib/studio/trained-character-catalog.ts', {
   '@/lib/env': {getEnvValue: names => names.map(key => env[key]).find(Boolean) || ''},
+  // The user-trained library is exercised by user-trained-routing.cjs; here it is an empty, database-free fixture.
+  './user-trained-registry': {refreshUserTrainedRegistry: async () => {}},
+  './user-trained-characters': {listUserTrainedCharacters: async () => []},
   './ltx': {assertLtxGenerationHealth: async (route, frames) => {
     calls.push({route, frames}); if (failure) throw failure;
   }},

@@ -31,6 +31,13 @@ import { createDatabaseRecovery } from "./database-recovery";
 import { assertVisualContext } from "./shot-request";
 
 const LEASE_MS = 300000;
+const CHAT_SLOT_ID = 3;
+/** Slots 1-3 predate configurable parallelism (3 is the director lane), so extra render slots start at 4. */
+export function renderSlotIds(raw = process.env.STUDIO_RENDER_SLOTS) {
+  const parsed = raw?.trim() ? Number(raw) : 3;
+  const count = Number.isInteger(parsed) && parsed >= 1 && parsed <= 8 ? parsed : 3;
+  return Array.from({ length: count }, (_, index) => index < 2 ? index + 1 : index + 2);
+}
 const terminal = [
   "complete",
   "failed",
@@ -95,7 +102,7 @@ export async function acquireSceneJob(lane: "render" | "chat" = "render") {
     markStage("queue_inspection");
     const slot = await tx.filmSceneSlot.findFirst({
       where: {
-        id: { in: lane === "chat" ? [3] : [1, 2] },
+        id: { in: lane === "chat" ? [CHAT_SLOT_ID] : renderSlotIds() },
         leaseUntil: { lt: new Date() },
       },
       orderBy: { id: "asc" },
@@ -750,12 +757,20 @@ export async function startSceneWorker(signal?: AbortSignal) {
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
   signal?.addEventListener("abort", stop, { once: true });
+  // Idempotent and additive: older databases only have slots 1-3. Created on
+  // first acquisition so a database outage at startup is retried by recovery.
+  let slotsReady = false;
+  const ensureSlots = async () => {
+    if (slotsReady) return;
+    await prisma.filmSceneSlot.createMany({ data: [...renderSlotIds(), CHAT_SLOT_ID].map(id => ({ id })), skipDuplicates: true });
+    slotsReady = true;
+  };
   const loop = async (lane: "render" | "chat" = "render") => {
     const poll = createWorkerPoller({
       lane,
       acquire: async () => {
         const version = database.version;
-        try { const job = await acquireSceneJob(lane); database.succeeded(version); return job; }
+        try { await ensureSlots(); const job = await acquireSceneJob(lane); database.succeeded(version); return job; }
         catch (error) { database.failed(error); throw error; }
       },
       run: runSceneJob,
@@ -769,9 +784,9 @@ export async function startSceneWorker(signal?: AbortSignal) {
     }
   };
   console.log(
-    "Scene worker ready: two rendering slots and a separate director conversation lane.",
+    `Scene worker ready: ${renderSlotIds().length} parallel rendering slots and a separate director conversation lane.`,
   );
-  try { await Promise.all([loop(), loop(), loop("chat")]); }
+  try { await Promise.all([...renderSlotIds().map(() => loop()), loop("chat")]); }
   finally {
     process.off("SIGINT", stop);
     process.off("SIGTERM", stop);

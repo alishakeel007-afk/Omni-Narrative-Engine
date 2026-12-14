@@ -109,7 +109,7 @@ function makeProcess(env = {}) {
   }, prod);
   await tick(); assert.equal(ran, 2); assert.equal(prod.connected, false);
 
-  // Actual worker loops preserve all three lanes and finish in-flight work.
+  // Actual worker loops: three parallel render lanes (default) plus the director lane and finish in-flight work.
   const abort = new AbortController();
   let finish, polls = 0, disconnected = 0;
   const work = new Promise(resolve => { finish = resolve; });
@@ -118,9 +118,13 @@ function makeProcess(env = {}) {
     "./worker-polling": { singleFlight: operation => operation, createWorkerPoller: () => async () => { polls++; await work; } },
   });
   const running = worker.startSceneWorker(abort.signal);
-  assert.equal(polls, 3);
+  assert.equal(polls, 4);
   abort.abort(); await tick(); assert.equal(disconnected, 0);
-  finish(); await running; assert.equal(polls, 3); assert.equal(disconnected, 1);
+  finish(); await running; assert.equal(polls, 4);
+  assert.deepEqual(worker.renderSlotIds(undefined), [1, 2, 4]);
+  assert.deepEqual(worker.renderSlotIds("5"), [1, 2, 4, 5, 6]);
+  assert.deepEqual(worker.renderSlotIds("0"), [1, 2, 4]);
+  assert.deepEqual(worker.renderSlotIds("1"), [1]); assert.equal(disconnected, 1);
 
   const config = loadTs("next.config.ts", { process: { env: { STUDIO_LOW_MEMORY: "1" }, cwd: () => process.cwd() } }).default;
   const lean = config(require("next/constants").PHASE_DEVELOPMENT_SERVER);

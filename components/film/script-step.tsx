@@ -218,7 +218,7 @@ export function ScriptStep({
 
     <section className="space-y-4" hidden={section !== "scenes"}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div><h3 className="font-semibold">Scenes and independent cinematic shots</h3><p className="film-help">Edit scenes in story order. Each scene can contain multiple planned shots with separate storyboards and video takes.</p></div>
+        <div><h3 className="font-semibold">Scenes and independent cinematic shots</h3><p className="film-help">Edit scenes in story order. Each scene can contain multiple planned shots, each with its own video takes.</p></div>
         <div className="flex flex-wrap gap-2"><button type="button" className="guest-pill" onClick={() => void onAction({ action: "sceneList", operation: "add" })}>Add scene</button>{state.scriptUndo ? <button type="button" className="film-text-button" onClick={() => void onAction({ action: "undoScript" })}>Undo script change</button> : null}</div>
       </div>
       {!state.scenes.length ? <p className="rounded-xl border border-[var(--line)] p-4 text-sm text-[var(--muted)]">No scenes yet. Build a script in Setup or add a scene here.</p> : null}
