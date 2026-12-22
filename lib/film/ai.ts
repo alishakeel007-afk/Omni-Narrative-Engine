@@ -33,13 +33,21 @@ const dialogueSchema = z.object({
  * maps onto stable dialogue ids before storing. Positions are used only here,
  * in the model's reply, because the model has no ids to work with yet.
  */
-const shotSchema = z.object({
+/** Models often send null for an optional field they cannot supply; null means "not provided" here. */
+function withoutNullFields(value: unknown): unknown {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== null));
+}
+
+const visualContextSchema = z.preprocess(withoutNullFields, z.object({locationId:z.string().trim().max(100).optional(),location:z.string().trim().max(1000).optional(),timeOfDay:z.string().trim().max(200).optional(),lighting:z.string().trim().max(1000).optional(),weather:z.string().trim().max(500).optional(),transition:z.string().trim().max(1000).optional(),essentialText:z.string().max(1000).optional()}).strip());
+
+const shotSchema = z.preprocess(withoutNullFields, z.object({
   visualAction: z.string().trim().min(1).max(4000),
   lines: z.array(z.number().int().min(1).max(12)).max(12).default([]),
   durationSeconds: z.number().finite().min(0.5).max(180).optional(),
   durationRationale: z.string().trim().max(300).optional(),
   startingFrame: z.string().trim().max(4000).optional(),
-  visualContext: z.object({locationId:z.string().trim().max(100).optional(),location:z.string().trim().max(1000).optional(),timeOfDay:z.string().trim().max(200).optional(),lighting:z.string().trim().max(1000).optional(),weather:z.string().trim().max(500).optional(),transition:z.string().trim().max(1000).optional(),essentialText:z.string().max(1000).optional()}).strip().optional(),
+  visualContext: visualContextSchema.optional(),
   camera: z.string().trim().max(1000).optional(),
   framing: z.string().trim().max(1000).optional(),
   movement: z.string().trim().max(1000).optional(),
@@ -47,7 +55,40 @@ const shotSchema = z.object({
   continuity: z.string().trim().max(1000).optional(),
   purpose: z.string().trim().max(1000).optional(),
   visibleCharacters: z.array(z.string().trim().min(1).max(100)).max(12).optional(),
-});
+}));
+
+/** True when positions are each of 1..count exactly once. */
+function exactPositions(positions: number[], count: number) {
+  return positions.length === count && new Set(positions).size === count && positions.every(position => Number.isInteger(position) && position >= 1 && position <= count);
+}
+
+/**
+ * Repairs shot line positions only where the intended assignment is unambiguous:
+ * whole-film numbering that becomes an exact 1..n set once earlier scenes' lines are
+ * subtracted. Anything else, including a missing line that may mean a dropped shot,
+ * is left for validation, so the self-correcting retry still sees it.
+ */
+export function normalizeSceneLinePositions(value: unknown): unknown {
+  if (!value || typeof value !== "object" || !Array.isArray((value as { scenes?: unknown }).scenes)) return value;
+  let offset = 0;
+  const scenes = (value as { scenes: unknown[] }).scenes.map(scene => {
+    if (!scene || typeof scene !== "object") return scene;
+    const record = scene as { dialogues?: unknown; shots?: unknown };
+    const count = Array.isArray(record.dialogues) ? record.dialogues.length : 0;
+    const sceneOffset = offset;
+    offset += count;
+    if (!count || !Array.isArray(record.shots) || !record.shots.length) return scene;
+    const shots = record.shots as unknown[];
+    const linesOf = (shot: unknown) => shot && typeof shot === "object" && Array.isArray((shot as { lines?: unknown }).lines) ? (shot as { lines: unknown[] }).lines : [];
+    const used = shots.flatMap(linesOf);
+    if (!used.every(position => typeof position === "number")) return scene;
+    if (exactPositions(used as number[], count)) return scene;
+    const withLines = (map: (lines: number[]) => number[]) => ({ ...record, shots: shots.map(shot => shot && typeof shot === "object" ? { ...shot, lines: map(linesOf(shot) as number[]) } : shot) });
+    if (sceneOffset && exactPositions((used as number[]).map(position => position - sceneOffset), count)) return withLines(lines => lines.map(position => position - sceneOffset));
+    return scene;
+  });
+  return { ...(value as object), scenes };
+}
 
 const narrativeEventSchema = z.object({
   id: z.string().trim().min(1).max(100),
@@ -87,7 +128,7 @@ const sceneSchema = z
   }, "When a scene has shots, every dialogue line must be assigned to exactly one shot by its 1-based position.");
 
 export const filmScriptSchema = z
-  .object({
+  .preprocess(normalizeSceneLinePositions, z.object({
     title: z.string().trim().max(160).default(""),
     premise: z.string().trim().max(5000).default(""),
     world: z.string().trim().max(4000).default(""),
@@ -103,7 +144,7 @@ export const filmScriptSchema = z
       .max(12)
       .default([]),
     scenes: z.array(sceneSchema).min(1).max(12),
-  })
+  }))
   // Rejected rather than quietly stripped, so the self-correcting retry gets a
   // chance to produce a script with no narrator in it at all.
   .refine(
@@ -269,7 +310,7 @@ async function askTyped<T extends z.ZodType>(schema: T, prompt: string, failureM
       const shots = scenes.flatMap(scene => scene && typeof scene === "object" && Array.isArray(scene.shots) ? scene.shots : []);
       const durations = shots.map(shot => shot && typeof shot === "object" ? shot.durationSeconds : undefined);
       const known = new Set(["scenes", "shots", "visualContext", "location", "startingFrame", "camera", "visibleCharacters", "durationSeconds", "characters", "dialogues", "lines"]);
-      return { sceneCount: scenes.length, shotCount: shots.length, durationSeconds: durations.length && durations.every(value => typeof value === "number" && Number.isFinite(value)) ? durations.reduce((sum, value) => sum + value, 0) : null, issues: issues.map(({ path, code, message }) => ({ path: path.map(part => typeof part === "number" || known.has(String(part)) ? part : "other"), code, category: message.startsWith("Provide a specific current location") ? "shot_visual_context" : /(?:film|cinematic coverage|timed shots|shots for the current film exporter)/i.test(message) ? "duration_or_shot_limit" : "other_validation" })) };
+      return { sceneCount: scenes.length, shotCount: shots.length, durationSeconds: durations.length && durations.every(value => typeof value === "number" && Number.isFinite(value)) ? durations.reduce((sum, value) => sum + value, 0) : null, issues: issues.map(({ path, code, message }) => ({ path: path.map(part => typeof part === "number" || known.has(String(part)) ? part : "other"), code, rule: message.slice(0, 240), category: message.startsWith("Provide a specific current location") ? "shot_visual_context" : /(?:film|cinematic coverage|timed shots|shots for the current film exporter)/i.test(message) ? "duration_or_shot_limit" : "other_validation" })) };
     };
     console.warn("[story-planning] validation failed", JSON.stringify({ first: diagnostic(firstReply, first.error.issues), corrected: diagnostic(correctedReply, corrected.error!.issues) }));
   }

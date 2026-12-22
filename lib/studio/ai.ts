@@ -243,6 +243,52 @@ async function retryAfterSeconds(response: Response): Promise<number | undefined
   }
 }
 
+/** Default when OPENROUTER_MODELS is unset: OpenRouter's router over its currently available free models. */
+export const OPENROUTER_DEFAULT_MODELS = ["openrouter/free"];
+
+/** Up to three comma-separated OpenRouter model IDs, tried in order by OpenRouter itself. */
+export function openRouterModels(value = getEnvValue(["OPENROUTER_MODELS", "OPENROUTER_MODEL"])) {
+  const models = value.split(",").map((item) => item.trim()).filter((item) => /^[a-z0-9~][\w.~/:-]{0,127}$/i.test(item));
+  return models.length ? models.slice(0, 3) : OPENROUTER_DEFAULT_MODELS;
+}
+
+/** Text-only JSON request through OpenRouter's OpenAI-compatible API. Never logs the key or prompt. */
+export async function askOpenRouterModel(prompt: string) {
+  const key = getEnvValue(["OPENROUTER_API_KEY"]);
+  if (!configuredCredential(key)) throw new StudioError("Configure OPENROUTER_API_KEY to use the OpenRouter fallback.", 503);
+  const models = openRouterModels();
+  let response: Response;
+  try {
+    response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "X-Title": "OmniNarrative" },
+      body: JSON.stringify({
+        ...(models.length > 1 ? { models } : { model: models[0] }),
+        response_format: { type: "json_object" },
+        temperature: 0.7,
+        messages: [{ role: "user", content: prompt }],
+      }),
+      redirect: "error",
+      signal: AbortSignal.timeout(150000),
+    });
+  } catch {
+    throw new StudioError("Omni's OpenRouter fallback could not be reached. Nothing was changed. Please try again.", 502);
+  }
+  if (response.status === 429) throw rateLimitError(await retryAfterSeconds(response), true);
+  if (!response.ok)
+    throw new StudioError(
+      response.status === 401 || response.status === 403
+        ? "Omni could not authenticate with OpenRouter. Check the server's OpenRouter API key."
+        : `Omni's OpenRouter fallback is unavailable (${response.status}). Nothing was changed. Please try again.`,
+      502,
+    );
+  const data = await response.json().catch(() => ({}));
+  const content = data?.choices?.[0]?.message?.content;
+  if (typeof content !== "string" || !content.trim())
+    throw new StudioError("The model returned no usable response. Please try again.", 502);
+  return modelJson(content);
+}
+
 /** One message for a rate-limited provider chain, so it reads the same everywhere. */
 export function rateLimitError(seconds?: number, allProviders = false) {
   const when = seconds === undefined
@@ -323,6 +369,15 @@ export async function askModel(
       // Groq's vision-capable models are a valid fallback for both guided
       // writing and continuity checks. A quota limit at the primary provider
       // must not strand a completed reference image and its dependent video.
+    }
+  }
+  // OpenRouter is an optional text-only fallback between Gemini and Groq: its
+  // free models carry whole story builds that exceed Groq's free per-minute budget.
+  if (!image && configuredCredential(getEnvValue(["OPENROUTER_API_KEY"]))) {
+    try {
+      return await askOpenRouterModel(prompt);
+    } catch (cause) {
+      primaryError = cause instanceof StudioError ? cause : new StudioError("Omni could not reach its backup provider. Please try again.", 502);
     }
   }
   const groq = getEnvValue(["GROQ_API_KEY", "GROQ_FALLBACK_API"]);

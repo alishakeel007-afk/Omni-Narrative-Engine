@@ -163,6 +163,8 @@ const SUITES = [
   // The merged production studio is English-only. The historical Urdu and
   // narrated-intro adapters remain in source; worker contracts cover recovery.
   "tests/studio-assist.cjs",
+  "tests/openrouter-fallback.cjs",
+  "tests/film-script-normalization.cjs",
   "tests/studio-cloudflare.cjs",
   "tests/studio-duration.cjs",
   "tests/studio-shots.cjs",
